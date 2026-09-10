@@ -1,5 +1,21 @@
 # 文档索引
 
+## 上游规范（`yuping322/investment-platform`）
+
+本项目是平台分层里的 L3 业务账户，准入门槛和资本授权归平台所有。以下文档在
+`investment-platform` 仓库，本仓库文档与之冲突时以上游为准：
+
+- `docs/profit_objectives/00_common_framework.md`：G0–G7 阶段、E0–E6 证据等级、默认准入门槛（Accepted）。
+- `docs/architecture/portfolio-coordination.md`：`AdmissionDecision`、`PortfolioRelease` 与资本分配；
+  账户不能签发自己的准入决定（Accepted）。
+- `docs/architecture/strategy-admission-framework.md`：项目侧准入证据、判定词汇、期间切分、
+  evaluation freeze、生命周期与批准记录（Proposed）。本仓库的 RuleSet、freeze 和 11 态生命周期是它的
+  主要来源。
+- `docs/architecture/strategy-project-template-system.md`：新策略项目的工程骨架（Proposed）。
+
+当前已知差距（不要求立即改造）：本仓库尚未对接平台 `AdmissionDecision`，批准记录的有效期与过期
+行为、门槛延后的到期机制、`period_spec` 作为独立版本化文件都还没有实现。
+
 ## 入门
 
 - [README](../README.md)：项目定位、边界和原则。

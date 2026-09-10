@@ -1,0 +1,26 @@
+schema_version: etf_daily_paper/1.0
+timezone: Asia/Shanghai
+mode: experimental_paper
+book_id: forward_paper_daily_v4_20260801
+initial_capital: 1000000
+paths:
+  state: /Users/yuping/.etf-strategy-admission/state-v4
+  reports: /Users/yuping/.etf-strategy-admission/reports
+  universe_memberships: universe_memberships.yaml
+execution:
+  scenario_id: paper_next_open_v1
+  commission_rate: 0.0003
+  exchange_fee_rate: 0.0001
+  slippage_bps: 1.0
+  participation_rate: 0.02
+  min_trade_notional: 10000
+  lot_size: 100
+strategies:
+  - {strategy_id: etf_momentum_return, version: v2, profile_id: analysis_v2_v2, required: true}
+  - {strategy_id: etf_momentum_classic, version: v1, profile_id: jk2bt_v1, required: true}
+  - {strategy_id: etf_momentum_r2, version: v1, profile_id: jk2bt_v1, required: true}
+  - {strategy_id: etf_epo_lowcorr, version: v1, profile_id: jk2bt_v1, required: true}
+  - {strategy_id: etf_premium_discount, version: v1, profile_id: jk2bt_v1, required: true}
+  - {strategy_id: etf_momentum_rsrs, version: v1, profile_id: jk2bt_v1, required: true}
+  - {strategy_id: etf_bbi_broad, version: v1, profile_id: jk2bt_v1, required: true}
+  - {strategy_id: etf_industry_rotation, version: v1, profile_id: jk2bt_v1, required: true}

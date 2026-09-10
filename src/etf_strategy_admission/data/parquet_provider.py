@@ -1,0 +1,157 @@
+"""Provider for an externally prepared ETF data bundle.
+
+The bundle is intentionally boring: one instrument master and one market
+table.  This makes it possible to download/prepare data on another machine,
+copy the bundle, and run admission without any network access here.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+import pandas as pd
+
+from .bundle import verify_bundle_manifest
+from .contracts import validate_instrument_master, validate_price_panel
+
+
+class ParquetETFProvider:
+    def __init__(self, root: str | Path, *, require_manifest: bool = False) -> None:
+        self.root = Path(root)
+        manifest_path = self.root / "bundle_manifest.yaml"
+        self._manifest_receipt: dict[str, object] = {
+            "status": "UNLOCKED",
+            "issues": ["bundle_manifest_missing"],
+        }
+        if manifest_path.exists():
+            self._manifest_receipt = verify_bundle_manifest(self.root, manifest_path)
+            if self._manifest_receipt["status"] != "PASS":
+                raise ValueError(
+                    f"ETF bundle manifest verification failed: {self._manifest_receipt}"
+                )
+        elif require_manifest:
+            raise FileNotFoundError(f"ETF bundle manifest required: {manifest_path}")
+        self._instruments = _read_table(self.root / "instrument_master")
+        self._prices = _read_table(self.root / "etf_market_daily")
+        validate_instrument_master(self._instruments)
+        validate_price_panel(self._prices)
+
+    def instrument_master(self) -> pd.DataFrame:
+        return self._instruments.copy()
+
+    def prices(self, start: str, end: str) -> pd.DataFrame:
+        dates = pd.to_datetime(self._prices["trade_date"])
+        return self._prices.loc[dates.between(pd.Timestamp(start), pd.Timestamp(end))].copy()
+
+    def calendar(self, start: str, end: str) -> pd.DataFrame:
+        frame = self.prices(start, end)
+        return pd.DataFrame({"trade_date": sorted(frame["trade_date"].unique())})
+
+    def dataset(self, logical_name: str, start: str, end: str) -> pd.DataFrame | None:
+        """Load an explicitly catalogued non-core table from the bundle."""
+        paths = {
+            "etf_nav_iopv": "nav_iopv",
+            "etf_benchmark_daily": "benchmark_returns",
+            "etf_market_intraday": "etf_market_intraday",
+            "index_market_daily": "index_market_daily",
+            "regime_daily": "regime_daily",
+            "industry_membership": "industry_membership",
+            "cross_border_calendar": "cross_border_calendar",
+        }
+        stem = paths.get(logical_name)
+        if stem is None:
+            return None
+        path = self.root / stem
+        if not _exists(path):
+            return None
+        frame = _read_table(path)
+        if "trade_date" in frame.columns:
+            dates = pd.to_datetime(frame["trade_date"], errors="coerce")
+            frame = frame.loc[dates.between(pd.Timestamp(start), pd.Timestamp(end))].copy()
+        return frame
+
+    def benchmark_returns(self, benchmark_id: str, start: str, end: str) -> pd.DataFrame:
+        path = self.root / "benchmark_returns"
+        if not _exists(path):
+            return pd.DataFrame(columns=["trade_date", "benchmark_return"])
+        frame = _read_table(path)
+        required = {"benchmark_id", "trade_date", "benchmark_return"}
+        if not required.issubset(frame.columns):
+            return pd.DataFrame(columns=["trade_date", "benchmark_return"])
+        dates = pd.to_datetime(frame["trade_date"])
+        return frame.loc[
+            frame["benchmark_id"].eq(benchmark_id)
+            & dates.between(pd.Timestamp(start), pd.Timestamp(end)),
+            ["trade_date", "benchmark_return"],
+        ].copy()
+
+    def tracking_benchmark_returns(self, start: str, end: str) -> pd.DataFrame:
+        path = self.root / "tracking_benchmark_returns"
+        if not _exists(path):
+            return pd.DataFrame(columns=["trade_date", "security_code", "benchmark_return"])
+        frame = _read_table(path)
+        required = {"trade_date", "security_code", "benchmark_return"}
+        if not required.issubset(frame.columns):
+            return pd.DataFrame(columns=["trade_date", "security_code", "benchmark_return"])
+        dates = pd.to_datetime(frame["trade_date"])
+        return frame.loc[
+            dates.between(pd.Timestamp(start), pd.Timestamp(end)),
+            ["trade_date", "security_code", "benchmark_return"],
+        ].copy()
+
+    def underlying_calendar(self, start: str, end: str) -> pd.DataFrame:
+        """Load an optional cross-border underlying-market calendar."""
+        path = self.root / "underlying_calendar"
+        if not _exists(path):
+            return pd.DataFrame(columns=["trade_date", "market_open"])
+        frame = _read_table(path)
+        required = {"trade_date", "market_open"}
+        if not required.issubset(frame.columns):
+            return pd.DataFrame(columns=["trade_date", "market_open"])
+        dates = pd.to_datetime(frame["trade_date"])
+        return frame.loc[
+            dates.between(pd.Timestamp(start), pd.Timestamp(end)),
+            ["trade_date", "market_open"],
+        ].copy()
+
+    def snapshot(self) -> dict[str, object]:
+        return {
+            "provider_id": "parquet_bundle",
+            "root": str(self.root),
+            "bundle_manifest": self._manifest_receipt,
+            "instrument_sha256": _frame_hash(self._instruments),
+            "price_sha256": _frame_hash(self._prices),
+            "instrument_rows": len(self._instruments),
+            "price_rows": len(self._prices),
+        }
+
+
+def _exists(path: Path) -> bool:
+    return (
+        path.exists() or path.with_suffix(".parquet").exists() or path.with_suffix(".csv").exists()
+    )
+
+
+def _read_table(path: Path) -> pd.DataFrame:
+    if path.exists() and path.is_dir():
+        return pd.read_parquet(path)
+    if path.exists() and path.suffix == ".parquet":
+        return pd.read_parquet(path)
+    if path.exists() and path.suffix == ".csv":
+        return pd.read_csv(path)
+    for suffix, reader in ((".parquet", pd.read_parquet), (".csv", pd.read_csv)):
+        candidate = path.with_suffix(suffix)
+        if candidate.exists():
+            return reader(candidate)
+    raise FileNotFoundError(f"ETF data bundle table not found: {path}")
+
+
+def _frame_hash(frame: pd.DataFrame) -> str:
+    ordered = frame.copy()
+    for column in ("trade_date", "listing_date", "delisting_date"):
+        if column in ordered:
+            ordered[column] = ordered[column].astype(str)
+    ordered = ordered.sort_index(axis=1).sort_values(list(ordered.columns)).reset_index(drop=True)
+    digest = pd.util.hash_pandas_object(ordered, index=True).to_numpy().tobytes()
+    return hashlib.sha256(digest).hexdigest()

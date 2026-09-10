@@ -1,0 +1,34 @@
+schema_version: etf_daily_paper/1.0
+timezone: Asia/Shanghai
+mode: personal_paper
+evidence_mode: automated
+decision_timing_version: post_bundle_known_at/v1
+book_id: personal_golden_momentum_forward_v4
+initial_capital: 1000000
+ai_judge:
+  engine: deterministic_evidence_judge_v1
+  min_confidence: 0.90
+# The immutable technical evidence set is intentionally supplied at runtime by
+# --technical-evidence-set. Keeping this unset prevents a release hash from
+# depending on a mutable evidence pointer; the personal wrapper always passes
+# the freshly prepared immutable path.
+technical_evidence_set: ""
+data_bundle_root: ../var/evidence/golden_momentum/data_bundle_tencent_20260731_v2
+paths:
+  state: ../var/forward/personal_golden_momentum_state
+  reports: ../var/forward/personal_golden_momentum_reports
+  universe_memberships: ../config/universe_memberships.yaml
+execution:
+  scenario_id: paper_next_open_v2
+  commission_rate: 0.0003
+  exchange_fee_rate: 0.0001
+  slippage_bps: 1.0
+  participation_rate: 0.02
+  min_trade_notional: 10000
+  lot_size: 100
+strategies:
+  - strategy_id: etf_momentum_return
+    version: v2
+    profile_id: analysis_v2_v2
+    allocation: 1.0
+    required: true

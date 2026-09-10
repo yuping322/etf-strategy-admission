@@ -1,0 +1,36 @@
+schema_version: etf_admission_config/1.0
+run:
+  run_id: multiscenario_fixture_20260731
+  mode: admission
+  start: 2026-01-02
+  end: 2026-01-22
+  as_of: 2026-01-22T18:30:00+08:00
+strategies:
+  - strategy_id: etf_momentum_rsrs_fixture
+    version: v1
+    allocation: 1.0
+    profile_id: fixture_v1
+evaluation:
+  benchmark_id: cash
+  primary_scenario: next_open_base
+  scenarios:
+    - scenario_id: next_open_base
+      execution_model: next_open
+      participation_rate: 0.50
+      min_trade_notional: 100
+      lot_size: 100
+    - scenario_id: next_open_stress
+      execution_model: next_open
+      commission_rate: 0.0008
+      exchange_fee_rate: 0.0002
+      slippage_bps: 5.0
+      participation_rate: 0.10
+      min_trade_notional: 100
+      lot_size: 100
+data:
+  strict: true
+outputs:
+  root: var/runs
+decision:
+  rule_set: etf_admission_rules_v1
+  fail_closed: true

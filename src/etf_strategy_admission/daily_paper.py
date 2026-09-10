@@ -1,0 +1,1321 @@
+"""Forward daily paper controller and immutable job artifacts."""
+
+from __future__ import annotations
+
+import json
+import multiprocessing
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from queue import Empty
+from typing import Any
+
+import pandas as pd
+import yaml
+
+from .accounting import TargetWeightAccount
+from .artifacts import sha256_file, sha256_json, write_json
+from .automated_governance import load_technical_evidence_set
+from .config import StrategyAllocation
+from .data.bundle import verify_bundle_manifest
+from .data.catalog import DataCatalog, DatasetSpec
+from .data.contracts import ETFDataProvider, validate_instrument_master, validate_price_panel
+from .data.trading_calendar import CALENDAR_ID, calendar_hash, sessions
+from .data.universe import build_membership, load_universe_definition, membership_hash
+from .data.views import StrategyDataView
+from .execution import execute_rebalance
+from .forward import (
+    ForwardState,
+    load_forward_state,
+    read_forward_target,
+    session_path,
+    settle_forward_plan_v4,
+    write_forward_plan_v4,
+)
+from .intent.validation import validate_intents
+from .models import DecisionContext, ExecutionScenario
+from .profiles import load_profile
+from .registry import StrategyRegistry
+from .runner import _evaluate_strategy, _should_rebalance
+from .runtime_spec import build_runtime_spec
+from .strategy_api import StrategyRequest
+
+DEFAULT_STRATEGIES = (
+    ("etf_momentum_return", "v2", "analysis_v2_v2"),
+    ("etf_momentum_classic", "v1", "jk2bt_v1"),
+    ("etf_momentum_r2", "v1", "jk2bt_v1"),
+    ("etf_epo_lowcorr", "v1", "jk2bt_v1"),
+    ("etf_premium_discount", "v1", "jk2bt_v1"),
+    ("etf_momentum_rsrs", "v1", "jk2bt_v1"),
+    ("etf_bbi_broad", "v1", "jk2bt_v1"),
+    ("etf_industry_rotation", "v1", "jk2bt_v1"),
+)
+
+LEGACY_DECISION_TIMING_VERSION = "t_close_1601/v1"
+POST_BUNDLE_KNOWN_AT_TIMING_VERSION = "post_bundle_known_at/v1"
+
+
+@dataclass(frozen=True)
+class DailyPaperConfig:
+    schema_version: str
+    timezone: str
+    state_dir: Path
+    report_dir: Path
+    mode: str
+    book_id: str
+    initial_capital: float
+    strategies: tuple[StrategyAllocation, ...]
+    scenario: ExecutionScenario
+    release_id: str = "workspace"
+    release_sha256: str = ""
+    evidence_mode: str = "engineering"
+    evidence_set_id: str = ""
+    decision_timing_version: str = LEGACY_DECISION_TIMING_VERSION
+    forward_eligibility: Path | None = None
+    data_policy: Path | None = None
+    release_manifest: Path | None = None
+    data_bundle_root: Path | None = None
+    technical_evidence_set: Path | None = None
+    universe_memberships: Path | None = None
+    strategy_timeout_seconds: int = 180
+
+
+def _trading_date(value: object, *, timezone: str) -> pd.Timestamp:
+    """Project a timestamp-like value onto the configured trading-day date."""
+    timestamp = pd.Timestamp(value)
+    if timestamp.tzinfo is not None:
+        timestamp = timestamp.tz_convert(timezone).tz_localize(None)
+    return timestamp.normalize()
+
+
+def load_daily_config(path: str | Path) -> DailyPaperConfig:
+    config_path = Path(path).expanduser().resolve()
+    raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    if raw.get("schema_version") != "etf_daily_paper/1.0":
+        raise ValueError("unsupported daily paper config schema")
+    roots = raw.get("paths", {})
+    items = raw.get("strategies") or [
+        {"strategy_id": sid, "version": ver, "profile_id": profile, "allocation": 0.0}
+        for sid, ver, profile in DEFAULT_STRATEGIES
+    ]
+    allocations = tuple(
+        StrategyAllocation(
+            strategy_id=str(item["strategy_id"]),
+            version=str(item["version"]),
+            allocation=float(item.get("allocation", 0.0)),
+            profile_id=str(item.get("profile_id", "jk2bt_v1")),
+            run_state=str(item.get("run_state", "ACTIVE")),
+            required=bool(item.get("required", False)),
+        )
+        for item in items
+    )
+    scenario_raw = raw.get("execution", {})
+    scenario = ExecutionScenario(
+        scenario_id=str(scenario_raw.get("scenario_id", "paper_next_open_v1")),
+        execution_model="next_open",
+        commission_rate=float(scenario_raw.get("commission_rate", 0.0003)),
+        exchange_fee_rate=float(scenario_raw.get("exchange_fee_rate", 0.0001)),
+        tax_rate=float(scenario_raw.get("tax_rate", 0.0)),
+        slippage_bps=float(scenario_raw.get("slippage_bps", 1.0)),
+        impact_bps=float(scenario_raw.get("impact_bps", 0.0)),
+        premium_discount_bps=float(scenario_raw.get("premium_discount_bps", 0.0)),
+        participation_rate=float(scenario_raw.get("participation_rate", 0.02)),
+        min_trade_notional=float(scenario_raw.get("min_trade_notional", 10_000.0)),
+        lot_size=int(scenario_raw.get("lot_size", 100)),
+        policy_id="etf_execution_policy",
+        policy_version="2.0",
+    )
+    mode = str(raw.get("mode", "experimental_paper"))
+    evidence_mode = str(
+        raw.get("evidence_mode", "official" if mode == "official_paper" else "engineering")
+    )
+
+    def config_relative(value: object | None) -> Path | None:
+        if value is None or str(value).strip() == "":
+            return None
+        candidate = Path(str(value)).expanduser()
+        return candidate if candidate.is_absolute() else (config_path.parent / candidate).resolve()
+
+    return DailyPaperConfig(
+        schema_version=str(raw["schema_version"]),
+        timezone=str(raw.get("timezone", "Asia/Shanghai")),
+        state_dir=Path(str(roots.get("state", ".etf-strategy-admission/state"))),
+        report_dir=Path(str(roots.get("reports", ".etf-strategy-admission/reports"))),
+        mode=mode,
+        book_id=str(raw.get("book_id", "forward_paper_daily_v4")),
+        initial_capital=float(raw.get("initial_capital", 1_000_000.0)),
+        strategies=allocations,
+        scenario=scenario,
+        release_id=str(raw.get("release_id", "workspace")),
+        release_sha256=str(raw.get("release_sha256", "")),
+        evidence_mode=evidence_mode,
+        evidence_set_id=str(raw.get("evidence_set_id", "")),
+        decision_timing_version=str(
+            raw.get("decision_timing_version", LEGACY_DECISION_TIMING_VERSION)
+        ),
+        forward_eligibility=config_relative(raw.get("forward_eligibility")),
+        data_policy=config_relative(raw.get("data_policy")),
+        release_manifest=config_relative(raw.get("release_manifest")),
+        data_bundle_root=config_relative(raw.get("data_bundle_root")),
+        technical_evidence_set=config_relative(raw.get("technical_evidence_set")),
+        universe_memberships=config_relative(
+            roots.get("universe_memberships", "universe_memberships.yaml")
+        ),
+        strategy_timeout_seconds=int(raw.get("strategy_timeout_seconds", 180)),
+    )
+
+
+def run_daily_paper(
+    config: DailyPaperConfig,
+    *,
+    provider: ETFDataProvider,
+    registry: StrategyRegistry,
+    target_date: str = "auto",
+    state_dir: Path | None = None,
+    report_dir: Path | None = None,
+    job_id: str | None = None,
+    forward_eligibility: Path | None = None,
+    data_policy: Path | None = None,
+    release_manifest: Path | None = None,
+    data_bundle_root: Path | None = None,
+    technical_evidence_set: Path | None = None,
+) -> dict[str, Any]:
+    release_id = os.environ.get("ETF_ADMISSION_RELEASE_ID", config.release_id)
+    release_sha256 = os.environ.get("ETF_ADMISSION_RELEASE_SHA256", config.release_sha256)
+    config = DailyPaperConfig(
+        **{
+            **config.__dict__,
+            "release_id": release_id,
+            "release_sha256": release_sha256,
+            "forward_eligibility": forward_eligibility or config.forward_eligibility,
+            "data_policy": data_policy or config.data_policy,
+            "release_manifest": release_manifest or config.release_manifest,
+            "data_bundle_root": data_bundle_root or config.data_bundle_root,
+            "technical_evidence_set": technical_evidence_set or config.technical_evidence_set,
+        }
+    )
+    automated_mode = config.mode == "personal_paper" or config.evidence_mode == "automated"
+    if automated_mode or config.technical_evidence_set is not None:
+        if config.technical_evidence_set is None:
+            raise ValueError("personal forward requires --technical-evidence-set")
+        evidence, evidence_paths = load_technical_evidence_set(config.technical_evidence_set)
+        release_raw = json.loads(evidence_paths["release_manifest"].read_text(encoding="utf-8"))
+        config = DailyPaperConfig(
+            **{
+                **config.__dict__,
+                "evidence_mode": "automated",
+                "evidence_set_id": str(evidence.get("evidence_set_id", "")),
+                "data_policy": evidence_paths["data_policy"],
+                "forward_eligibility": evidence_paths["eligibility"],
+                "release_manifest": evidence_paths["release_manifest"],
+                "release_id": str(release_raw.get("release_id", config.release_id)),
+                "release_sha256": str(
+                    release_raw.get("release_sha256", config.release_sha256)
+                ),
+            }
+        )
+    if config.forward_eligibility is not None:
+        config = DailyPaperConfig(
+            **{
+                **config.__dict__,
+                "forward_eligibility": _resolve_json_artifact(
+                    config.forward_eligibility, "forward_eligibility.json"
+                ),
+            }
+        )
+    if config.data_policy is not None:
+        config = DailyPaperConfig(
+            **{
+                **config.__dict__,
+                "data_policy": _resolve_json_artifact(
+                    config.data_policy, "data_governance_policy.json"
+                ),
+            }
+        )
+    if config.release_manifest is not None:
+        config = DailyPaperConfig(
+            **{
+                **config.__dict__,
+                "release_manifest": _resolve_json_artifact(
+                    config.release_manifest, "release_manifest.json"
+                ),
+            }
+        )
+    governance_receipt: dict[str, Any] | None = None
+    if automated_mode:
+        missing = [
+            name
+            for name, path in (
+                ("forward_eligibility", config.forward_eligibility),
+                ("data_policy", config.data_policy),
+                ("release_manifest", config.release_manifest),
+            )
+            if path is None or not path.exists()
+        ]
+        if missing:
+            raise ValueError(f"personal forward requires explicit artifacts: {missing}")
+        if len(config.strategies) != 1 or (
+            config.strategies[0].strategy_id,
+            config.strategies[0].version,
+        ) != ("etf_momentum_return", "v2"):
+            raise ValueError("personal forward roster must contain only etf_momentum_return/v2")
+        eligibility_path = config.forward_eligibility
+        policy_path = config.data_policy
+        release_manifest_path = config.release_manifest
+        if eligibility_path is None or policy_path is None or release_manifest_path is None:
+            raise ValueError("personal forward artifact resolution failed")
+        eligibility = json.loads(eligibility_path.read_text(encoding="utf-8"))
+        if not bool(eligibility.get("allowed")):
+            raise ValueError(
+                f"automated forward eligibility is blocked: {eligibility.get('hard_blocks', [])}"
+            )
+        if eligibility.get("evidence_class") != "automated":
+            raise ValueError("personal forward eligibility evidence_class must be automated")
+        if (
+            eligibility.get("strategy_id") != "etf_momentum_return"
+            or eligibility.get("strategy_version") != "v2"
+        ):
+            raise ValueError("personal forward eligibility identity is not the golden strategy")
+        if config.release_sha256.startswith("pending"):
+            raise ValueError("personal forward release_sha256 cannot be pending")
+        release_raw = json.loads(release_manifest_path.read_text(encoding="utf-8"))
+        declared_release = str(release_raw.get("release_sha256", ""))
+        if declared_release and declared_release != config.release_sha256:
+            raise ValueError("release manifest hash does not match configured release_sha256")
+        bundle_root = config.data_bundle_root
+        if bundle_root is None or not bundle_root.exists():
+            raise ValueError("personal forward requires an explicit immutable data bundle path")
+        policy_raw = json.loads(policy_path.read_text(encoding="utf-8"))
+        if policy_raw.get("technical_status") != "PASS":
+            raise ValueError(
+                f"technical data policy blocked: {policy_raw.get('hard_blocks', [])}"
+            )
+        bundle_manifest = bundle_root / "bundle_manifest.yaml"
+        bundle_receipt = verify_bundle_manifest(bundle_root)
+        if bundle_receipt.get("status") != "PASS":
+            raise ValueError(
+                f"technical data bundle blocked: {bundle_receipt.get('issues', [])}"
+            )
+        if not bundle_manifest.is_file():
+            raise ValueError("personal forward bundle manifest is missing")
+        if policy_raw.get("bundle_manifest_sha256") != sha256_file(bundle_manifest):
+            raise ValueError("technical policy does not match the active bundle manifest")
+        if policy_raw.get("bundle_id") != bundle_receipt.get("bundle_id"):
+            raise ValueError("technical policy does not match the active bundle id")
+    if config.evidence_mode == "official" or config.mode == "official_paper":
+        missing = [
+            name
+            for name, path in (
+                ("forward_eligibility", config.forward_eligibility),
+                ("data_policy", config.data_policy),
+                ("release_manifest", config.release_manifest),
+            )
+            if path is None or not path.exists()
+        ]
+        if missing:
+            raise ValueError(f"official forward requires explicit artifacts: {missing}")
+        eligibility_path = config.forward_eligibility
+        policy_path = config.data_policy
+        release_manifest_path = config.release_manifest
+        if eligibility_path is None or policy_path is None or release_manifest_path is None:
+            raise ValueError("official forward artifact resolution failed")
+        if config.evidence_set_id.strip() == "":
+            raise ValueError("official forward requires an explicit evidence set")
+        if len(config.strategies) != 1 or (
+            config.strategies[0].strategy_id,
+            config.strategies[0].version,
+        ) != ("etf_momentum_return", "v2"):
+            raise ValueError("official forward roster must contain only etf_momentum_return/v2")
+        eligibility = json.loads(eligibility_path.read_text(encoding="utf-8"))
+        if not bool(eligibility.get("allowed")):
+            raise ValueError(
+                f"forward eligibility is blocked: {eligibility.get('hard_blocks', [])}"
+            )
+        if eligibility.get("evidence_class") != "official":
+            raise ValueError("forward eligibility evidence_class must be official")
+        if (
+            eligibility.get("strategy_id") != "etf_momentum_return"
+            or eligibility.get("strategy_version") != "v2"
+        ):
+            raise ValueError("forward eligibility identity is not the golden strategy")
+        if config.release_sha256.startswith("pending"):
+            raise ValueError("official forward release_sha256 cannot be pending")
+        release_raw = json.loads(release_manifest_path.read_text(encoding="utf-8"))
+        declared_release = str(release_raw.get("release_sha256", ""))
+        if declared_release and declared_release != config.release_sha256:
+            raise ValueError("release manifest hash does not match configured release_sha256")
+        bundle_root = config.data_bundle_root
+        if bundle_root is None:
+            raise ValueError("official forward requires an explicit immutable data bundle path")
+        from .governance import verify_data_policy
+
+        governance_receipt = verify_data_policy(policy_path, bundle_root)
+        if governance_receipt["status"] != "PASS":
+            raise ValueError(f"data policy conformance blocked: {governance_receipt['issues']}")
+        from .governance import persist_data_policy_receipt
+
+        persist_data_policy_receipt(governance_receipt, policy_path.parent)
+    state_root = (state_dir or config.state_dir).expanduser().resolve()
+    reports = (report_dir or config.report_dir).expanduser().resolve()
+    state_root.mkdir(parents=True, exist_ok=True)
+    _ensure_book_config(state_root, config)
+    prices = provider.prices("1900-01-01", "2100-01-01")
+    instruments = provider.instrument_master()
+    validate_instrument_master(instruments)
+    validate_price_panel(prices)
+    prices["trade_date"] = pd.to_datetime(prices["trade_date"])
+    today = _trading_date(pd.Timestamp.now(tz=config.timezone), timezone=config.timezone)
+    latest_price_date = _trading_date(prices["trade_date"].max(), timezone=config.timezone)
+    earliest_price_date = _trading_date(prices["trade_date"].min(), timezone=config.timezone)
+    calendar = sessions(earliest_price_date - pd.Timedelta(days=31), today + pd.Timedelta(days=31))
+    calendar_sha256 = calendar_hash(calendar)
+    if target_date == "auto":
+        if today not in set(calendar):
+            return _write_terminal_job(
+                state_root,
+                reports,
+                date=today.date().isoformat(),
+                status="NO_NEW_SESSION",
+                reason="exchange_closed",
+                config=config,
+                latest_data_date=latest_price_date.date().isoformat(),
+                calendar_sha256=calendar_sha256,
+            )
+        as_of = today
+    else:
+        as_of = _trading_date(target_date, timezone=config.timezone)
+        if as_of not in set(calendar):
+            return _write_terminal_job(
+                state_root,
+                reports,
+                date=as_of.date().isoformat(),
+                status="NO_NEW_SESSION",
+                reason="exchange_closed",
+                config=config,
+                latest_data_date=latest_price_date.date().isoformat(),
+                calendar_sha256=calendar_sha256,
+            )
+    if latest_price_date != as_of:
+        reason = "stale_market_data" if latest_price_date < as_of else "future_market_data"
+        return _write_terminal_job(
+            state_root,
+            reports,
+            date=as_of.date().isoformat(),
+            status="DATA_BLOCKED",
+            reason=reason,
+            config=config,
+            latest_data_date=latest_price_date.date().isoformat(),
+            calendar_sha256=calendar_sha256,
+        )
+    if automated_mode or config.evidence_mode == "official" or config.mode == "official_paper":
+        eligibility_path = config.forward_eligibility
+        if eligibility_path is None:
+            raise ValueError("official forward eligibility is missing")
+        eligibility = json.loads(eligibility_path.read_text(encoding="utf-8"))
+        start = _trading_date(eligibility.get("valid_from", ""), timezone=config.timezone)
+        end = _trading_date(eligibility.get("valid_until", ""), timezone=config.timezone)
+        cutoff = _trading_date("2026-07-31", timezone=config.timezone)
+        if pd.isna(start) or pd.isna(end) or as_of.normalize() < start or as_of.normalize() > end:
+            raise ValueError("target date is outside forward eligibility validity window")
+        if as_of.normalize() <= cutoff:
+            raise ValueError(
+                "personal/official forward starts on the first trading day after 2026-07-31"
+            )
+        first_forward = calendar[calendar > cutoff]
+        golden_sessions = state_root / "paper" / "strategy_id=etf_momentum_return"
+        has_forward_plan = any(golden_sessions.glob("trade_date=*/plan_manifest.json"))
+        if (
+            len(first_forward)
+            and not has_forward_plan
+            and as_of.normalize() != pd.Timestamp(first_forward[0]).normalize()
+        ):
+            # A late data publication or a missed cron invocation must not
+            # silently move the official start date.  Materialize an
+            # engineering recovery HOLD for the missed first date; the normal
+            # controller will settle it and continue with the current date.
+            _materialize_initial_forward_recovery(
+                config,
+                state_root / "paper",
+                pd.Timestamp(first_forward[0]),
+                pd.Timestamp(first_forward[1])
+                if len(first_forward) > 1
+                else _next_session(calendar, pd.Timestamp(first_forward[0])),
+            )
+    catalog = DataCatalog(provider, datasets=_catalog_specs())
+    frames = catalog.load_frames("1900-01-01", str(as_of.date()))
+    frames["etf_market_daily"] = prices.loc[prices["trade_date"].le(as_of)].copy()
+    snapshot = catalog.freeze("1900-01-01", str(as_of.date()), frames=frames)
+    bundle_hash = snapshot.fingerprint
+    job_date = as_of.date().isoformat()
+    release_token = config.release_sha256[:12] or "workspace"
+    job_id = job_id or f"daily_paper_{job_date}_{bundle_hash[:12]}_{release_token}"
+    job_root = state_root / "jobs" / f"job_id={job_id}"
+    if (job_root / "manifest.json").exists():
+        return json.loads((job_root / "manifest.json").read_text(encoding="utf-8"))
+    job_root.mkdir(parents=True, exist_ok=True)
+    registry_hash = sha256_json(
+        [
+            {"strategy_id": x.strategy_id, "version": x.version, "card": str(x.card_path)}
+            for x in registry.list()
+        ]
+    )
+    results: list[dict[str, Any]] = []
+    for allocation in config.strategies:
+        result = _run_one_isolated(
+            config=config,
+            allocation=allocation,
+            provider=provider,
+            registry=registry,
+            instruments=instruments,
+            frames=frames,
+            as_of=as_of,
+            calendar=calendar,
+            state_root=state_root,
+            bundle_hash=bundle_hash,
+            registry_hash=registry_hash,
+        )
+        results.append(result)
+    statuses = {str(row.get("status")) for row in results}
+    overall = (
+        "FAILED"
+        if statuses and statuses <= {"FAILED", "BLOCKED_ACCOUNTING"}
+        else ("PARTIAL" if statuses - {"PASS"} else "PASS")
+    )
+    manifest = {
+        "schema_version": "daily_paper_job/1.0",
+        "job_id": job_id,
+        "trade_date": job_date,
+        "status": overall,
+        "bundle_sha256": bundle_hash,
+        "registry_sha256": registry_hash,
+        "calendar_id": CALENDAR_ID,
+        "calendar_sha256": calendar_sha256,
+        "data_latest_date": latest_price_date.date().isoformat(),
+        "release_id": config.release_id,
+        "release_sha256": config.release_sha256,
+        "governance_receipt": governance_receipt,
+        "strategies": results,
+    }
+    write_json(job_root / "manifest.json", manifest)
+    return manifest
+
+
+def _run_one_isolated(**kwargs: Any) -> dict[str, Any]:
+    allocation = kwargs["allocation"]
+    config = kwargs["config"]
+    state_root = kwargs["state_root"]
+    as_of = kwargs["as_of"]
+    context = multiprocessing.get_context("fork")
+    output = context.Queue(maxsize=1)
+    process = context.Process(
+        target=_strategy_process_entry,
+        args=(output, kwargs),
+        name=f"etf-paper-{allocation.strategy_id}",
+    )
+    process.start()
+    process.join(timeout=config.strategy_timeout_seconds)
+    if process.is_alive():
+        process.terminate()
+        process.join(timeout=5)
+        result = _failed_strategy_result(
+            allocation, "TimeoutError", f"strategy exceeded {config.strategy_timeout_seconds}s"
+        )
+    else:
+        try:
+            result = output.get(timeout=1)
+        except Empty:
+            result = _failed_strategy_result(
+                allocation,
+                "ProcessExit",
+                f"strategy process exited with code {process.exitcode}",
+            )
+    output.close()
+    output.join_thread()
+    if result.get("status") in {"FAILED", "BLOCKED_ACCOUNTING"}:
+        error_root = state_root / "errors" / f"trade_date={pd.Timestamp(as_of).date().isoformat()}"
+        error_path = error_root / f"strategy_id={allocation.strategy_id}.json"
+        error_root.mkdir(parents=True, exist_ok=True)
+        if not error_path.exists():
+            write_json(error_path, result)
+        result["error_artifact"] = str(error_path)
+    return result
+
+
+def _strategy_process_entry(output: Any, kwargs: dict[str, Any]) -> None:
+    allocation = kwargs["allocation"]
+    try:
+        output.put(_run_one(**kwargs))
+    except Exception as exc:
+        output.put(_failed_strategy_result(allocation, type(exc).__name__, str(exc)))
+
+
+def _failed_strategy_result(
+    allocation: StrategyAllocation, error_type: str, message: str
+) -> dict[str, Any]:
+    accounting_block = any(
+        marker in message.lower()
+        for marker in (
+            "forward session chain",
+            "forward target hash",
+            "forward artifact hash",
+            "forward plan reference",
+            "accounting invariant",
+            "invariant violated",
+            "unsettled plan",
+            "legacy paper_session",
+        )
+    )
+    return {
+        "strategy_id": allocation.strategy_id,
+        "version": allocation.version,
+        "status": "BLOCKED_ACCOUNTING" if accounting_block else "FAILED",
+        "blocks": [
+            f"BLOCKED_ACCOUNTING:{message}"
+            if accounting_block
+            else f"exception:{error_type}:{message}"
+        ],
+    }
+
+
+def _run_one(
+    *,
+    config: DailyPaperConfig,
+    allocation: StrategyAllocation,
+    provider: ETFDataProvider,
+    registry: StrategyRegistry,
+    instruments: pd.DataFrame,
+    frames: dict[str, pd.DataFrame],
+    as_of: pd.Timestamp,
+    calendar: pd.DatetimeIndex,
+    state_root: Path,
+    bundle_hash: str,
+    registry_hash: str,
+) -> dict[str, Any]:
+    registered = registry.resolve(allocation.strategy_id, allocation.version)
+    profile_path = registered.profile_path(allocation.profile_id)
+    if profile_path is None or not profile_path.exists():
+        raise FileNotFoundError(
+            f"profile not found: {allocation.strategy_id}/{allocation.profile_id}"
+        )
+    profile = load_profile(
+        profile_path,
+        strategy_id=allocation.strategy_id,
+        strategy_version=allocation.version,
+        profile_id=allocation.profile_id,
+    )
+    blocks: list[str] = []
+    required = set(profile.required_datasets)
+    required.update(profile.required_history_sessions)
+    if allocation.strategy_id in {"etf_momentum_rsrs", "etf_bbi_broad", "etf_industry_rotation"}:
+        required.add("etf_market_intraday")
+    for dataset in required:
+        frame = frames.get(dataset)
+        if frame is None or frame.empty:
+            blocks.append(f"missing_dataset:{dataset}")
+            continue
+        if "trade_date" in frame:
+            dates = pd.to_datetime(frame["trade_date"], errors="coerce").dropna()
+            if dates.empty or dates.max().normalize() < as_of:
+                blocks.append(f"stale_dataset:{dataset}")
+            required_sessions = profile.required_history_sessions.get(dataset)
+            actual_sessions = int(dates.nunique())
+            if required_sessions is not None and actual_sessions < required_sessions:
+                blocks.append(
+                    f"insufficient_history:{dataset}:{actual_sessions}<{required_sessions}"
+                )
+    market_frame = frames.get("etf_market_daily")
+    if config.evidence_mode in {"official", "automated"} and (
+        market_frame is None
+        or "known_at" not in market_frame.columns
+        or pd.to_datetime(
+            market_frame.loc[pd.to_datetime(market_frame["trade_date"]).eq(as_of), "known_at"],
+            errors="coerce",
+        )
+        .dropna()
+        .empty
+    ):
+        blocks.append("known_at_missing")
+    universe_id = str(profile.raw.get("universe", ""))
+    if config.universe_memberships is None or not config.universe_memberships.exists():
+        raise FileNotFoundError("versioned universe membership registry is required")
+    definition = load_universe_definition(config.universe_memberships, universe_id)
+    membership = build_membership(
+        instruments,
+        universe_id=universe_id,
+        tradable_codes=definition["tradable_codes"],
+        signal_only_codes=definition["signal_only_codes"],
+        source_evidence_id=definition["source_evidence_id"],
+        effective_from=definition["effective_from"],
+    )
+    membership_hash_value = membership_hash(membership)
+    book_root = state_root / "paper"
+    state = load_forward_state(book_root, allocation.strategy_id, config.initial_capital)
+    current_date = as_of.date().isoformat()
+    existing_plan = (
+        session_path(book_root, allocation.strategy_id, current_date) / "plan_manifest.json"
+    )
+    if existing_plan.exists():
+        existing = json.loads(existing_plan.read_text(encoding="utf-8"))
+        return {
+            "strategy_id": allocation.strategy_id,
+            "version": allocation.version,
+            "status": str(existing.get("plan_status", "PASS")),
+            "phase": "IDEMPOTENT",
+            "action": str(existing.get("action", "")),
+            "blocks": list(existing.get("blocks", [])),
+            "artifact_path": str(existing_plan.parent),
+            "valid_forward_session": bool(
+                config.evidence_mode in {"official", "automated"} and not existing.get("blocks")
+            ),
+        }
+
+    prices = frames["etf_market_daily"].copy()
+    prices["trade_date"] = pd.to_datetime(prices["trade_date"])
+    settlement: dict[str, Any] = {}
+    if state.last_plan_date:
+        settlement = _settle_pending_and_recover_gaps(
+            config,
+            allocation,
+            book_root,
+            state,
+            prices=prices,
+            instruments=instruments,
+            calendar=calendar,
+            as_of=as_of,
+        )
+        state = load_forward_state(book_root, allocation.strategy_id, config.initial_capital)
+
+    # A signal-data block must not prevent settlement of the previous plan.
+    # It creates a HOLD target when one exists, never an implicit liquidation.
+    action = "HOLD_LAST_TARGET" if state.last_target_snapshot else "NO_POSITION"
+    plan_status = "BLOCKED_SIGNAL" if blocks else "HOLD_NOT_SCHEDULED"
+    valid = pd.DataFrame()
+    card = __import__("etf_strategy_admission.cards", fromlist=["load_card"]).load_card(
+        registered.card_path
+    )
+    runtime = build_runtime_spec(
+        card,
+        allocation=allocation.allocation,
+        profile_id=allocation.profile_id,
+        mode=config.mode,
+        profile=profile,
+        data_requirements_sha256="",
+        strategy_entrypoint=registered.strategy_entrypoint,
+    )
+    next_session = _next_session(calendar, as_of)
+    if next_session is None:
+        raise ValueError(f"no next execution session after {as_of.date()}")
+    known_at = _known_at(frames, as_of)
+    context = DecisionContext(
+        run_id=f"daily_paper_{as_of.date().isoformat()}",
+        as_of_date=as_of.date(),
+        known_cutoff=known_at,
+        decision_at=_decision_timestamp(
+            as_of,
+            pd.Timestamp(next_session),
+            known_at=known_at,
+            timing_version=config.decision_timing_version,
+        ),
+        effective_from=_execution_window_start(pd.Timestamp(next_session)),
+        mode=config.mode,
+        data_snapshot_id=bundle_hash,
+    )
+    bounded = {
+        name: frame.loc[pd.to_datetime(frame["trade_date"]).le(as_of)].copy()
+        if "trade_date" in frame.columns
+        else frame.copy()
+        for name, frame in frames.items()
+    }
+    bounded["universe_membership"] = membership
+    view = StrategyDataView(
+        bounded["etf_market_daily"],
+        instruments,
+        as_of,
+        pd.Timestamp(context.known_cutoff),
+        _dataset_frames=bounded,
+        universe_id=universe_id,
+    )
+    scheduled = _should_rebalance_forward(runtime, as_of, state.last_rebalance_date)
+    if not blocks and scheduled:
+        result = _evaluate_strategy(
+            registered.strategy,
+            StrategyRequest(runtime=runtime, context=context, data=view, trigger="schedule"),
+        )
+        validation = validate_intents(
+            result.intents,
+            runtime=runtime,
+            context=context,
+            instruments=view.universe(),
+            hard_risk_blocks=False,
+        )
+        if not validation.rejected.empty:
+            rule_ids = sorted(set(validation.rejected["rule_id"].astype(str)))
+            blocks.extend(f"intent_rejected:{rule_id}" for rule_id in rule_ids)
+        if (
+            allocation.strategy_id == "etf_momentum_r2"
+            and not validation.valid.empty
+            and (
+                pd.to_numeric(validation.valid["target_weight"], errors="coerce") > 0.5 + 1e-12
+            ).any()
+        ):
+            blocks.append("R2_WEIGHT_ABOVE_0_5_JK2BT_V1")
+        if not blocks and not validation.valid.empty:
+            valid = validation.valid
+            action = "REBALANCE"
+            plan_status = "READY"
+        elif not blocks and validation.valid.empty:
+            # Empty/no-signal is never a liquidation instruction.  Carry the
+            # last frozen target when one exists; on the first session remain
+            # uninvested rather than manufacturing an EXIT_TO_CASH intent.
+            action = "HOLD_LAST_TARGET" if state.last_target_snapshot else "NO_POSITION"
+            plan_status = "EMPTY_SIGNAL_HOLD"
+    elif not blocks and not scheduled:
+        plan_status = "NOT_SCHEDULED"
+
+    carried = _load_last_target(book_root, allocation.strategy_id, state)
+    if action == "HOLD_LAST_TARGET" and carried.empty:
+        action = "NO_POSITION"
+    target = valid if action == "REBALANCE" else carried
+    planned = _build_simulated_target_orders(
+        target if action == "REBALANCE" else pd.DataFrame(),
+        prices=prices,
+        as_of=as_of,
+        state=state,
+        scenario=config.scenario,
+    )
+    session_dir = write_forward_plan_v4(
+        book_root,
+        trade_date=current_date,
+        expected_execution_date=pd.Timestamp(next_session).date().isoformat(),
+        strategy_id=allocation.strategy_id,
+        strategy_version=allocation.version,
+        action=action,
+        plan_status=plan_status,
+        intent=valid,
+        carried_target=carried,
+        planned_orders=planned,
+        config_sha256=sha256_json(
+            {
+                "strategy": allocation.strategy_id,
+                "profile": profile.sha256,
+                "capital": config.initial_capital,
+                "decision_timing_version": config.decision_timing_version,
+            }
+        ),
+        data_bundle_sha256=bundle_hash,
+        data_policy_id=_artifact_id(config.data_policy),
+        evidence_set_id=config.evidence_set_id,
+        freeze_id=_eligibility_freeze_id(config.forward_eligibility),
+        release_sha256=config.release_sha256,
+        known_at=context.known_cutoff.isoformat(),
+        decision_at=context.decision_at.isoformat(),
+        decision_timing_version=config.decision_timing_version,
+        execution_window_start=context.effective_from.isoformat(),
+        previous_settlement_sha256=state.last_settlement_sha256,
+        evidence_class=config.evidence_mode,
+        blocks=blocks,
+    )
+    status = "PASS" if not blocks else "BLOCKED_DATA"
+    health = {
+        "data_freshness": "PASS"
+        if not any(code.startswith("stale_dataset:") for code in blocks)
+        else "BLOCK",
+        "pit_status": "PASS"
+        if not any("PIT" in code or "future" in code for code in blocks)
+        else "BLOCK",
+        "plan_status": plan_status,
+        "settlement_status": "T1_SETTLED" if settlement else "PENDING",
+        "rebalance_expected": bool(scheduled),
+        "rebalance_actual": action == "REBALANCE",
+        "target_rows": int(len(target)),
+    }
+    return {
+        "strategy_id": allocation.strategy_id,
+        "version": allocation.version,
+        "status": status,
+        "phase": "T_PLANNED",
+        "action": action,
+        "blocks": blocks,
+        "membership_sha256": membership_hash_value,
+        "intent_rows": len(valid),
+        "artifact_path": str(session_dir),
+        "health": health,
+        "incident_codes": list(blocks),
+        "valid_forward_session": bool(
+            config.evidence_mode in {"official", "automated"}
+            and not blocks
+            and action in {"REBALANCE", "HOLD_LAST_TARGET"}
+        ),
+        **settlement,
+    }
+
+
+def _next_session(calendar: pd.DatetimeIndex, date: pd.Timestamp) -> pd.Timestamp | None:
+    later = calendar[calendar > pd.Timestamp(date)]
+    return pd.Timestamp(later[0]) if len(later) else None
+
+
+def _execution_window_start(session: pd.Timestamp) -> Any:
+    value = pd.Timestamp(session)
+    if value.tzinfo is None:
+        value = value.tz_localize("Asia/Shanghai")
+    else:
+        value = value.tz_convert("Asia/Shanghai")
+    return value.replace(hour=9, minute=30, second=0, microsecond=0).to_pydatetime()
+
+
+def _decision_timestamp(
+    as_of: pd.Timestamp,
+    next_session: pd.Timestamp,
+    *,
+    known_at: pd.Timestamp,
+    timing_version: str,
+) -> Any:
+    """Derive a versioned decision time that never precedes its data cutoff."""
+    now = pd.Timestamp.now(tz="Asia/Shanghai")
+    as_of_local = _shanghai_timestamp(as_of)
+    execution = pd.Timestamp(_execution_window_start(next_session))
+    if timing_version == POST_BUNDLE_KNOWN_AT_TIMING_VERSION:
+        decision = _shanghai_timestamp(known_at)
+    elif timing_version == LEGACY_DECISION_TIMING_VERSION:
+        decision = (
+            now
+            if now.normalize() == as_of_local.normalize() and now < execution
+            else as_of_local.replace(hour=16, minute=1, second=0, microsecond=0)
+        )
+    else:
+        raise ValueError(f"unsupported decision timing version: {timing_version}")
+    if decision >= execution:
+        raise ValueError(
+            "decision timestamp must precede the next execution window: "
+            f"decision={decision.isoformat()} execution={execution.isoformat()}"
+        )
+    return decision.to_pydatetime()
+
+
+def _shanghai_timestamp(value: object) -> pd.Timestamp:
+    timestamp = pd.Timestamp(value)
+    return (
+        timestamp.tz_localize("Asia/Shanghai")
+        if timestamp.tzinfo is None
+        else timestamp.tz_convert("Asia/Shanghai")
+    )
+
+
+def _known_at(frames: dict[str, pd.DataFrame], as_of: pd.Timestamp) -> pd.Timestamp:
+    """Use an explicit provider timestamp when available, never midnight by default."""
+    frame = frames.get("etf_market_daily")
+    if frame is not None and "known_at" in frame.columns:
+        values = pd.to_datetime(
+            frame.loc[pd.to_datetime(frame["trade_date"]).eq(as_of), "known_at"], errors="coerce"
+        ).dropna()
+        if not values.empty:
+            value = pd.Timestamp(values.max())
+            return value.tz_localize("Asia/Shanghai") if value.tzinfo is None else value
+    value = pd.Timestamp(as_of)
+    if value.tzinfo is None:
+        value = value.tz_localize("Asia/Shanghai")
+    else:
+        value = value.tz_convert("Asia/Shanghai")
+    value = value.replace(hour=16, minute=0, second=0, microsecond=0)
+    return value
+
+
+def _artifact_id(path: Path | None) -> str:
+    if path is None or not path.exists():
+        return ""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return str(raw.get("policy_id", raw.get("eligibility_id", "")))
+    except (OSError, json.JSONDecodeError):
+        return ""
+
+
+def _resolve_json_artifact(path: Path, filename: str) -> Path:
+    """Resolve one explicitly selected immutable artifact, never ``latest``."""
+    if path.is_file():
+        if path.name == "latest" or "latest" in path.parts:
+            raise ValueError("latest is not allowed as an official artifact input")
+        return path
+    if not path.is_dir():
+        return path
+    candidates = sorted(path.glob(f"*_id=*/{filename}"))
+    if len(candidates) != 1:
+        raise ValueError(
+            f"artifact directory must resolve to exactly one {filename}; found {len(candidates)}"
+        )
+    if "latest" in candidates[0].parts:
+        raise ValueError("latest is not allowed as an official artifact input")
+    return candidates[0]
+
+
+def _eligibility_freeze_id(path: Path | None) -> str:
+    if path is None or not path.exists():
+        return ""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return str(raw.get("freeze_id", ""))
+    except (OSError, json.JSONDecodeError):
+        return ""
+
+
+def _load_last_target(book_root: Path, strategy_id: str, state: ForwardState) -> pd.DataFrame:
+    if not state.last_rebalance_date:
+        return pd.DataFrame()
+    session = session_path(book_root, strategy_id, state.last_rebalance_date)
+    if not (session / "settlement_manifest.json").exists():
+        return pd.DataFrame()
+    return read_forward_target(session)
+
+
+def _build_simulated_target_orders(
+    target: pd.DataFrame,
+    *,
+    prices: pd.DataFrame,
+    as_of: pd.Timestamp,
+    state: ForwardState,
+    scenario: ExecutionScenario,
+) -> pd.DataFrame:
+    """Create T-close target-notional estimates, never broker share orders."""
+    columns = [
+        "security_code",
+        "target_weight",
+        "t_close_nav",
+        "t_close_reference_price",
+        "estimated_target_notional",
+        "estimated_requested_notional",
+        "order_semantics",
+        "execution_policy_id",
+        "execution_policy_version",
+    ]
+    if target.empty:
+        return pd.DataFrame(columns=columns)
+    close = prices.loc[prices["trade_date"].eq(as_of)].set_index("security_code")["close"]
+    nav_t = float(state.cash) + sum(
+        float(shares) * float(close.get(code, 0.0)) for code, shares in state.holdings.items()
+    )
+    if nav_t <= 0:
+        nav_t = float(state.nav)
+    rows: list[dict[str, Any]] = []
+    for row in target.itertuples(index=False):
+        code = str(getattr(row, "security_code"))
+        weight = float(getattr(row, "target_weight"))
+        price = float(close.get(code, 0.0))
+        current_notional = float(state.holdings.get(code, 0.0)) * price
+        target_notional = nav_t * weight
+        rows.append(
+            {
+                "security_code": code,
+                "target_weight": weight,
+                "t_close_nav": nav_t,
+                "t_close_reference_price": price,
+                "estimated_target_notional": target_notional,
+                "estimated_requested_notional": target_notional - current_notional,
+                "order_semantics": "SIMULATED_TARGET_NOTIONAL",
+                "execution_policy_id": scenario.policy_id,
+                "execution_policy_version": scenario.policy_version,
+            }
+        )
+    return pd.DataFrame(rows, columns=columns)
+
+
+def _should_rebalance_forward(runtime: Any, as_of: pd.Timestamp, previous: str | None) -> bool:
+    previous_date = pd.Timestamp(previous) if previous else None
+    return _should_rebalance(runtime, pd.Timestamp(as_of), previous_date)
+
+
+def _settle_pending_and_recover_gaps(
+    config: DailyPaperConfig,
+    allocation: StrategyAllocation,
+    root: Path,
+    state: ForwardState,
+    *,
+    prices: pd.DataFrame,
+    instruments: pd.DataFrame,
+    calendar: pd.DatetimeIndex,
+    as_of: pd.Timestamp,
+) -> dict[str, Any]:
+    """Settle pending plans in order and materialize missed dates as HOLD sessions."""
+    metrics: dict[str, Any] = {}
+    current = state
+    while current.last_plan_date:
+        plan_date = pd.Timestamp(current.last_plan_date)
+        plan_session = session_path(root, allocation.strategy_id, plan_date.date().isoformat())
+        plan_path = plan_session / "plan_manifest.json"
+        if not plan_path.exists():
+            raise ValueError(f"state references missing forward plan: {plan_session}")
+        plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        expected = pd.Timestamp(plan["expected_execution_date"])
+        settlement_path = plan_session / "settlement_manifest.json"
+        if expected > as_of:
+            break
+        if not settlement_path.exists():
+            metrics = _settle_one_v4(
+                config,
+                allocation,
+                root,
+                current,
+                plan_session=plan_session,
+                settlement_date=expected,
+                prices=prices,
+                instruments=instruments,
+            )
+            current = load_forward_state(root, allocation.strategy_id, config.initial_capital)
+        if expected >= as_of:
+            break
+        # The controller did not run after this settlement date.  Create a
+        # recovery-only HOLD plan for the next missing trading date.  It never
+        # calls the strategy and is excluded from official forward counts.
+        missing_plan_date = expected
+        next_execution = _next_session(calendar, missing_plan_date)
+        if next_execution is None or next_execution > as_of:
+            break
+        missing_path = session_path(
+            root, allocation.strategy_id, missing_plan_date.date().isoformat()
+        )
+        if not (missing_path / "plan_manifest.json").exists():
+            carried = _load_last_target(root, allocation.strategy_id, current)
+            action = "HOLD_LAST_TARGET" if not carried.empty else "NO_POSITION"
+            write_forward_plan_v4(
+                root,
+                trade_date=missing_plan_date.date().isoformat(),
+                expected_execution_date=next_execution.date().isoformat(),
+                strategy_id=allocation.strategy_id,
+                strategy_version=allocation.version,
+                action=action,
+                plan_status="MISSED_FORWARD_SESSION",
+                intent=pd.DataFrame(),
+                carried_target=carried,
+                planned_orders=pd.DataFrame(columns=["security_code", "target_weight"]),
+                config_sha256=sha256_json({"recovery": True, "strategy": allocation.strategy_id}),
+                data_bundle_sha256="recovery",
+                data_policy_id="",
+                evidence_set_id="",
+                freeze_id="",
+                release_sha256=config.release_sha256,
+                known_at="",
+                decision_at="",
+                decision_timing_version=config.decision_timing_version,
+                execution_window_start="",
+                previous_settlement_sha256=current.last_settlement_sha256,
+                evidence_class="engineering",
+                blocks=["MISSED_FORWARD_SESSION"],
+            )
+            current = load_forward_state(root, allocation.strategy_id, config.initial_capital)
+        else:
+            current = load_forward_state(root, allocation.strategy_id, config.initial_capital)
+    return metrics
+
+
+def _settle_one_v4(
+    config: DailyPaperConfig,
+    allocation: StrategyAllocation,
+    root: Path,
+    state: ForwardState,
+    *,
+    plan_session: Path,
+    settlement_date: pd.Timestamp,
+    prices: pd.DataFrame,
+    instruments: pd.DataFrame,
+) -> dict[str, Any]:
+    plan = json.loads((plan_session / "plan_manifest.json").read_text(encoding="utf-8"))
+    planned_date = pd.Timestamp(plan["plan_date"])
+    target_frame = read_forward_target(plan_session)
+    target = {
+        str(row.security_code): float(row.target_weight)
+        * float(getattr(row, "exposure_multiplier", 1.0))
+        for row in target_frame.itertuples()
+    }
+    current_bars = prices.loc[prices["trade_date"].eq(planned_date)].copy()
+    execution_bars = prices.loc[prices["trade_date"].eq(settlement_date)].copy()
+    if current_bars.empty or execution_bars.empty:
+        raise ValueError(
+            f"settlement bars missing for {planned_date.date()} -> {settlement_date.date()}"
+        )
+    if not {"open", "close"}.issubset(current_bars.columns) or not {
+        "open",
+        "close",
+    }.issubset(execution_bars.columns):
+        raise ValueError("BLOCKED_CORE_MARKET_DATA: open and close are required for settlement")
+    open_prices = execution_bars.set_index("security_code")["open"].to_dict()
+    close_prices = execution_bars.set_index("security_code")["close"].to_dict()
+    required_open_codes = set(state.holdings) | set(target)
+    missing_open = sorted(
+        code
+        for code in required_open_codes
+        if code not in open_prices or pd.isna(open_prices[code]) or float(open_prices[code]) <= 0
+    )
+    if missing_open:
+        raise ValueError(f"BLOCKED_CORE_MARKET_DATA: missing T+1 open for {missing_open}")
+    if state.holdings and not target and plan.get("action") == "NO_POSITION":
+        raise ValueError("NO_POSITION cannot clear non-empty holdings")
+    account = TargetWeightAccount(
+        capital_base=config.initial_capital,
+        cash=state.cash,
+        holdings=dict(state.holdings),
+        previous_nav=state.nav,
+    )
+    pretrade_nav_open = float(state.cash) + sum(
+        shares * float(open_prices[code]) for code, shares in state.holdings.items()
+    )
+    result = execute_rebalance(
+        run_id=f"forward_{settlement_date.date().isoformat()}",
+        strategy_id=allocation.strategy_id,
+        strategy_version=allocation.version,
+        intent_id=str(plan.get("intent_id") or plan.get("carried_intent_id") or plan["session_id"]),
+        trade_date=settlement_date,
+        current_prices=open_prices,
+        execution_bars=execution_bars,
+        target_weights=target,
+        current_holdings=account.holdings,
+        cash=float(account.cash or 0.0),
+        scenario=config.scenario,
+        nav=pretrade_nav_open,
+        instrument_master=instruments,
+    )
+    account.apply_execution(result.records, result.cash_after, result.holdings_after)
+    row = account.close_day(
+        settlement_date, close_prices, target, result.records, result.total_fees
+    )
+    daily = account.daily_pnl()
+    settle_forward_plan_v4(
+        root,
+        planned_date=planned_date.date().isoformat(),
+        settlement_date=settlement_date.date().isoformat(),
+        strategy_id=allocation.strategy_id,
+        execution=result.records,
+        holdings=account.holdings_frame(),
+        cash=account.cash_frame(),
+        daily_pnl=daily,
+        operational_timeliness="ON_TIME" if planned_date < settlement_date else "LATE_SETTLEMENT",
+    )
+    nav_value = float(str(row["nav"]))
+    nav_open_value = float(str(row["nav_open"]))
+    return {
+        "settlement_date": settlement_date.date().isoformat(),
+        "nav": nav_value,
+        "daily_pnl": nav_value - nav_open_value,
+        "pretrade_nav_open": pretrade_nav_open,
+        "cash": float(account.cash or 0.0),
+        "fees": float(result.total_fees),
+        "slippage": float(result.records["slippage_cost"].sum())
+        if not result.records.empty
+        else 0.0,
+        "filled_notional": float(result.total_filled_notional),
+        "fill_ratio": float(str(row["fill_ratio"])),
+        "target_drift": float(str(row["actual_target_drift"])),
+        "settlement_artifact_path": str(plan_session),
+    }
+
+
+def _catalog_specs() -> tuple[DatasetSpec, ...]:
+    return tuple(
+        DatasetSpec(name, f"{name}/1.0", "T_close", optional=True)
+        for name in (
+            "etf_nav_iopv",
+            "etf_market_intraday",
+            "index_market_daily",
+            "regime_daily",
+            "industry_membership",
+            "cross_border_calendar",
+        )
+    )
+
+
+def _ensure_book_config(state_root: Path, config: DailyPaperConfig) -> None:
+    path = state_root / "paper_book_config.json"
+    payload = {
+        "schema_version": "paper_book_config/2.0",
+        "book_id": config.book_id,
+        "session_schema_version": "paper_session/4.0",
+        "state_schema_version": "paper_book_state/3.0",
+        "initial_capital": config.initial_capital,
+        "account_isolation": "one_account_per_strategy",
+        "strategies": [
+            {"strategy_id": row.strategy_id, "strategy_version": row.version}
+            for row in config.strategies
+        ],
+    }
+    if path.exists():
+        existing = json.loads(path.read_text(encoding="utf-8"))
+        if existing != payload:
+            raise ValueError(f"paper book config conflict: {path}")
+        return
+    write_json(path, payload)
+
+
+def _write_terminal_job(
+    state_root: Path,
+    report_dir: Path,
+    *,
+    date: str,
+    status: str,
+    reason: str,
+    config: DailyPaperConfig,
+    latest_data_date: str,
+    calendar_sha256: str,
+) -> dict[str, Any]:
+    release_token = config.release_sha256[:12] or "workspace"
+    job_id = f"daily_paper_{status.lower()}_{date}_{release_token}"
+    job_root = state_root / "jobs" / f"job_id={job_id}"
+    manifest_path = job_root / "manifest.json"
+    if manifest_path.exists():
+        return json.loads(manifest_path.read_text(encoding="utf-8"))
+    payload = {
+        "schema_version": "daily_paper_job/1.0",
+        "job_id": job_id,
+        "trade_date": date,
+        "status": status,
+        "reason": reason,
+        "data_latest_date": latest_data_date,
+        "calendar_id": CALENDAR_ID,
+        "calendar_sha256": calendar_sha256,
+        "release_id": config.release_id,
+        "release_sha256": config.release_sha256,
+        "strategies": [],
+    }
+    job_root.mkdir(parents=True, exist_ok=True)
+    write_json(manifest_path, payload)
+    from .daily_report import render_daily_report
+
+    render_daily_report(manifest_path, report_dir)
+    return payload
+
+
+def _materialize_initial_forward_recovery(
+    config: DailyPaperConfig,
+    book_root: Path,
+    plan_date: pd.Timestamp,
+    execution_date: pd.Timestamp | None,
+) -> None:
+    """Record a missed first date without counting it as official evidence."""
+    if execution_date is None:
+        raise ValueError("no execution session available for initial recovery")
+    session = session_path(book_root, "etf_momentum_return", plan_date.date().isoformat())
+    if (session / "plan_manifest.json").exists():
+        return
+    write_forward_plan_v4(
+        book_root,
+        trade_date=plan_date.date().isoformat(),
+        expected_execution_date=execution_date.date().isoformat(),
+        strategy_id="etf_momentum_return",
+        strategy_version="v2",
+        action="NO_POSITION",
+        plan_status="MISSED_FORWARD_SESSION",
+        intent=pd.DataFrame(),
+        carried_target=pd.DataFrame(columns=["security_code", "target_weight"]),
+        planned_orders=pd.DataFrame(columns=["security_code", "target_weight"]),
+        config_sha256=sha256_json({"recovery": True, "strategy": "etf_momentum_return"}),
+        data_bundle_sha256="recovery",
+        data_policy_id="",
+        evidence_set_id="",
+        freeze_id="",
+        release_sha256=config.release_sha256,
+        known_at="",
+        decision_at="",
+        decision_timing_version=config.decision_timing_version,
+        execution_window_start="",
+        previous_settlement_sha256=None,
+        evidence_class="engineering",
+        blocks=["MISSED_FORWARD_SESSION"],
+    )

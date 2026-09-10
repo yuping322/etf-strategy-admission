@@ -1,0 +1,147 @@
+#!/bin/bash
+set -euo pipefail
+
+export TZ=Asia/Shanghai
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PYTHONDONTWRITEBYTECODE=1
+ENV_FILE="${ETF_ADMISSION_ENV:-/Users/yuping/.etf-strategy-admission/cron.env}"
+if [ ! -f "$ENV_FILE" ]; then
+  echo "missing cron environment: $ENV_FILE" >&2
+  exit 2
+fi
+# shellcheck disable=SC1090
+source "$ENV_FILE"
+
+RELEASE_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+PYTHON="$RELEASE_ROOT/venv/bin/python"
+CLI="$RELEASE_ROOT/venv/bin/etf-admission"
+CONFIG="$RELEASE_ROOT/source/config/daily_paper.yaml"
+STATE_ROOT="${ETF_ADMISSION_STATE_ROOT:-/Users/yuping/.etf-strategy-admission/state-v4}"
+REPORT_ROOT="${ETF_ADMISSION_REPORT_ROOT:-/Users/yuping/.etf-strategy-admission/reports}"
+ALERT_DIR="$STATE_ROOT/alerts"
+LOCK_DIR="$STATE_ROOT/daily-paper.lock"
+mkdir -p "$STATE_ROOT/logs" "$ALERT_DIR"
+
+alert() {
+  reason="$1"
+  code="$2"
+  printf '{"status":"INFRA_OR_DATA_FAILED","reason":"%s","exit_code":%s,"at":"%s"}\n' \
+    "$reason" "$code" "$(date -Iseconds)" > "$ALERT_DIR/$(date +%Y-%m-%dT%H%M%S)-daily-paper.json"
+}
+
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+  if [ -f "$LOCK_DIR/pid" ]; then
+    owner="$(sed -n '1p' "$LOCK_DIR/pid")"
+    if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
+      echo "daily paper already running as pid $owner" >&2
+      exit 0
+    fi
+  fi
+  rmdir "$LOCK_DIR" 2>/dev/null || true
+  if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+    alert "stale_or_conflicting_lock" 2
+    exit 2
+  fi
+fi
+printf '%s\n' "$$" > "$LOCK_DIR/pid"
+cleanup_lock() {
+  /bin/rm -f "$LOCK_DIR/pid"
+  rmdir "$LOCK_DIR" 2>/dev/null || true
+}
+trap cleanup_lock EXIT INT TERM
+
+if [ ! -x "$PYTHON" ] || [ ! -x "$CLI" ] || [ ! -f "$CONFIG" ]; then
+  alert "release_runtime_incomplete" 2
+  exit 2
+fi
+if ! "$PYTHON" "$RELEASE_ROOT/source/tools/release_integrity.py" verify "$RELEASE_ROOT"; then
+  alert "release_integrity_failed" 2
+  exit 2
+fi
+export ETF_ADMISSION_RELEASE_ID="$(sed -n 's/.*"release_id": "\([^"]*\)".*/\1/p' "$RELEASE_ROOT/release_manifest.json")"
+export ETF_ADMISSION_RELEASE_SHA256="$(sed -n 's/.*"release_sha256": "\([^"]*\)".*/\1/p' "$RELEASE_ROOT/release_manifest.json")"
+
+ANALYSIS_V2_WHEEL="$(find "$RELEASE_ROOT/wheels/core" -maxdepth 1 -type f -name 'analysis_v2-*.whl' -print | sed -n '1p')"
+ANALYSIS_V2_WHEEL_COUNT="$(find "$RELEASE_ROOT/wheels/core" -maxdepth 1 -type f -name 'analysis_v2-*.whl' -print | wc -l | tr -d ' ')"
+if [ -z "$ANALYSIS_V2_WHEEL" ] || [ "$ANALYSIS_V2_WHEEL_COUNT" -ne 1 ]; then
+  alert "analysis_v2_release_artifact_missing_or_ambiguous" 2
+  exit 2
+fi
+if ! "$CLI" dependency-verify \
+  --lock "$RELEASE_ROOT/source/dependency/analysis_v2.lock.yaml" \
+  --artifact "$ANALYSIS_V2_WHEEL"; then
+  alert "analysis_v2_dependency_verification_failed" 2
+  exit 2
+fi
+
+BUNDLE_POINTER="${ETF_ADMISSION_BUNDLE_POINTER:-/Users/yuping/.etf-strategy-admission/data/current_bundle}"
+BUNDLE_ROOT="${ETF_ADMISSION_BUNDLE_ROOT:-/Users/yuping/.etf-strategy-admission/data/bundles}"
+BOOTSTRAP_BUNDLE="${ETF_ADMISSION_BOOTSTRAP_BUNDLE:-${ETF_ADMISSION_PARQUET_ROOT:-}}"
+if [ -f "$BUNDLE_POINTER" ]; then
+  ACTIVE_BUNDLE="$(sed -n '1p' "$BUNDLE_POINTER")"
+else
+  ACTIVE_BUNDLE="$BOOTSTRAP_BUNDLE"
+fi
+if [ -z "$ACTIVE_BUNDLE" ] || [ ! -d "$ACTIVE_BUNDLE" ]; then
+  alert "immutable_bundle_missing" 2
+  exit 2
+fi
+
+if [ "${ETF_ADMISSION_FETCH_DAILY:-1}" = "1" ]; then
+  mkdir -p "$BUNDLE_ROOT"
+  update_attempts="${ETF_ADMISSION_UPDATE_ATTEMPTS:-3}"
+  case "$update_attempts" in
+    ''|*[!0-9]*) update_attempts=3 ;;
+  esac
+  [ "$update_attempts" -ge 1 ] || update_attempts=1
+  update_delay="${ETF_ADMISSION_UPDATE_RETRY_DELAY_SECONDS:-60}"
+  attempt=1
+  fetch_code=1
+  while [ "$attempt" -le "$update_attempts" ]; do
+    set +e
+    "$PYTHON" "$RELEASE_ROOT/source/scripts/update_tencent_etf_bundle.py" \
+      --previous "$ACTIVE_BUNDLE" --output-root "$BUNDLE_ROOT" \
+      --target-date "$(date +%F)" --pointer "$BUNDLE_POINTER"
+    fetch_code=$?
+    set -e
+    [ "$fetch_code" -eq 0 ] && break
+    if [ "$attempt" -lt "$update_attempts" ]; then
+      sleep "$update_delay"
+    fi
+    attempt=$((attempt + 1))
+  done
+  if [ "$fetch_code" -ne 0 ]; then
+    echo "daily bundle update not ready; controller will fail closed on the prior bundle" >&2
+  elif [ -f "$BUNDLE_POINTER" ]; then
+    ACTIVE_BUNDLE="$(sed -n '1p' "$BUNDLE_POINTER")"
+  fi
+fi
+
+if ! "$CLI" data-bundle-verify --root "$ACTIVE_BUNDLE"; then
+  alert "bundle_verification_failed" 2
+  exit 2
+fi
+if ! "$CLI" strategy-wheel-verify \
+  --wheel-dir "$RELEASE_ROOT/wheels/strategies" \
+  --lock "$RELEASE_ROOT/source/dependency/strategy_wheels.lock.yaml"; then
+  alert "strategy_wheel_verification_failed" 2
+  exit 2
+fi
+if ! "$CLI" registry-verify --project-root "$RELEASE_ROOT/source" \
+  --lock "$RELEASE_ROOT/source/dependency/strategy_registry.lock.yaml" \
+  --parquet-root "$ACTIVE_BUNDLE" --installed; then
+  alert "installed_registry_verification_failed" 2
+  exit 2
+fi
+
+set +e
+perl -e 'alarm 1800; exec @ARGV' "$CLI" daily-paper-run \
+  --config "$CONFIG" --target-date auto --state-dir "$STATE_ROOT" \
+  --report-dir "$REPORT_ROOT" --project-root "$RELEASE_ROOT/source" \
+  --parquet-root "$ACTIVE_BUNDLE" --installed-registry
+code=$?
+set -e
+if [ "$code" -ne 0 ]; then
+  alert "daily_controller_failed" "$code"
+fi
+exit "$code"

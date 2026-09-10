@@ -1,0 +1,72 @@
+schema_version: etf_strategy_card/1.0
+strategy_id: etf_momentum_rsrs_fixture
+version: v1
+display_name: ETF Fixture Fixed Weight
+status: registered
+family: rotation
+
+hypothesis:
+  economic_logic: deterministic fixture used to validate target-weight runtime
+  expected_edge: none; this is an engineering fixture
+  falsification: accounting or schema invariants fail
+
+universe:
+  sleeves: [broad_style, defensive]
+  universe_policy: fixture
+  min_listing_days: 0
+  min_adv_20d_cny: 0
+  clone_policy: best_liquidity_tracking_cost
+
+signal_definition:
+  features: []
+  score: fixed_weight
+  weights: {510300.SH: 0.6, 511880.SH: 0.4}
+  gate: null
+  selection: {type: explicit}
+  allocation: {type: explicit}
+  rebalance: {type: daily}
+
+execution:
+  decision_time: T_close
+  effective_from: T_plus_1_open
+  primary_model: next_open
+  alternatives: []
+  max_participation: 0.50
+  min_trade_notional_cny: 100
+  allow_renormalize_after_reject: false
+
+data:
+  sources:
+    - {logical_name: etf_market_daily, known_at: T_close}
+    - {logical_name: etf_instrument_master, known_at: effective_interval}
+  point_in_time_risks: []
+
+evidence:
+  external_project: local_fixture
+  external_code_revision: fixture
+  experiment_family: fixture
+  final_experiment_id: fixture
+  trial_census_status: complete
+  research_period: [2026-01-02, 2026-01-22]
+  validation_period: [2026-01-02, 2026-01-22]
+  lockbox_period: [2026-01-02, 2026-01-22]
+
+expected_defects:
+  - engineering_fixture
+
+risk_budget:
+  max_portfolio_weight: 1.0
+  max_single_etf_weight: 0.80
+  max_sleeve_weight: 1.0
+  max_underlying_index_weight: 0.80
+  max_monthly_turnover: 10.0
+
+admission:
+  requested_role: None
+  minimum_decision: Watch
+  hard_blocks: [accounting_unbalanced]
+
+ownership:
+  owner: etf_strategy_admission
+  created_at: 2026-07-31T12:00:00+08:00
+  strategy_entrypoint: etf_momentum_rsrs_fixture:generate_intent

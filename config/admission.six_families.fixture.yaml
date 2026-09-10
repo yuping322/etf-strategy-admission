@@ -1,0 +1,27 @@
+schema_version: etf_admission_config/1.0
+run:
+  run_id: six_families_fixture_20260731
+  mode: admission
+  start: 2026-01-02
+  end: 2026-08-14
+  as_of: 2026-08-14T18:30:00+08:00
+strategies:
+  - {strategy_id: etf_momentum_classic, version: v1, allocation: 0.1666667, profile_id: fixture_v1}
+  - {strategy_id: etf_momentum_r2, version: v1, allocation: 0.1666667, profile_id: fixture_v1}
+  - {strategy_id: etf_momentum_rsrs, version: v1, allocation: 0.1666667, profile_id: fixture_v1}
+  - {strategy_id: etf_bbi_broad, version: v1, allocation: 0.1666667, profile_id: fixture_v1}
+  - {strategy_id: etf_industry_rotation, version: v1, allocation: 0.1666667, profile_id: fixture_v1}
+  - {strategy_id: etf_epo_lowcorr, version: v1, allocation: 0.1666665, profile_id: fixture_v1}
+evaluation:
+  benchmark_id: cash
+  primary_scenario: family_base
+  periods:
+    validation: [2026-01-02, 2026-02-27]
+    lockbox: [2026-03-02, 2026-04-30]
+    forward: [2026-05-01, 2026-08-14]
+  scenarios:
+    - {scenario_id: family_base, execution_model: next_open, commission_rate: 0.0003, exchange_fee_rate: 0.0001, slippage_bps: 1.0, participation_rate: 0.50, min_trade_notional: 100, lot_size: 100}
+    - {scenario_id: family_stress, execution_model: next_open, commission_rate: 0.0008, exchange_fee_rate: 0.0002, slippage_bps: 5.0, participation_rate: 0.10, min_trade_notional: 100, lot_size: 100}
+data: {strict: true}
+outputs: {root: var/runs}
+decision: {rule_set: etf_admission_rules_v1, fail_closed: true}

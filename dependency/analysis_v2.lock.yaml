@@ -1,0 +1,11 @@
+schema_version: analysis_v2_dependency_lock/1.0
+package: analysis_v2
+distribution: wheel
+version: 2.0.1
+artifact_sha256: a2b3ae6d2301b53266677630348c25942c2408cd66eb2b82859e9eedef3b6f95
+api_contract: analysis_v2_public_api/1.0
+source_commit: 954ce3ca5a62acebe81533e416e0a2e026a2f095
+status: locked
+notes:
+  - Built from the clean analysis_v2 commit and verified against the public ETF domain contract.
+  - The wheel must be installed in the evaluation environment before admission.

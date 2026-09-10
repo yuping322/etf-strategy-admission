@@ -1,0 +1,28 @@
+# LEGACY official-human workflow. Personal runs use personal_forward.yaml and
+# an automatically generated technical_evidence_set/1.0 instead.
+schema_version: etf_daily_paper/1.0
+timezone: Asia/Shanghai
+mode: official_paper
+book_id: golden_momentum_forward_v4_20260801
+evidence_mode: official
+evidence_set_id: golden_momentum_forward_20260801
+release_id: 20260801T000009Z-p0-v3
+release_sha256: e5203d44456e845e41408ac09a50033349ede80ad7ba359580b994669f624057
+forward_eligibility: var/evidence/golden_momentum/forward_eligibility.json
+data_policy: var/evidence/golden_momentum/data_governance_policy.json
+release_manifest: var/evidence/golden_momentum/release_manifest.json
+initial_capital: 1000000
+paths:
+  state: var/forward/golden_momentum_state
+  reports: var/forward/golden_momentum_reports
+  universe_memberships: universe_memberships.yaml
+execution:
+  scenario_id: paper_next_open_v2
+  commission_rate: 0.0003
+  exchange_fee_rate: 0.0001
+  slippage_bps: 1.0
+  participation_rate: 0.02
+  min_trade_notional: 10000
+  lot_size: 100
+strategies:
+  - {strategy_id: etf_momentum_return, version: v2, profile_id: analysis_v2_v2, allocation: 1.0, required: true}

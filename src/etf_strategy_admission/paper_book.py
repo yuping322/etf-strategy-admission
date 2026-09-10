@@ -1,0 +1,341 @@
+"""Append-only ETF paper book with explicit T/T+1 session phases."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from .artifacts import sha256_json, write_json
+from .paper import _hash_frame
+
+
+@dataclass(frozen=True)
+class PaperBookConfig:
+    book_id: str
+    strategy_ids: tuple[str, ...]
+    profile_sha256: str
+    runtime_sha256: str
+    execution_contract: dict[str, Any]
+    first_trade_date: str | None = None
+    schema_version: str = "paper_book_config/1.0"
+
+    @property
+    def config_sha256(self) -> str:
+        return sha256_json(
+            {
+                "book_id": self.book_id,
+                "strategy_ids": self.strategy_ids,
+                "profile_sha256": self.profile_sha256,
+                "runtime_sha256": self.runtime_sha256,
+                "execution_contract": self.execution_contract,
+                "first_trade_date": self.first_trade_date,
+                "schema_version": self.schema_version,
+            }
+        )
+
+
+def init_paper_book(root: Path, config: PaperBookConfig) -> Path:
+    """Create or verify a frozen paper-book contract."""
+    root = root.resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / "book_config.json"
+    payload = {
+        "schema_version": config.schema_version,
+        "book_id": config.book_id,
+        "strategy_ids": list(config.strategy_ids),
+        "profile_sha256": config.profile_sha256,
+        "runtime_sha256": config.runtime_sha256,
+        "execution_contract": config.execution_contract,
+        "first_trade_date": config.first_trade_date,
+        "config_sha256": config.config_sha256,
+    }
+    if path.exists():
+        existing = json.loads(path.read_text(encoding="utf-8"))
+        if existing.get("config_sha256") != config.config_sha256:
+            raise FileExistsError(f"paper book contract conflict: {root}")
+        return path
+    write_json(path, payload)
+    return path
+
+
+def write_t_session(
+    root: Path,
+    *,
+    trade_date: str,
+    strategy_id: str,
+    strategy_version: str,
+    intent: pd.DataFrame,
+    planned_orders: pd.DataFrame,
+    config_sha256: str,
+) -> Path:
+    """Persist the T decision and planned orders idempotently."""
+    session = _session_path(root, trade_date, strategy_id)
+    session.mkdir(parents=True, exist_ok=True)
+    manifest_path = session / "manifest.json"
+    intent_hash = _hash_frame(intent)
+    orders_hash = _hash_frame(planned_orders)
+    payload = {
+        "schema_version": "paper_session/2.0",
+        "trade_date": trade_date,
+        "strategy_id": strategy_id,
+        "strategy_version": strategy_version,
+        "config_sha256": config_sha256,
+        "intent_sha256": intent_hash,
+        "planned_orders_sha256": orders_hash,
+        "phase": "T_PLANNED",
+    }
+    if manifest_path.exists():
+        existing = json.loads(manifest_path.read_text(encoding="utf-8"))
+        for key in (
+            "strategy_id",
+            "strategy_version",
+            "config_sha256",
+            "intent_sha256",
+            "planned_orders_sha256",
+        ):
+            if existing.get(key) != payload[key]:
+                raise FileExistsError(f"paper T-session hash conflict: {session}")
+        return session
+    _atomic_frame(intent, session / "target_portfolio_intent.parquet")
+    _atomic_frame(planned_orders, session / "planned_orders.parquet")
+    write_json(manifest_path, payload)
+    return session
+
+
+def settle_t1_session(
+    root: Path,
+    *,
+    trade_date: str,
+    strategy_id: str,
+    execution: pd.DataFrame,
+    holdings: pd.DataFrame,
+    daily_pnl: pd.DataFrame,
+    execution_sha256: str | None = None,
+) -> Path:
+    """Attach the next-session execution and close the T/T+1 session."""
+    session = _session_path(root, trade_date, strategy_id)
+    manifest_path = session / "manifest.json"
+    if not manifest_path.exists():
+        raise FileNotFoundError(f"T session is missing: {session}")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("phase") == "T1_SETTLED":
+        expected = manifest.get("execution_sha256")
+        actual = execution_sha256 or _hash_frame(execution)
+        if expected == actual:
+            return session
+        raise FileExistsError(f"paper T+1 hash conflict: {session}")
+    if manifest.get("phase") != "T_PLANNED":
+        raise RuntimeError(f"invalid paper session phase: {manifest.get('phase')}")
+    actual_execution_hash = execution_sha256 or _hash_frame(execution)
+    _atomic_frame(execution, session / "execution.parquet")
+    _atomic_frame(holdings, session / "holdings.parquet")
+    _atomic_frame(daily_pnl, session / "daily_portfolio_pnl.parquet")
+    manifest.update(
+        {
+            "execution_sha256": actual_execution_hash,
+            "holdings_sha256": _hash_frame(holdings),
+            "daily_pnl_sha256": _hash_frame(daily_pnl),
+            "phase": "T1_SETTLED",
+        }
+    )
+    write_json(manifest_path, manifest)
+    return session
+
+
+def replay_paper_book(root: Path) -> dict[str, Any]:
+    """Replay settled daily PnL in date order and return a reconciliation."""
+    sessions = sorted(root.glob("strategy_id=*/trade_date=*/manifest.json"))
+    rows: list[pd.DataFrame] = []
+    issues: list[str] = []
+    for manifest_path in sessions:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if manifest.get("phase") != "T1_SETTLED":
+            issues.append(f"unsettled:{manifest_path.parent}")
+            continue
+        pnl_path = manifest_path.parent / "daily_portfolio_pnl.parquet"
+        if not pnl_path.exists():
+            issues.append(f"missing_daily_pnl:{manifest_path.parent}")
+            continue
+        frame = pd.read_parquet(pnl_path)
+        actual_hash = _hash_frame(frame)
+        if actual_hash != manifest.get("daily_pnl_sha256"):
+            issues.append(f"daily_pnl_hash_mismatch:{manifest_path.parent}")
+        for filename, key in (
+            ("target_portfolio_intent.parquet", "intent_sha256"),
+            ("planned_orders.parquet", "planned_orders_sha256"),
+            ("execution.parquet", "execution_sha256"),
+            ("holdings.parquet", "holdings_sha256"),
+        ):
+            path = manifest_path.parent / filename
+            if not path.exists():
+                issues.append(f"missing_{filename}:{manifest_path.parent}")
+            elif _hash_frame(pd.read_parquet(path)) != manifest.get(key):
+                issues.append(f"{key}_mismatch:{manifest_path.parent}")
+        if not frame.empty:
+            rows.append(frame)
+    combined = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame()
+    if combined.empty:
+        return {
+            "status": "BLOCK" if issues else "EMPTY",
+            "sessions": len(sessions),
+            "issues": issues,
+        }
+    combined["trade_date"] = pd.to_datetime(combined["trade_date"])
+    combined = combined.sort_values("trade_date")
+    returns = pd.to_numeric(combined["net_return"], errors="coerce").fillna(0.0)
+    replay_nav = float((1.0 + returns).prod())
+    reported_nav = float(combined.iloc[-1]["nav"] / combined.iloc[0]["nav_open"])
+    tolerance = 1e-10
+    if abs(replay_nav - reported_nav) > tolerance:
+        issues.append("nav_replay_mismatch")
+    return {
+        "status": "PASS" if not issues else "BLOCK",
+        "sessions": len(sessions),
+        "settled_sessions": len(rows),
+        "replay_nav_multiple": replay_nav,
+        "reported_nav_multiple": reported_nav,
+        "max_abs_difference": abs(replay_nav - reported_nav),
+        "issues": issues,
+    }
+
+
+def _session_path(root: Path, trade_date: str, strategy_id: str) -> Path:
+    return root / f"strategy_id={strategy_id}" / f"trade_date={trade_date}"
+
+
+def _atomic_frame(frame: pd.DataFrame, path: Path) -> None:
+    temporary = path.with_name(f".{path.name}.writing")
+    frame.to_parquet(temporary, index=False)
+    os.replace(temporary, path)
+
+
+# Forward paper uses a separate schema and state machine.  The historical
+# replay functions above remain read-only compatible with paper_session/2.0.
+def forward_state(root: Path, strategy_id: str) -> dict[str, Any]:
+    path = root / f"strategy_id={strategy_id}" / "state.json"
+    if not path.exists():
+        return {
+            "schema_version": "paper_book_state/2.0",
+            "cash": 1_000_000.0,
+            "holdings": {},
+            "nav": 1_000_000.0,
+            "last_settled_date": None,
+            "last_session_hash": None,
+        }
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write_forward_state(root: Path, strategy_id: str, state: dict[str, Any]) -> None:
+    path = root / f"strategy_id={strategy_id}" / "state.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(path, state)
+
+
+def write_forward_plan(
+    root: Path,
+    *,
+    trade_date: str,
+    strategy_id: str,
+    strategy_version: str,
+    intent: pd.DataFrame,
+    planned_orders: pd.DataFrame,
+    config_sha256: str,
+    bundle_sha256: str,
+    registry_sha256: str,
+    release_sha256: str,
+    status: str = "PASS",
+    blocks: list[str] | None = None,
+) -> Path:
+    """Write an immutable T_PLANNED forward session (paper_session/3.0)."""
+    session = _session_path(root, trade_date, strategy_id)
+    session.mkdir(parents=True, exist_ok=True)
+    manifest_path = session / "manifest.json"
+    intent_hash = _hash_frame(intent)
+    orders_hash = _hash_frame(planned_orders)
+    previous = forward_state(root, strategy_id).get("last_session_hash")
+    payload = {
+        "schema_version": "paper_session/3.0",
+        "trade_date": trade_date,
+        "strategy_id": strategy_id,
+        "strategy_version": strategy_version,
+        "config_sha256": config_sha256,
+        "bundle_sha256": bundle_sha256,
+        "registry_sha256": registry_sha256,
+        "release_sha256": release_sha256,
+        "intent_sha256": intent_hash,
+        "planned_orders_sha256": orders_hash,
+        "previous_session_sha256": previous,
+        "phase": "T_PLANNED",
+        "status": status,
+        "blocks": list(blocks or []),
+    }
+    if manifest_path.exists():
+        existing = json.loads(manifest_path.read_text(encoding="utf-8"))
+        keys = tuple(key for key in payload if key not in {"previous_session_sha256"})
+        if any(existing.get(key) != payload[key] for key in keys):
+            raise FileExistsError(f"forward paper session hash conflict: {session}")
+        return session
+    _atomic_frame(intent, session / "target_portfolio_intent.parquet")
+    _atomic_frame(planned_orders, session / "planned_orders.parquet")
+    write_json(manifest_path, payload)
+    state = forward_state(root, strategy_id)
+    # Planning is deliberately not settlement: cash/holdings remain unchanged.
+    state["last_planned_date"] = trade_date
+    write_forward_state(root, strategy_id, state)
+    return session
+
+
+def settle_forward_plan(
+    root: Path,
+    *,
+    planned_date: str,
+    settlement_date: str,
+    strategy_id: str,
+    execution: pd.DataFrame,
+    holdings: pd.DataFrame,
+    cash: pd.DataFrame,
+    daily_pnl: pd.DataFrame,
+    state: dict[str, Any],
+) -> Path:
+    """Attach T+1 open/close settlement and atomically advance the book."""
+    session = _session_path(root, planned_date, strategy_id)
+    manifest_path = session / "manifest.json"
+    if not manifest_path.exists():
+        raise FileNotFoundError(f"forward T session is missing: {session}")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    execution_hash = _hash_frame(execution)
+    if manifest.get("phase") == "T1_SETTLED":
+        if manifest.get("execution_sha256") == execution_hash:
+            return session
+        raise FileExistsError(f"forward settlement hash conflict: {session}")
+    if manifest.get("phase") != "T_PLANNED":
+        raise RuntimeError(f"invalid forward paper phase: {manifest.get('phase')}")
+    _atomic_frame(execution, session / "execution.parquet")
+    _atomic_frame(holdings, session / "holdings.parquet")
+    _atomic_frame(cash, session / "cash.parquet")
+    _atomic_frame(daily_pnl, session / "daily_portfolio_pnl.parquet")
+    manifest.update(
+        {
+            "settlement_date": settlement_date,
+            "execution_sha256": execution_hash,
+            "holdings_sha256": _hash_frame(holdings),
+            "cash_sha256": _hash_frame(cash),
+            "daily_pnl_sha256": _hash_frame(daily_pnl),
+            "phase": "T1_SETTLED",
+        }
+    )
+    write_json(manifest_path, manifest)
+    state = dict(state)
+    state.update(
+        {
+            "last_settled_date": settlement_date,
+            "last_session_hash": sha256_json(manifest),
+        }
+    )
+    write_forward_state(root, strategy_id, state)
+    return session

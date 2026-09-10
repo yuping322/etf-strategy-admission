@@ -1,0 +1,371 @@
+"""Immutable manifest creation and verification for external ETF bundles.
+
+The data machine may download and normalize as much history as it needs.  The
+admission machine receives only this directory plus a manifest and verifies
+the exact table bytes/shape before running any strategy.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+import yaml
+
+from .contracts import validate_instrument_master, validate_price_panel
+
+SCHEMA_VERSION = "etf_data_bundle_manifest/1.0"
+DATASET_READINESS_POLICY = "core_forward_optional_review_lag/v1"
+CORE_TABLES = ("instrument_master", "etf_market_daily")
+OPTIONAL_TABLES = (
+    "nav_iopv",
+    "benchmark_returns",
+    "tracking_benchmark_returns",
+    "underlying_calendar",
+    "index_market_daily",
+    "etf_market_intraday",
+    "regime_daily",
+    "industry_membership",
+    "cross_border_calendar",
+)
+
+
+def write_bundle_manifest(
+    root: str | Path,
+    *,
+    output: str | Path | None = None,
+    source_provider: str = "external",
+    source_version: str = "",
+    bundle_id: str | None = None,
+    exporter_release: str = "",
+    exporter_sha256: str = "",
+    dataset_schemas: dict[str, str] | None = None,
+    adjustment_policy: str = "",
+    known_at_policy: str = "",
+    pit_policy: str = "",
+    dataset_readiness: dict[str, Any] | None = None,
+) -> Path:
+    bundle_root = Path(root)
+    payload = build_bundle_manifest(
+        bundle_root,
+        source_provider=source_provider,
+        source_version=source_version,
+        bundle_id=bundle_id,
+        exporter_release=exporter_release,
+        exporter_sha256=exporter_sha256,
+        dataset_schemas=dataset_schemas,
+        adjustment_policy=adjustment_policy,
+        known_at_policy=known_at_policy,
+        pit_policy=pit_policy,
+        dataset_readiness=dataset_readiness,
+    )
+    destination = Path(output) if output is not None else bundle_root / "bundle_manifest.yaml"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists():
+        receipt = verify_bundle_manifest(bundle_root, destination)
+        if receipt["status"] == "PASS":
+            return destination
+        raise ValueError(
+            f"existing ETF bundle manifest is not valid and cannot be overwritten: {destination}"
+        )
+    destination.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    return destination
+
+
+def build_bundle_manifest(
+    root: Path,
+    *,
+    source_provider: str = "external",
+    source_version: str = "",
+    bundle_id: str | None = None,
+    exporter_release: str = "",
+    exporter_sha256: str = "",
+    dataset_schemas: dict[str, str] | None = None,
+    adjustment_policy: str = "",
+    known_at_policy: str = "",
+    pit_policy: str = "",
+    dataset_readiness: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    tables: list[dict[str, Any]] = []
+    for stem in (*CORE_TABLES, *OPTIONAL_TABLES):
+        path = _resolve_table(root, stem)
+        if path is None:
+            if stem in CORE_TABLES:
+                raise FileNotFoundError(f"required ETF bundle table is missing: {stem}")
+            continue
+        frame = _read_table(path)
+        if stem == "instrument_master":
+            validate_instrument_master(frame)
+        elif stem == "etf_market_daily":
+            validate_price_panel(frame)
+        tables.append(_table_entry(root, stem, path, frame))
+    if bundle_id is None:
+        bundle_id = f"etf_bundle_{_manifest_digest(tables)[:12]}"
+    payload: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "bundle_id": bundle_id,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "source_provider": source_provider,
+        "source_version": source_version,
+        "tables": tables,
+    }
+    optional_metadata = {
+        "exporter_release": exporter_release,
+        "exporter_sha256": exporter_sha256,
+        "dataset_schemas": dataset_schemas or {},
+        "adjustment_policy": adjustment_policy,
+        "known_at_policy": known_at_policy,
+        "pit_policy": pit_policy,
+        "dataset_readiness": dataset_readiness or {},
+    }
+    payload.update({key: value for key, value in optional_metadata.items() if value})
+    return payload
+
+
+def verify_bundle_manifest(
+    root: str | Path,
+    manifest: str | Path | None = None,
+    *,
+    required_tables: tuple[str, ...] = CORE_TABLES,
+) -> dict[str, Any]:
+    bundle_root = Path(root)
+    manifest_path = Path(manifest) if manifest is not None else bundle_root / "bundle_manifest.yaml"
+    raw = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
+    issues: list[str] = []
+    if raw.get("schema_version") != SCHEMA_VERSION:
+        issues.append("unsupported_bundle_manifest_schema")
+    entries = {
+        str(item.get("logical_name")): item
+        for item in raw.get("tables", [])
+        if isinstance(item, dict)
+    }
+    checked: list[dict[str, Any]] = []
+    for logical_name in required_tables:
+        if logical_name not in entries:
+            issues.append(f"manifest_missing_table:{logical_name}")
+    for logical_name, expected in sorted(entries.items()):
+        path = _resolve_table(bundle_root, logical_name)
+        if path is None:
+            issues.append(f"table_missing:{logical_name}")
+            continue
+        actual = _table_entry(bundle_root, logical_name, path, _read_table(path))
+        mismatches = [
+            key
+            for key in ("relative_path", "row_count", "file_sha256", "frame_sha256")
+            if actual.get(key) != expected.get(key)
+        ]
+        if mismatches:
+            issues.append(f"table_mismatch:{logical_name}:{','.join(mismatches)}")
+        checked.append(
+            {"logical_name": logical_name, "status": "PASS" if not mismatches else "BLOCK"}
+        )
+    issues.extend(_verify_dataset_readiness(bundle_root, raw, entries))
+    return {
+        "schema_version": raw.get("schema_version"),
+        "bundle_id": raw.get("bundle_id", ""),
+        "source_provider": raw.get("source_provider", ""),
+        "source_version": raw.get("source_version", ""),
+        "dataset_readiness": raw.get("dataset_readiness", {}),
+        "table_count": len(checked),
+        "checked": checked,
+        "status": "PASS" if not issues else "BLOCK",
+        "issues": issues,
+    }
+
+
+def _verify_dataset_readiness(
+    root: Path,
+    manifest: dict[str, Any],
+    entries: dict[str, dict[str, Any]],
+) -> list[str]:
+    """Validate optional readiness evidence without breaking legacy manifests."""
+    readiness = manifest.get("dataset_readiness")
+    if readiness in (None, {}):
+        return []
+    if not isinstance(readiness, dict):
+        return ["dataset_readiness_invalid"]
+    if readiness.get("policy_version") != DATASET_READINESS_POLICY:
+        return ["dataset_readiness_policy_unsupported"]
+
+    issues: list[str] = []
+    try:
+        target = pd.Timestamp(str(readiness["target_session"])).normalize()
+    except (KeyError, TypeError, ValueError):
+        return ["dataset_readiness_target_session_invalid"]
+    try:
+        captured_at = pd.Timestamp(str(readiness["captured_at"]))
+        if captured_at.tzinfo is None:
+            issues.append("dataset_readiness_captured_at_timezone_missing")
+    except (KeyError, TypeError, ValueError):
+        issues.append("dataset_readiness_captured_at_invalid")
+
+    datasets = readiness.get("datasets")
+    if not isinstance(datasets, dict):
+        return [*issues, "dataset_readiness_datasets_invalid"]
+    for required in ("etf_market_daily", "nav_iopv"):
+        if required not in datasets:
+            issues.append(f"dataset_readiness_missing:{required}")
+
+    active_codes = _active_security_codes(root, target)
+    for logical_name, evidence in sorted(datasets.items()):
+        if logical_name not in entries:
+            issues.append(f"dataset_readiness_table_missing:{logical_name}")
+            continue
+        if not isinstance(evidence, dict):
+            issues.append(f"dataset_readiness_entry_invalid:{logical_name}")
+            continue
+        role = evidence.get("role")
+        expected_role = "core_forward" if logical_name == "etf_market_daily" else "optional_review"
+        if role != expected_role:
+            issues.append(f"dataset_readiness_role_invalid:{logical_name}")
+        entity_key = evidence.get("entity_key")
+        if entity_key is not None and not isinstance(entity_key, str):
+            issues.append(f"dataset_readiness_entity_key_invalid:{logical_name}")
+            continue
+        expected_entities = evidence.get("expected_entities")
+        if (
+            not isinstance(expected_entities, list)
+            or not expected_entities
+            or len({str(value) for value in expected_entities}) != len(expected_entities)
+        ):
+            issues.append(f"dataset_readiness_expected_entities_invalid:{logical_name}")
+            continue
+        expected_values = sorted(str(value) for value in expected_entities)
+        if logical_name in {"etf_market_daily", "nav_iopv"} and expected_values != active_codes:
+            issues.append(f"dataset_readiness_universe_mismatch:{logical_name}")
+
+        frame = _read_table(root / str(entries[logical_name]["relative_path"]))
+        actual_latest = _latest_dates_by_entity(frame, entity_key, expected_values)
+        declared_latest = evidence.get("latest_date_by_entity")
+        if declared_latest != actual_latest:
+            issues.append(f"dataset_readiness_latest_mismatch:{logical_name}")
+        if "trade_date" in frame.columns:
+            dates = pd.to_datetime(frame["trade_date"], errors="coerce")
+            if dates.isna().any() or (dates > target).any():
+                issues.append(f"dataset_readiness_future_or_invalid_date:{logical_name}")
+        target_text = target.date().isoformat()
+        missing = sorted(
+            entity for entity, latest in actual_latest.items() if latest != target_text
+        )
+        if evidence.get("missing_entities") != missing:
+            issues.append(f"dataset_readiness_missing_entities_mismatch:{logical_name}")
+        fetch_errors = evidence.get("fetch_errors", {})
+        if not isinstance(fetch_errors, dict) or not set(map(str, fetch_errors)).issubset(
+            set(expected_values)
+        ):
+            issues.append(f"dataset_readiness_fetch_errors_invalid:{logical_name}")
+            fetch_errors = {}
+        expected_status = "READY" if not missing and not fetch_errors else "LATE"
+        if evidence.get("status") != expected_status:
+            issues.append(f"dataset_readiness_status_mismatch:{logical_name}")
+        if logical_name == "etf_market_daily" and expected_status != "READY":
+            issues.append("dataset_readiness_core_not_ready:etf_market_daily")
+    return issues
+
+
+def _active_security_codes(root: Path, target: pd.Timestamp) -> list[str]:
+    path = _resolve_table(root, "instrument_master")
+    if path is None:
+        return []
+    frame = _read_table(path)
+    listing = pd.to_datetime(frame["listing_date"], errors="coerce")
+    if "delisting_date" in frame.columns:
+        delisting = pd.to_datetime(frame["delisting_date"], errors="coerce")
+    else:
+        delisting = pd.Series(pd.NaT, index=frame.index)
+    active = listing.le(target) & (delisting.isna() | delisting.ge(target))
+    return sorted(frame.loc[active, "security_code"].astype(str).tolist())
+
+
+def _latest_dates_by_entity(
+    frame: pd.DataFrame,
+    entity_key: str | None,
+    expected_entities: list[str],
+) -> dict[str, str | None]:
+    if "trade_date" not in frame.columns:
+        return {entity: None for entity in expected_entities}
+    dates = pd.to_datetime(frame["trade_date"], errors="coerce")
+    if entity_key is None:
+        latest = dates.max()
+        value = None if pd.isna(latest) else pd.Timestamp(latest).date().isoformat()
+        return {entity: value for entity in expected_entities}
+    if entity_key not in frame.columns:
+        return {entity: None for entity in expected_entities}
+    values: dict[str, str | None] = {}
+    entities = frame[entity_key].astype(str)
+    for entity in expected_entities:
+        latest = dates.loc[entities.eq(entity)].max()
+        values[entity] = None if pd.isna(latest) else pd.Timestamp(latest).date().isoformat()
+    return values
+
+
+def _table_entry(root: Path, logical_name: str, path: Path, frame: pd.DataFrame) -> dict[str, Any]:
+    return {
+        "logical_name": logical_name,
+        "relative_path": str(path.relative_to(root)),
+        "row_count": int(len(frame)),
+        "columns": [str(column) for column in frame.columns],
+        "file_sha256": _path_sha256(path),
+        "frame_sha256": _frame_sha256(frame),
+        "date_min": _date_bound(frame, minimum=True),
+        "date_max": _date_bound(frame, minimum=False),
+    }
+
+
+def _resolve_table(root: Path, stem: str) -> Path | None:
+    direct = root / stem
+    candidates = (direct, root / f"{stem}.parquet", root / f"{stem}.csv")
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def _read_table(path: Path) -> pd.DataFrame:
+    if path.is_dir():
+        return pd.read_parquet(path)
+    if path.suffix == ".parquet":
+        return pd.read_parquet(path)
+    if path.suffix == ".csv":
+        return pd.read_csv(path)
+    raise ValueError(f"unsupported ETF bundle table format: {path}")
+
+
+def _date_bound(frame: pd.DataFrame, *, minimum: bool) -> str | None:
+    if "trade_date" not in frame.columns or frame.empty:
+        return None
+    values = pd.to_datetime(frame["trade_date"], errors="coerce").dropna()
+    if values.empty:
+        return None
+    return str(values.min() if minimum else values.max())
+
+
+def _path_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    if path.is_dir():
+        for child in sorted(item for item in path.rglob("*") if item.is_file()):
+            digest.update(str(child.relative_to(path)).encode("utf-8"))
+            digest.update(child.read_bytes())
+    else:
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def _frame_sha256(frame: pd.DataFrame) -> str:
+    current = frame.copy()
+    for column in current.columns:
+        if column.endswith("date") or column == "trade_date":
+            current[column] = current[column].astype(str)
+    current = current.sort_index(axis=1).sort_values(list(current.columns)).reset_index(drop=True)
+    return hashlib.sha256(
+        pd.util.hash_pandas_object(current, index=True).values.tobytes()
+    ).hexdigest()
+
+
+def _manifest_digest(tables: list[dict[str, Any]]) -> str:
+    payload = json.dumps(tables, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()

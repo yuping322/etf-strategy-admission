@@ -1,0 +1,53 @@
+schema_version: etf_admission_config/1.0
+
+run:
+  run_id: analysis_v2_momentum_return_fixture_20260731
+  mode: admission
+  start: 2026-01-02
+  end: 2026-04-30
+  as_of: 2026-04-30T18:30:00+08:00
+
+dependency:
+  analysis_v2_lock: dependency/analysis_v2.lock.yaml
+  require_contract_api: etf_admission/1.0
+
+strategies:
+  - strategy_id: etf_momentum_return
+    version: v2
+    run_state: ACTIVE
+    allocation: 1.0
+    profile_id: fixture_v2
+    required: true
+
+evaluation:
+  sleeve_mode: portfolio
+  benchmark_id: etf_composite_benchmark_v1
+  periods_id: fixed_periods_v1
+  primary_scenario: next_open_components_2pct_v1
+  scenarios: [next_open_components_2pct_v1]
+  combo_context: analysis_v2_momentum_return_fixture_v1
+  include_parameter_neighborhood: false
+
+risk:
+  allow_short: false
+  allow_leverage: false
+  cash_buffer: 0.02
+  max_total_turnover_per_rebalance: 1.00
+
+data:
+  strict: true
+  timezone: Asia/Shanghai
+  catalog_path: config/data_catalog.yaml
+  instrument_master: etf_instrument_master_v1
+  block_on_unknown_product_policy: true
+
+outputs:
+  root: var/runs
+  immutable: true
+  publish_latest_pointer: false
+
+decision:
+  rule_set: etf_admission_rules_v1
+  require_human_approval_for_lifecycle_change: true
+  lockbox_available: false
+  fail_closed: true

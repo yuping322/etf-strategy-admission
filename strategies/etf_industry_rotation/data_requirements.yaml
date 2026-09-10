@@ -1,0 +1,10 @@
+schema_version: strategy_data_requirements/1.0
+strategy_id: etf_industry_rotation
+strategy_version: v1
+datasets:
+  - {logical_name: etf_market_daily, fields: [close, amount], min_history_sessions: 20, known_at_policy: T_close_confirmed, required: true}
+  - {logical_name: etf_instrument_master, fields: [security_code, listing_date, delisting_date, asset_type, sleeve, tracking_index_id, clone_group_id], known_at_policy: effective_interval, required: true}
+  - {logical_name: etf_market_intraday, fields: [security_code, close, frequency], min_history_sessions: 89, known_at_policy: T_signal_confirmed, required: false}
+  - {logical_name: index_market_daily, fields: [security_code, close], min_history_sessions: 2, known_at_policy: T_close_confirmed, required: false}
+factors: []
+pit: {allow_future_rows: false, require_effective_interval: true}

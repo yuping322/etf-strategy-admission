@@ -1,0 +1,67 @@
+schema_version: etf_data_catalog/1.0
+catalog_id: etf_market_catalog_v1
+timezone: Asia/Shanghai
+datasets:
+  - logical_name: etf_instrument_master
+    schema_version: etf_instrument_master/1.0
+    known_at_rule: effective_interval
+    producer: analysis_v2
+    uri: instrument_master.parquet
+    primary_key: [security_code]
+    required_columns: [security_code, listing_date, asset_type, sleeve, tracking_index_id, clone_group_id]
+  - logical_name: etf_market_daily
+    schema_version: etf_market_daily/1.0
+    known_at_rule: T_close
+    producer: analysis_v2
+    uri: etf_market_daily.parquet
+    primary_key: [trade_date, security_code]
+    required_columns: [trade_date, security_code, open, close, amount]
+  - logical_name: etf_nav_iopv
+    schema_version: etf_nav_iopv/1.0
+    known_at_rule: T_close
+    producer: analysis_v2
+    uri: nav_iopv.parquet
+    optional: true
+    required_columns: [trade_date, security_code, nav, iopv]
+  - logical_name: etf_benchmark_daily
+    schema_version: etf_benchmark_daily/1.0
+    known_at_rule: T_close
+    producer: analysis_v2
+    uri: benchmark_returns.parquet
+    optional: true
+    required_columns: [trade_date, benchmark_id, benchmark_return]
+  - logical_name: etf_market_intraday
+    schema_version: etf_market_intraday/1.0
+    known_at_rule: T_signal
+    producer: analysis_v2
+    uri: etf_market_intraday.parquet
+    optional: true
+    required_columns: [trade_date, security_code, close]
+  - logical_name: index_market_daily
+    schema_version: index_market_daily/1.0
+    known_at_rule: T_close
+    producer: analysis_v2
+    uri: index_market_daily.parquet
+    optional: true
+    required_columns: [trade_date, security_code, high, low, close]
+  - logical_name: regime_daily
+    schema_version: regime_daily/1.0
+    known_at_rule: T_close
+    producer: analysis_v2
+    uri: regime_daily.parquet
+    optional: true
+    required_columns: [trade_date, regime_id]
+  - logical_name: industry_membership
+    schema_version: industry_membership/1.0
+    known_at_rule: effective_interval
+    producer: analysis_v2
+    uri: industry_membership.parquet
+    optional: true
+    required_columns: [security_code, group_id, effective_from]
+  - logical_name: cross_border_calendar
+    schema_version: cross_border_calendar/1.0
+    known_at_rule: effective_interval
+    producer: analysis_v2
+    uri: cross_border_calendar.parquet
+    optional: true
+    required_columns: [trade_date, market_open]

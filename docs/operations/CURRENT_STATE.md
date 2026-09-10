@@ -1,0 +1,307 @@
+# 当前状态
+
+更新时间：2026-09-09。
+
+## Batch 28：数据源分级与可选 NAV 延迟降级（完成，v23 已切入调度）
+
+2026-08-27 与 2026-09-01 的 personal cron 均在核心 Tencent 行情已到目标交易日后，
+因为 Eastmoney 单位净值未同时覆盖全部 7 只 ETF 而在 updater 阶段整体失败；下一交易日的
+immutable bundle 随后补齐了对应 NAV，证明确有上游发布延迟，且旧实现把可选 Review 数据
+错误提升成了 golden momentum forward 的全局硬门槛。
+
+现已实现并冻结 `core_forward_optional_review_lag/v1`：核心行情按 active universe 逐证券
+校验，缺失、未来日期或 manifest/table 不一致继续 hard block；NAV、tracking benchmark、
+benchmark、index market 和 regime 按实体记录 READY/LATE、最新日期与抓取错误。可选源延迟
+时保留上一 immutable 数据，不阻断未声明依赖它的黄金动量策略；声明 required 的策略仍由
+既有 stale/missing Data Requirements fail closed。readiness 写入 hash 绑定 manifest，verifier
+会从表中重算并拒绝虚假 READY。ADR-016、schema 和故障回归测试已落地。
+
+全量验收为 `141 passed, 1 skipped`，ruff、mypy、lock 与 shell checks 全部 PASS。新 immutable
+release `personal-auto-v23` 的 SHA-256 为
+`2dcc111e2ed67f1851f8870bd76a9c799ea21fb01f5b66983ff2a4ccf2556116`；release integrity、
+analysis_v2 dependency、7-table bundle、8/8 strategy wheels 和 installed registry 均 PASS。
+隔离真实源 smoke 对 2026-09-08 的核心行情 7/7、NAV 7/7、tracking 6/6 及派生数据全部
+READY，readiness manifest 验证 PASS。唯一 ETF cron 已从 v22 切换至 v23。生产 pointer 仍
+保留既有 immutable 2026-09-08 bundle（manifest SHA-256
+`58e99c8f5955eb2d2b81505b42f6dd16b1613ebb751308086fcdf899de6d2479`），不会用隔离 smoke
+覆盖；首个带 readiness 的正式 bundle 将由下一次交易日 20:30 任务生成。
+
+2026-09-04、2026-09-07 和 2026-09-08 的 v22 job 均为 PASS、PIT PASS、有效 forward
+session；2026-09-01 后没有新 alert。最新 Review 有 5 个有效会话，仍为
+`InsufficientSample`，不会因本次数据接入修复改变策略参数、收益、会计或准入状态。
+
+## Batch 27：Tencent 尾段 PIT 修复与工程重建（完成）
+
+已定位并修复增量 updater 在 21 日 overlap 内对未变化历史行重写 `known_at` 的根因：
+`operational_capture_preserve_unchanged/v2` 对 `open`、`close`、`amount` 未变化的相同 key
+继承原始采集时间，新增或真实修订行才使用本次采集时间；legacy 缺失时间戳只赋本次真实
+采集时间。ADR-015 和 contract tests 已落地。工程重建 bundle 现在由运行时技术治理显式
+标记为 `engineering_reconstruction_not_forward_eligible`：即使 manifest 校验通过，也不得成为
+forward/paper 输入。生产 release `personal-auto-v22`（SHA-256
+`2b9983f11cbaeb9fac1b43543e8a5894accfbfbb7dcb28bda9a5e11d5f80ce81`）的 integrity、
+analysis_v2 dependency、8/8 strategy wheels 和 installed registry 全部 PASS；唯一 ETF cron
+已从 v21 切换至 v22。生产 pointer 仍指向原 immutable 2026-08-28 bundle，manifest SHA-256
+保持 `91bd4f1d59887086a3b5c4aca5b57a3ccfd01ddaa596a05d053701bd44a6ac36`，未被工程数据替换。
+
+因本地缺少 2026-08-03 至 2026-08-16 的逐日 immutable 采集快照，已另建 7/7 PASS 的
+engineering bundle `etf_daily_tencent_2026-08-28_engineering_pit_v1`。它保留 14,704 行原始
+`captured_at`，并以 `tencent_daily_publication_model_2030/v1` 生成模型化 `known_at`；证据
+明确记录 245 行、35 个晚采集会话，scope 固定为 `engineering_historical_backtest_only`。
+独立 v33 run 为 `COMPLETE`，55/55 artifact hashes PASS，覆盖 2018-01-03 至 2026-08-28
+共 2,100 个日观测：NAV 1,000,000 至 1,574,756.68（+57.48%）；lockbox 总收益 +61.46%、
+年化 +35.03%、Sharpe 1.82、最大回撤 -11.03%。用户指定的 2026-07-10 至 2026-08-27
+35 个会话收益 +3.18%、区间最大回撤 -3.63%。Decision 仍为 `Watch/Experimental`；工程重建
+不能替代严格采集 PIT、forward、source equivalence、准入或生命周期证据。全量质量门为
+`137 passed, 1 skipped`，ruff、mypy、lock 与 shell checks 全部 PASS。
+
+## Batch 26：全历史数据回测（完成，最近 35 个会话严格 PIT 阻断）
+
+当前 immutable Tencent bundle `etf_daily_tencent_2026-08-28` 已通过 7/7 table
+验证，覆盖 2018-01-02 至 2026-08-28。全量尝试首先发现 historical runner 把无时区交易日
+作为 `StrategyDataView.known_cutoff`，与 bundle `Asia/Shanghai` aware `known_at` 比较时触发
+`TypeError`；现已改为版本化 `bundle_known_at/v1`，对每个决策日使用真实最大 `known_at`，
+并将执行时点固定为下一交易日 09:30。ADR-014 和 contract tests 已同步。
+
+修复后，覆盖 2018-01-01 至 2026-08-28 的全量 run 正确在 `EXECUTION_TIME_LEAK` fail-closed：
+2026-07-10 至 2026-08-27 的 35 个会话是事后重采集，`known_at` 晚于其交易日；不得伪造或
+回填为 T close。该 staging run 已移入 rejected-runs 留档。连续 PIT 有效样本截至
+2026-07-09 的 immutable installed run
+`analysis_v2_momentum_return_tencent_all_pit_valid_installed_v32_20260709` 为 `COMPLETE`，55 个
+artifact hashes 均 PASS：全样本 2,064 个日观测、NAV 从 1,000,000 到 1,528,362.73（+52.84%）；
+lockbox（2025-01-01 至 2026-07-09）总收益 +56.70%、年化 +36.24%、Sharpe 1.89、最大回撤
+-11.03%。Decision 仍为 `Watch/Experimental`，不因收益覆盖 source equivalence、lockbox
+approval、gate counterfactual 和 trial census 缺口。`backtest-all-data-v21` release
+（SHA-256 `21992c4dd183f5eae250d1752c5d1a41ea6e00c2da4bf3627a658992bea002ad`）的 integrity、
+analysis_v2 dependency、8/8 strategy wheels 与 installed registry 均 PASS；全量测试为
+`135 passed, 1 skipped`。要将样本安全延长到 2026-08-28，必须取得逐日 immutable PIT
+archive 或供应商历史可得时间证据，不能改写现有 `known_at`。
+
+## Batch 25：Forward 交易日、PIT 与决策时点修复（完成，v20 已切入调度）
+
+2026-08-17 至 2026-08-26 的八个交易日 personal cron 均在 20:30 触发，数据 bundle、
+release integrity、analysis_v2 dependency、8/8 strategy wheels 与 installed registry 均为
+PASS；但控制器存在三层时间契约错误：（1）将 UTC eligibility 边界直接与无时区 XSHG
+交易日比较；（2）将无时区 `as_of` 而非 `known_cutoff` 传给 `StrategyDataView`；（3）在
+数据实际约 20:30 入库后仍以 `T 16:01` 作为 `decision_at`。前两项分别触发 tz-aware/naive
+`TypeError`，第三项被正确的 PIT hard block 拒绝。
+
+已将交易日投影到 `Asia/Shanghai`，保留带时区 PIT cutoff，并新增版本化
+`post_bundle_known_at/v1`：晚间 immutable bundle 的 `known_at` 即 `decision_at`，且必须严格
+早于次日 09:30 执行窗口。ADR-013、计划 manifest 字段和回归测试已同步。全量验证为
+`133 passed, 1 skipped`、ruff、mypy、lock 与 shell checks 通过；新 immutable release
+`personal-auto-v20`（SHA-256
+`b0d97f475e23c01e9be6f8793e628876ba50f7efa4bfb993ed0f9db62bead43b`）的 integrity、
+analysis_v2 dependency、8/8 strategy wheels 和 installed registry 均 PASS。周末 smoke 正确
+产生 `NO_NEW_SESSION`；真实 2026-08-28 bundle 的隔离交易日 smoke 为 `PASS`、`PIT=PASS`、
+`READY`，并产生有效 forward session。v19 的 PIT 阻断版本已移入 rejected release 留档；唯一
+personal cron 当前已切至 v22 且核验为一条，下一次正式观察为 2026-08-31 20:30。既有失败 job、
+reviews 与 bundles 保持只读，不能追认为有效 forward session。
+
+## Batch 24：增量 bundle PIT 类型修复（代码/release 完成，v17 已切入调度）
+
+已修复增量 updater 将 ISO 字符串写入旧 bundle 时区时间戳列的问题：`known_at` 现在统一
+为显式 `Asia/Shanghai` tz-aware `Timestamp`，并有混合旧/新值写 parquet 的回归测试。新的
+immutable release 为 `personal-auto-v17`，release SHA-256 为
+`284b5fc52b77c4673cc1704912928d8842f0f451c36090ddcde83e376bf544a4`；release integrity、
+analysis_v2 2.0.1 dependency verify、8/8 strategy wheel 和 installed registry 均 PASS。
+2026-08-10 已将宿主机 crontab 切换为 v17，并核验只存在一条 personal ETF 任务；首个交易日
+运行结果待下一次 20:30 任务产出后复核。
+
+## 运行观察（2026-08-05）
+
+最近两个工作日（2026-08-03、2026-08-04）cron 均在 20:30 触发，但现行 crontab
+仍指向历史 `personal-auto-v11`。两次均在数据更新阶段失败，告警分别为
+`AUTOMATED_FORWARD_BLOCKED/data_source_update_failed`；日志根因是将新的 ISO 字符串
+`known_at` 写入旧 bundle 的时区时间戳列，PyArrow 报 `ArrowTypeError`。因此这两天没有
+生成 daily paper job、settlement 或 review；最近可见的正式状态仍是 2026-08-02 的
+`NO_NEW_SESSION`/`InsufficientSample`。`personal-auto-v17` 尚未调度。
+
+## Batch 22：Forward 运行时硬化（代码完成，crontab 切换待宿主机权限）
+
+已修复 personal forward 的两个关键治理缺口：periodic review 现在把
+`DATA_BLOCKED`/`FAILED` terminal job 和 engineering recovery session 纳入数据质量分母，
+不再只看成功 PnL；首次 forward 日期改为检查真实 `plan_manifest.json`，漏跑时写入不可变
+`MISSED_FORWARD_SESSION` engineering recovery，不会静默把正式起点后移。Personal 与 legacy
+daily wrapper 均增加锁定 `analysis_v2` wheel、strategy wheel、installed registry 预检，
+数据更新失败会保留旧 bundle、写 terminal `DATA_BLOCKED` job 并进行有限重试。
+
+最新 immutable release 为 `personal-auto-v17`（release SHA-256 `284b5fc52b77c4673cc1704912928d8842f0f451c36090ddcde83e376bf544a4`），release hash、analysis_v2 2.0.1
+dependency verify、8/8 strategy wheel、installed registry 和 personal wrapper 休市日 smoke
+均为 PASS。2026-08-10 已完成宿主机 crontab 切换，当前任务指向
+`personal-auto-v17`；首个交易日运行结果仍需观察。
+
+## Batch 21：个人 Forward 全自动技术流水线（已实现）
+
+个人 paper forward 已切换为只由程序和 AI/规则审计负责的技术闭环，不再要求
+用户提供或执行人工签字、人工 equivalence approval、人工 lifecycle approval、
+StrategyFreeze 审批或 release 审批。新的入口是：
+
+```text
+data-source-verify
+→ golden-forward-prepare
+→ daily-paper-run --config config/personal_forward.yaml \
+    --technical-evidence-set <immutable technical_evidence_set.json>
+```
+
+`golden-forward-prepare` 自动验证 bundle、candidate report、实际 trial census、
+baseline run 和 release manifest，并写出 `data_technical_policy/1.0`、
+`ai_audit/1.0`、`equivalence_audit/2.0`、`strategy_freeze/2.0`、
+`forward_eligibility/2.0`、`technical_evidence_set/1.0`。个人模式只允许
+`etf_momentum_return/v2`、`analysis_v2_v2`、100 万初始资金和 next-open 模拟执行；
+证据等级固定为 `automated`，不读取或修改旧人工 approval。
+
+默认数据接入配置为 [config/data_sources.yaml](../../config/data_sources.yaml)：
+Tencent 日线、Eastmoney 单位净值和付费供应商 immutable export。凭据不写入仓库；
+数据机负责拉取/导出，生成带表 hash、schema、known_at 和 PIT 元数据的 bundle，
+评估机只接收明确 bundle path。自动数据技术政策同时绑定 source config 的 SHA-256，
+并检查 bundle provider 与配置一致。`license_status=not_assessed` 代表本项目不伪造
+商业授权判断；软件不再要求用户签字，个人仍须遵守数据供应商合同。
+
+已用仓库内黄金证据生成并验证自动证据集：
+`var/evidence/golden_momentum/automated_personal_forward_v1`，状态 `PASS`；其中
+trial census 摘要、显式 `trial_matrix.csv`、AI audit、数据技术政策、release
+manifest、freeze 和 eligibility 均被 hash 绑定。
+当前自动 release 代码已更新为 `personal-auto-v17`。历史 stale-data 试运行因 bundle 最新日期为 2026-07-31 而正确返回
+`DATA_BLOCKED/stale_market_data`，没有伪造未来行情。
+
+已新增无人值守 wrapper `tools/run_personal_forward_cron.sh`：自动更新 Tencent/
+Eastmoney bundle、校验 source config、生成 AI 证据集、执行 golden forward；
+异常只写 alert artifact 并退出，不等待人工确认。`tools/install_personal_forward_crontab.sh`
+会替换旧 ETF cron，确保只有 personal automated job。
+
+旧 `data-governance-policy-approve`、`equivalence-approve`、`strategy-freeze`、
+`forward-eligibility-verify`、`lifecycle-approve` 和 lockbox 命令只作 legacy
+兼容；它们不是个人 forward 的前置条件，也不会改变新 schema 的状态。
+
+## Batch 16–20：Admission Rules v2 核心已实现
+
+已落地 ETF v2 的 Intent 状态（`READY`/`NO_REBALANCE`/`DATA_BLOCKED`）、Intent Snapshot、Instrument Master 2.0 adapter/validator、按 Intent 的风险板、scenario role、notional fill/cost/drift 语义、产品质量板、版本化 `etf_decision_rules/2.0`、Evaluation Rule Board、Paper 推荐字段和 evaluation freeze record。Decision v2 只聚合 Review 规则结果，`Promote` 不自动触发生命周期迁移；旧 v1 run 保持只读兼容，未修改 `analysis_v2`。
+
+旧 admission v2 仍保留 Paper-first 和 legacy 人工生命周期语义；个人 forward 不读取该旧状态链，而是使用 Batch 21 的自动技术 EvidenceSet。完整八 bundle 的真实 v2 运行需要至少一个 `primary` 和一个 `stress` scenario。
+
+Diversifier v2 还必须绑定不可变 base portfolio 上下文；缺失、制品不存在或 manifest hash 不匹配会被规则板硬阻断。Timing/Relative Value/Intraday 的 family 规则均先编译到统一 Evaluation Rule Board。
+v2 Review boards 统一带 `metrics_version`，Runner 仍只生成新 immutable run，不回写任何既有 v1 产物。
+
+## Batch 19 历史基线：每日 Forward 4.0 运行设施
+
+2026-08-01 全链路复核形成了 Forward 4.0 的状态机基线：XSHG 版本化交易日历、增量 immutable bundle 指针、独立 `state-v4` 账本、真实 T+1 open 执行、显式策略 universe、artifact 驱动日报和 release 自校验。旧 `paper_session/3.0` 只读保留；个人自动入口的最新 release 为 Batch 24 的 `personal-auto-v17`。
+
+工作日 20:30（Asia/Shanghai）的 personal cron wrapper 已用最小环境实跑：release hash、七表 bundle、8/8 wheel 和 installed registry 全部 PASS。2026-08-01 为休市日，因此只生成 `NO_NEW_SESSION` immutable job 和 HTML，未创建 session、持仓或结算，也未产生 alert。当前质量门为 126 tests（125 passed、1 skipped）、ruff、mypy、`uv lock --check` 和 shell syntax 全部通过。
+
+## Batch 16–18 当前状态：Forward 4.0、治理证据与黄金策略（工程完成，官方计时未开始）
+
+- 已实现独立 `paper_session/4.0` 与 `paper_book_state/3.0`：计划与结算分离为 append-only manifest，计划只允许 `REBALANCE`、`HOLD_LAST_TARGET`、`NO_POSITION`，重复写入幂等，事件链/目标快照/账本会计 hash 不一致直接阻断。
+- Forward controller 启动先从 session artifacts replay；损坏缓存会标记 `CACHE_REBUILT` 并重建，session/hash/会计损坏保持 hard block。上一计划会先结算；信号缺失只产生 HOLD/NO_POSITION，不会隐式清仓；漏跑日期只生成 engineering recovery HOLD，不计入官方样本。
+- 旧 `data_governance_policy/2.0`、`equivalence_approval/1.0`、`strategy_freeze/1.0`、`forward_eligibility/1.0` builder 保留兼容；个人 daily run 使用自动生成的 v2 EvidenceSet、Eligibility、数据政策、release manifest 和 immutable bundle path，并验证黄金策略 roster。
+- `config/golden_forward.yaml` 是旧 official-human 配置，仅作兼容；个人 forward 使用 `config/personal_forward.yaml` 和自动 EvidenceSet。个人样本从 `2026-07-31` 后首个交易日开始，历史证据不会追认升级。
+- 新增 20/60/120 valid-session forward review：20 日预警、60 日才输出 Continue/Watch/Degrade/Kill、120 日仅允许进入生命周期升级评审；会计、P0、数据有效率和成交率均为硬门禁。当前没有真实官方 session，不能把历史 replay 计入 60 日。
+- 已从 26 个带完整 `config_snapshot.json` 的 immutable `etf_momentum_return/v2` 研究 run 生成显式 trial matrix/census：`var/evidence/golden_momentum/trial_census/golden_momentum_trial_census_20260801_v1`；该制品只统计实际 run 尝试，不把交易日或收益反推为 trial。
+- 已生成 personal-forward bundle `var/evidence/golden_momentum/data_bundle_tencent_20260731_v2`；manifest 7/7 PASS，`etf_market_daily` 增加显式 T-close `known_at`，自动数据政策还绑定 `config/data_sources.yaml` hash。
+- 已重新构建并通过 8/8 locked strategy wheel 验证的个人自动代码 release：`personal-auto-v17`；analysis_v2 2.0.1 wheel 已随 release 安装并通过 dependency verify，manifest hash 已写入运行证据。
+
+Batch 16–18 的代码/contract tests 已完成；显式 trial census、trial matrix 和 personal release manifest 已实际落盘并验 hash。个人模式不产生外部人工审批任务；商业授权仍只按供应商合同执行，代码不伪造法律许可判断。
+
+## Batch 15 历史状态：Forward Paper 与日报原型（已由 Batch 19 取代）
+
+Batch 15 首次新增 `daily-paper-run` / `daily-paper-report` 和 `paper_session/3.0` engineering smoke。其运行目录和 release 现已冻结为只读历史，不作为当前 Forward 4.0 账户输入。
+
+当前日报仍输出 `date=YYYY-MM-DD/index.html`、八个策略页、日期 manifest、全局 `index.html` 和展示用途的 `latest.html`，但实现已升级为 `daily_paper_report/2.0`，只从 immutable job/session ledger 重建目标、订单、成交、拒单、持仓、现金、DailyPnL、NAV 和回撤图。Batch 19 的状态根仍保存历史兼容产物；personal v16 release 已通过 smoke，但 crontab 尚未切换。
+
+## Batch 14 状态（已完成 fixture/contract 范围）
+
+已新增 admission-side 策略分类与评价合同：趋势/轮动使用 `trend_rotation/v1`，带 Gate 的策略使用 `timing_overlay/v1`，EPO/低相关使用 `diversifier/v1`，NAV/IOPV 溢价折价使用 `relative_value/v1`。Runner 现在生成 `evaluation_contract_board`，并把 profile/version 写入工程 Review 和 Decision；对应 Review board 缺失或样本不足只能保持 `Watch`，明确 `blocked` 会进入 `DataBlocked`。该批次只固定“评什么”和“缺证据如何卡住”，尚未根据真实数据设定收益阈值，也不代表任何策略已通过准入。
+
+## Batch 10 状态（已完成 fixture/contract 范围）
+
+已将平台执行/会计/Review 所需的 Core 数据与策略信号数据需求拆成两个契约：`PLATFORM_CORE_DATASETS` 固定主数据和日行情；策略 Requirements 按逻辑数据集校验并限制 `StrategyDataView` 字段。Data Catalog 支持一次加载后冻结任意已声明数据集，Runner 将同一批 frames 用于 snapshot、PIT view 和策略运行；Parquet provider 已支持 NAV/IOPV 等额外目录表，缺失必需数据集会 fail closed。真实 analysis_v2 的额外数据集 loader 和正式 fingerprint 仍属于外部接入范围。
+
+## Batch 11 状态（已完成 fixture/contract 范围）
+
+已将八个正式 ETF 策略和两个 fixture 入口迁移为单文件函数模块。Core 新增 `StrategyRequest`、`IntentBuildResult` 和 `make_target_portfolio()`；Registry 加载 `strategy_entrypoint`，Runner 按 Card 调度并应用 exposure multiplier。原策略 bundle 内重复的 `builder.py`/`support.py` 已删除。JK2BT 源文件已通过内容 hash manifest 固定，但策略公式和参数的行为等价性逐项复核仍未完成。
+
+## 已完成
+
+- 创建项目文档骨架；
+- 确定与 `analysis_v2`、`short-alpha-admission` 的责任边界；
+- 定义目标架构和依赖方向；
+- 定义 ETF 目标权重交易语义；
+- 定义策略生命周期和定期复评原则；
+- 起草核心 Schema 和 Admission 配置示例；
+- 制定分阶段实施计划；
+- 初始化 Python 包、配置加载、Card 校验、Registry 和 RuntimeSpec；
+- 实现 staging/atomic publish、manifest、配置/数据 fingerprint；
+- 实现 ETF 数据契约、fixture provider 和 PIT/上市历史校验；
+- 实现 TargetPortfolioIntent、单文件固定权重 fixture 函数和 R² 动量策略函数；
+- 实现目标权重差分执行、交易单位、最小金额、ADV partial fill、现金 buffer、漂移阈值和成本组件；
+- 实现 order/trade/holdings/cash/rebalance/DailyPnL 账本与基本会计不变量；
+- 实现单策略 Review、执行 Review、fail-closed Decision；
+- 实现多 execution scenario 独立账户运行，primary scenario 负责 admission decision；
+- 实现幂等 paper session 和 periodic review API/CLI；
+- 建立固定 fixture、单元测试和 integration test；当前 126 个测试（125 passed、1 skipped），ruff check、mypy、`uv lock --check` 和 shell syntax 全部通过。
+- 运行产物包含 `result.json`、`report.md`、`manifest.json`，并输出 period/yearly/ETF exposure、capacity、gate、trial、longitudinal、regime、overlap、combo marginal、tracking error 和 premium/discount review boards。
+- 七类 JK2BT 代表策略已各有正式 Card、Profile、单文件函数入口和 fixture roster；另有一个 analysis_v2 plain-return/low-vol 基线：经典动量、R² 动量、动量+RSRS、宽基 BBI、行业轮动、低相关/EPO、NAV/IOPV 溢价折价。
+- 已补齐 ETF 执行拒单语义：停牌、涨跌停锁死、底层 stale、上市/退市、ADV 缺失、容量、折溢价阈值和策略执行 policy hash。
+- 已补齐 T/T+1 paper book、settle/replay、hash 校验和 legacy lifecycle/activation CLI；重复写入幂等，hash 冲突阻断。个人自动路径不调用 legacy approval。
+- 已用锁定 analysis_v2 installed real run 完成 2,079 个 T/T+1 paper session，replay NAV 最大误差 `4.22e-15`、状态 `PASS`；periodic review 和 fail-closed activation plan 均已生成。从 immutable run 构建 paper book 的流程已固化为 `scripts/build_paper_book_from_run.py`，并在 fixture 与真实 installed run 上复跑通过；该结果是历史回放，不冒充 forward 或 lockbox 证据，详见 [真实 paper/replay 证据](../evidence/REAL_INSTALLED_PAPER_REPLAY_20260801.md)。
+- 已按最新请求新建 installed-wheel 技术端到端 run `analysis_v2_momentum_return_e2e_installed_20260801_v1`：dependency/strategy wheels/installed registry/data bundle 前置校验全部 PASS，admission `COMPLETE`，生成 1,275 条 Intent、9,449 条订单、1,441 条成交和 2,080 条 DailyPnL；新 paper book 2,079/2,079 sessions settle、replay PASS、NAV 最大误差 `4.22e-15`，periodic 与 activation policy 也已落盘。Decision 仍按缺少正式治理制品保持 `Watch/Experimental`，详见 [最新 installed E2E 证据](../evidence/ANALYSIS_V2_MOMENTUM_E2E_20260801.md)。
+- `evaluate` 已支持显式 `--run-id` 重跑入口；run id 只允许新建不可变产物，不会覆盖既有 run。
+- `paper-session` CLI 已统一写入 `paper_session/2.0` T 计划，新增 `paper-settle` CLI 连接 T+1 execution/holdings/DailyPnL；已用外部 Parquet contract run 产物完成一次 replay，NAV 重建误差约 `8.9e-16`。
+- 已提供 `config/data_catalog.yaml`、策略 Profile 校验和可选 benchmark provider contract；analysis_v2 clean wheel 的版本/hash/API contract/source commit 已写入 dependency lock，并在完整外部环境通过 verifier。
+- 已提供 `ParquetETFProvider` 外部 bundle 入口、analysis_v2 公共 API bridge、`dependency-lock` wheel hash 生成命令和 `dependency-verify` fail-closed 校验。
+- 已提供 `data-bundle-export`：数据机器可通过锁定的 analysis_v2 provider 按日期范围和逻辑数据集导出 Core/扩展 Parquet，导出过程 schema 校验、原子发布并立即生成 bundle manifest；已有目标目录不会被覆盖。扩展 loader 只接受锁定 release 明确暴露的公共 `load_etf_dataset`/`load_benchmark_returns` API，缺失时 fail closed；export、manifest、Parquet provider 已统一 tracking benchmark 和 underlying calendar 文件名。
+- 已提供 `scripts/build_jk2bt_intraday_bundle.py`，把 JK2BT QuantsPlaybook 1 分钟 ETF parquet 按固定 session 规则重采样成 30m 表并生成不可变 manifest；该工具仅用于数据机器，来源覆盖/授权仍需治理确认。
+- 已提供 `strategy_registry.lock.yaml`（含策略模块、Card/Profile/Data Requirements hash）、`strategy_wheels.lock.yaml`（wheel SHA256）、`registry-lock`/`registry-verify`（含 `--installed`）和 JK2BT `evidence-verify` 内容证据校验。
+- 已按锁文件重新构建 8 个策略 wheel 到 `var/evidence/strategy_wheels_release_20260801`，`strategy-wheel-verify` 8/8 PASS；设置 `ETF_STRATEGY_WHEEL_DIR` 后全量测试 90/90 PASS。
+- 已提供 `equivalence-verify`，可比较外部 source signal 导出与 admission intent；个人模式由 `golden-forward-prepare` 自动将 candidate、trial matrix 和 AI audit 绑定为等价性证据。
+- 已保留 fail-closed `lockbox-approve`、`data-governance-signoff` 和 `trial-census` 作为旧 admission/official 兼容设施；个人路径改用自动 technical policy、AI audit 和显式 trial matrix，不生成或等待人工制品。
+- 已对 `dependency/jk2bt_strategy_sources.yaml` 的 6 组 source 文件完成内容 hash 校验，报告固定在 `var/evidence/jk2bt_source_integrity_20260731/evidence_report.json`；这是 source integrity PASS，不等同于行为等价性 PASS。
+- 已补齐真实数据机设施：`scripts/fetch_tencent_etf_bundle.py` 按固定七只 analysis_v2 ETF 和沪深 300 基准分段获取 Tencent 日线，只写入新目录并由 `bundle_manifest.yaml` 锁定；该工具不进入准入机网络路径。
+- 已在仓库内固化的真实 Tencent bundle 上完成 `etf_momentum_return/v2` 的精确制品双链路运行；最新 source run `analysis_v2_momentum_return_tencent_exact_v29_20260801` 与 installed-registry run `analysis_v2_momentum_return_tencent_exact_installed_v30_20260801` 均为 `COMPLETE`、`data_status=PASS`，425 个调仓日/1275 条信号与锁定 source commit `954ce3ca...` 的 precision、recall、Jaccard 均为 1.0，权重 MAE 约 `3.45e-17`；个人路径由自动 AI audit 生成等价性结论，旧 candidate 报告仅作输入证据。
+- 已把 `regime_daily` 接入 Catalog/Runner，并在新 bundle 中以版本化的 `csi300_close_vs_sma200_v1` 生成 review-only regime 标签；最新 run 的 regime review 已为 `ok`（risk_on/risk_off/warmup 三组）。
+- 已把 Eastmoney 全历史单位净值和六只 ETF 的明确跟踪指数收益接入新 bundle；Runner 会将 NAV/IOPV 合并到 Review 输入，tracking error 对六只 ETF 为 `ok`，黄金 ETF 因无股票跟踪指数明确为 `not_applicable`。最新仓库内 `full_v4` bundle 的每只 NAV 有 2,087 条历史记录，premium/tracking boards 均无 `data_missing`。
+- 已建立 [历史 ETF 外部门禁清单](../evidence/EXTERNAL_GATES_20260731.md) 作为旧 official 快照；personal EvidenceSet 不读取其中的人工签字、lockbox 或 lifecycle 条目。
+- 已对七类 JK2BT 完成分项运行盘点；classic、RSRS、BBI、行业轮动、EPO、premium_discount 形成 `COMPLETE`/`Watch` 技术运行；R2 正式 `jk2bt_v1` 的单标的权重上限硬阻塞已通过 ADR-006 增加诊断 profile 并跑通一条独立 immutable run，但其 source equivalence 与 capacity 仍未通过；BBI/行业的有限数据覆盖均已固化为 [真实运行矩阵](../evidence/JK2BT_REAL_RUN_MATRIX_20260801.md)，未将技术运行误写成行为等价或正式准入通过。
+- 已核查 JK2BT 原始 runner 的 `20260331_095644` 产物；六个目标策略的 NAV 文件均为相同的 59 行零收益占位输出，日志记录无交易，已登记为 [源输出证据清单](../evidence/JK2BT_SOURCE_OUTPUT_INVENTORY_20260801.md)，明确不能用于 source-equivalence。
+- 已用同一锁定 source runner revision `2b56746314b998f32c01e8fcc1209cac75556a73`、`runner_worktree_dirty=false`、`PYTHONHASHSEED=0` 重跑 JK2BT 81/17/76 全周期源证据：81 兼容层复跑为 355/178，17 为 186/110，76 为 3,355/3,150（订单调用/正向信号），均无运行错误；81 产物 `jk2bt_source_signals_classic_81_locked_full_v3_20260801` 的 equivalence 与 v2 一致，17/76 使用 v9/v14 后指标已更新，三者仍为 `BLOCK`（classic precision/recall/Jaccard `0.0011/0.0112/0.0010`；EPO `0.1032/0.1455/0.0643`、weight MAE `0.6787`；premium `0.7388/0.7838/0.6137`，weight MAE `0.2405`）。不可变产物分别为 `jk2bt_source_signals_classic_81_locked_full_v3_20260801`、`jk2bt_source_signals_epo17_locked_full_v9_20260801`、`jk2bt_source_signals_premium76_strict_full_v14_locked_20260801`。严格提取器已强制 stock/ETF/current-data/NAV loader 读取冻结 Parquet，并在源策略报错、导入缺依赖或零信号时 fail closed；16/85/21 仍需盘中或完整源池数据，详见 [源信号提取尝试清单](../evidence/JK2BT_SOURCE_SIGNAL_ATTEMPTS_20260801.md)。
+- 已把 JK2BT 源信号提取器增加 `source_frequency_preflight_v1`：对源文件声明的 `g.unit=30m` 与冻结输入频率做前置核验，日线输入不会先导入可选 runtime 或执行伪盘中回测。85 BBI 全池日线诊断已生成 immutable `BLOCK` 制品 `jk2bt_source_signals_bbi85_full_daily_v4_20260801`，明确要求 30m 冻结数据；这不是 source equivalence 证据。
+- 已补齐 raw-minute 源输入构建器 `scripts/build_jk2bt_source_intraday_input.py`，并将冻结 minute loader、`get_bars`/BBI、runner frequency、JoinQuant 负索引兼容接入源提取器；builder manifest 现在固定记录时区、复权、PIT、授权引用和采集时间，字段权威定义见 `schema/jk2bt_source_input_intraday.schema.md`，授权默认 `pending` 时保持治理阻断；16 号完整日线输入现在识别 active `60m` API 并直接持久化 `BLOCK`，四标的 QuantsPlaybook 部分池诊断则因源池缺 8 只持久化 `BLOCK`；21 号已补齐 43 只源池的日线输入，但因 active `30m` 直接持久化 `BLOCK`。没有把部分池或日线输入伪装成盘中证据。新增设施有 builder/preflight 回归测试。
+- 16/85/21 的完整盘中源数据输入规格、当前覆盖和验收命令已固化在 [盘中数据补件单](../evidence/JK2BT_INTRADAY_DATA_REQUEST_20260801.md)；外部数据补件前仍保持 fail closed。
+- 盘中补件单已进一步固化 16/85/21 的逐标的 canonical code 清单，避免数据供应方遗漏源策略读取的指数、基准或历史 LOF；本机及相邻研究仓库没有更多可用的完整分钟数据，不能以日线或合成 bar 代替。
+- 已提供 `scripts/extract_jk2bt_source_signals.py`，记录 source runner hash、Git revision、输入 hash、错误样本和执行状态；该脚本只用于外部源证据提取，不把源 runner 的 NAV/PnL 送入准入会计或 Decision。
+- 已提供 `scripts/normalize_jk2bt_source_signals.py`，只接受 `execution_status=PASS` 的源导出并拒绝 BLOCK/NO_SIGNAL、重复日期/标的键和空正向信号，之后才允许进入 `equivalence-verify`。
+- `scripts/fetch_jk2bt_source_input.py` 已支持按源池生成带 OHLCV/成交额和可选 Eastmoney 单位净值的冻结输入；premium 76 已用该输入及锁定 runner 完成全周期 source export，但 equivalence 仍为 BLOCK。
+- 已为 JK2BT 17 号源策略补齐 13 只 ETF 的独立 Tencent 输入；兼容层复跑产生 186 次捕获/110 个正向信号，与 admission `etf_epo_lowcorr` 的 equivalence 为 BLOCK（precision 0.1032 / recall 0.1455 / Jaccard 0.0643、weight MAE 0.6787）。16 号 RSRS 现在识别 active `60m` API，日线输入直接 fail closed，正式等价性仍需全源池分钟数据。
+- 最新一次发布复核见 [RELEASE_READINESS_20260801.md](../evidence/RELEASE_READINESS_20260801.md)。
+- Runner 的 weekly `hold_days` 已按“上次实际调仓日”计算，修复节假日周的错误重复/跳过；allocation volatility 已按 analysis_v2 的共享交易日 panel 语义计算，并增加回归测试。Paper frame hash 已对 timestamp unit 做规范化，修复 Parquet round-trip 后的假 hash conflict，并增加回归测试。
+- 已增加 JK2BT ETF 研究库存与迁移边界文档：七个正式 JK2BT 研究族进入 bundle，另有一个 analysis_v2 对照基线；其余候选脚本保持在 source inventory，不能仅凭文件名或源回测数字进入准入。
+- 已将八类正式策略及两个 fixture 策略迁移到独立 `strategies/<strategy_id>/` bundle；每个策略实现只有一个 Python 文件，不再复制 `builder.py`/`support.py`。
+- Registry 已改为加载函数 entrypoint，并提供本地 source discovery 与已安装 distribution resource discovery；`runner_support.py` 不再硬编码策略列表。
+- 已增加 `StrategyRequest`/`IntentBuildResult`/`make_target_portfolio()`；Runner 传给策略函数的数据按 `as_of_date` 做核心层 PIT 截断，并过滤当日无效的 Instrument Master。
+- 已增加 `strategy_data_requirements/1.0` 及运行时 requirements snapshot；Profile 的 signal 配置、Profile hash、strategy entrypoint 和数据需求 hash 纳入 RuntimeSpec。
+- Runner 已按 Card 的 daily/weekly/monthly cadence 触发策略；非触发日沿用上次目标，Gate 的 `exposure_multiplier` 纳入执行目标。
+- 已完成 Batch 10 的 Core/Strategy 数据解耦：平台 Core 数据集固定为主数据和日行情；Catalog 支持单次加载后冻结额外逻辑数据集；StrategyDataView 按 Requirements 裁剪字段并对所有数据集做 PIT 校验；Parquet Provider 支持 NAV/IOPV 扩展表，缺失必需数据集会 fail closed。
+- 已增加 `bundle_manifest.yaml` 的表文件 hash、frame hash、行数、列和日期范围锁定；`ParquetETFProvider(require_manifest=True)` 与 CLI `--require-bundle-manifest` 会在外部运行前 fail closed。
+- 已用 `data-bundle-export` 生成并验证一份 fixture Parquet bundle，再通过 `--parquet-root --require-bundle-manifest` 跑通一条旧 external bundle admission；该 run 的 DataBlocked 仅属于旧 Decision 规则，不影响 personal technical EvidenceSet。
+- 已增加 `jk2bt_v1` source profiles 和 profile-level `required_datasets`；source branch 已对 R²、RSRS、BBI、行业和 EPO 做真实参数/数据依赖分支，Parquet source-profile integration 已通过。
+- 已增加 profile-level `required_history_sessions`；EPO/RSRS/BBI/行业等长窗口不足时在策略执行前直接阻断，不再只依赖通用 Data Requirements 的较短 warm-up。
+- 已收紧合法运行边界：未知 Catalog 数据集、空的必需数据集、未来 `known_at` 数据和未来生效的 Instrument Master 行均在策略函数前 fail closed。
+- 旧 Decision 已把 source equivalence 纳入准入门槛；personal forward 使用 hash-bound `equivalence_audit/2.0`，由 AI/规则自动生成 `verified` 或 `rejected`。
+- 旧 Card 的 `equivalence_status` 不能绕过旧 admission 证据；personal forward 不读取或修改 Card 状态。
+- 已清理重复的 analysis_v2 verifier 脚本；测试生成的缓存不作为项目源码保留，旧 `src/etf_strategy_admission/strategies/` 空目录已移除。
+
+## 非个人自动流水线事项（旧 official / 研究范围，不是用户待办）
+
+- 精确 analysis_v2 wheel 已安装并通过 `dependency-verify`；该 wheel 不包含本地 ETF 历史数据，数据由 personal data-source adapter 生成 immutable bundle 后接入。个人路径只做技术 conformance，不把商业授权伪造成软件结论。
+- tracking error、NAV/IOPV 折溢价、regime 和跨境休市已有 review contract/board；IOPV 缺失时按 `not_applicable` 或数据阻断处理，不影响 personal technical EvidenceSet 的自动生成。
+- overlap/combo marginal/longitudinal 已接入产物，但尚未把组合边际指标升级为 Promote 的硬门槛；
+- 七类 JK2BT 已迁入单文件函数 bundle，不等于已完成真实 JK2BT 参数/规则逐项复核；
+- 尚未连接券商或实盘系统；八个策略 bundle 已从当前源码构建并通过 `strategy-wheel-verify`，在临时隔离环境安装后 `registry-verify --installed` 和 `analysis_v2_momentum_return_tencent_exact_installed_v30_20260801` installed-registry Parquet admission 均通过；发布 wheel 目录仍需由正式发布流程托管。
+- 七类 JK2BT 的研究/盘中数据仍属于其他策略的研究范围；personal golden forward 不加载它们。个人流水线的真实未完成项只有：从 2026-07-31 后首个交易日起累计 60 个 `valid_forward_session`，并按自动 review 规则生成结论。
+
+## 当前可信边界
+
+本仓库已经具备可运行的 personal golden forward 技术链路，但它是 paper 研究流水线，不代表券商委托、商业授权或实盘准入已经自动完成。
+
+## 下一步
+
+下一步由 personal cron 持续生成新 bundle、自动准备 EvidenceSet、运行黄金策略、聚合 settled PnL 并生成 20/60/120 session review。任何 bundle/PIT/hash/会计/AI 输出异常自动 BLOCK；不通过修改 Card 状态绕过证据门槛。当前不需要人工签字或人工确认。

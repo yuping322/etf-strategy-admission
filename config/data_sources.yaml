@@ -1,0 +1,27 @@
+schema_version: etf_data_sources/1.0
+timezone: Asia/Shanghai
+# Credentials, cookies and vendor account identifiers are intentionally not
+# stored in this file.  The data machine injects them through its own secret
+# store, then emits an immutable bundle consumed by the admission machine.
+sources:
+  - source_id: tencent_fqkline
+    adapter: tencent_fqkline
+    provider: Tencent
+    endpoint: https://web.ifzq.gtimg.cn/appstock/app/fqkline/get
+    data_role: etf_daily_ohlc_qfq
+    adjustment_policy: qfq-day
+    point_in_time: publication_timestamp_required
+  - source_id: eastmoney_nav
+    adapter: eastmoney_fund_nav
+    provider: Eastmoney
+    endpoint: https://api.fund.eastmoney.com/f10/lsjz
+    data_role: etf_published_nav
+    adjustment_policy: published-unit-nav
+    point_in_time: publication_date
+  - source_id: purchased_export
+    adapter: immutable_bundle_import
+    provider: purchased_vendor_export
+    endpoint: file://immutable-bundle
+    data_role: licensed_or_purchased_market_data
+    adjustment_policy: vendor_declared
+    point_in_time: vendor_manifest_required

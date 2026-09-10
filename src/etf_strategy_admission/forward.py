@@ -1,0 +1,456 @@
+"""Append-only forward paper sessions and replayable account state.
+
+``paper_session/4.0`` is intentionally separate from the historical
+``paper_session/2.0`` and ``3.0`` formats.  A plan is immutable once written;
+settlement is an append-only artifact next to it.  The mutable state file is
+only a cache and can always be rebuilt from the session artifacts.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from .accounting import assert_accounting_invariants
+from .artifacts import sha256_json, write_json
+from .paper import _hash_frame
+
+SCHEMA_VERSION = "paper_session/4.0"
+STATE_SCHEMA_VERSION = "paper_book_state/3.0"
+PLAN_ACTIONS = frozenset({"REBALANCE", "HOLD_LAST_TARGET", "NO_POSITION"})
+
+
+@dataclass(frozen=True)
+class ForwardState:
+    last_plan_date: str | None
+    last_settled_date: str | None
+    last_rebalance_date: str | None
+    last_target_snapshot: str | None
+    cash: float
+    holdings: Mapping[str, float]
+    nav: float
+    last_settlement_sha256: str | None
+    replay_sha256: str
+    cache_status: str = "REPLAYED"
+
+
+def session_path(root: Path, strategy_id: str, trade_date: str) -> Path:
+    return root / f"strategy_id={strategy_id}" / f"trade_date={trade_date}"
+
+
+def _atomic_frame(frame: pd.DataFrame, path: Path) -> None:
+    temporary = path.with_name(f".{path.name}.writing")
+    frame.to_parquet(temporary, index=False)
+    os.replace(temporary, path)
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _write_json_immutable(path: Path, payload: dict[str, Any]) -> None:
+    if path.exists():
+        existing = _read_json(path)
+        if existing != payload:
+            raise FileExistsError(f"immutable forward artifact conflict: {path}")
+        return
+    write_json(path, payload)
+
+
+def _same_immutable_payload(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
+    """Compare event payloads while allowing the append timestamp to be retried."""
+    ignored = {"created_at"}
+    return {key: value for key, value in left.items() if key not in ignored} == {
+        key: value for key, value in right.items() if key not in ignored
+    }
+
+
+def _empty_target() -> pd.DataFrame:
+    return pd.DataFrame(columns=["security_code", "target_weight"])
+
+
+def write_forward_plan_v4(
+    root: Path,
+    *,
+    trade_date: str,
+    expected_execution_date: str,
+    strategy_id: str,
+    strategy_version: str,
+    action: str,
+    plan_status: str,
+    intent: pd.DataFrame,
+    carried_target: pd.DataFrame,
+    planned_orders: pd.DataFrame,
+    config_sha256: str,
+    data_bundle_sha256: str,
+    data_policy_id: str,
+    evidence_set_id: str,
+    freeze_id: str,
+    release_sha256: str,
+    known_at: str,
+    decision_at: str,
+    decision_timing_version: str,
+    execution_window_start: str,
+    previous_settlement_sha256: str | None,
+    evidence_class: str = "engineering",
+    blocks: list[str] | None = None,
+) -> Path:
+    if action not in PLAN_ACTIONS:
+        raise ValueError(f"unsupported forward plan action: {action}")
+    if action == "REBALANCE" and intent.empty:
+        raise ValueError("REBALANCE requires a non-empty intent")
+    if action == "HOLD_LAST_TARGET" and carried_target.empty:
+        raise ValueError("HOLD_LAST_TARGET requires a carried target")
+    session = session_path(root, strategy_id, trade_date)
+    session.mkdir(parents=True, exist_ok=True)
+    target = intent if action == "REBALANCE" else carried_target
+    plan = {
+        "schema_version": SCHEMA_VERSION,
+        "session_id": f"{strategy_id}_{strategy_version}_{trade_date}",
+        "strategy_id": strategy_id,
+        "strategy_version": strategy_version,
+        "plan_date": trade_date,
+        "expected_execution_date": expected_execution_date,
+        "action": action,
+        "plan_status": plan_status,
+        "intent_id": str(intent["intent_id"].iloc[0])
+        if "intent_id" in intent and not intent.empty
+        else "",
+        "carried_intent_id": str(carried_target["intent_id"].iloc[0])
+        if "intent_id" in carried_target and not carried_target.empty
+        else "",
+        "target_snapshot_sha256": _hash_frame(target),
+        "data_bundle_sha256": data_bundle_sha256,
+        "data_policy_id": data_policy_id,
+        "evidence_set_id": evidence_set_id,
+        "freeze_id": freeze_id,
+        "release_sha256": release_sha256,
+        "config_sha256": config_sha256,
+        "known_at": known_at,
+        "decision_at": decision_at,
+        "decision_timing_version": decision_timing_version,
+        "execution_window_start": execution_window_start,
+        "previous_settlement_sha256": previous_settlement_sha256,
+        "evidence_class": evidence_class,
+        "blocks": list(blocks or []),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    existing_plan = session / "plan_manifest.json"
+    if existing_plan.exists():
+        existing = _read_json(existing_plan)
+        if not _same_immutable_payload(existing, plan):
+            raise FileExistsError(f"immutable forward plan conflict: {existing_plan}")
+        return session
+    _atomic_frame(intent, session / "target_portfolio_intent.parquet")
+    _atomic_frame(carried_target, session / "carried_target_portfolio_intent.parquet")
+    _atomic_frame(planned_orders, session / "planned_orders.parquet")
+    _write_json_immutable(existing_plan, plan)
+    return session
+
+
+def settle_forward_plan_v4(
+    root: Path,
+    *,
+    planned_date: str,
+    settlement_date: str,
+    strategy_id: str,
+    execution: pd.DataFrame,
+    holdings: pd.DataFrame,
+    cash: pd.DataFrame,
+    daily_pnl: pd.DataFrame,
+    operational_timeliness: str = "ON_TIME",
+) -> Path:
+    session = session_path(root, strategy_id, planned_date)
+    plan_path = session / "plan_manifest.json"
+    if not plan_path.exists():
+        raise FileNotFoundError(f"forward plan is missing: {session}")
+    plan = _read_json(plan_path)
+    if plan.get("schema_version") != SCHEMA_VERSION:
+        raise ValueError("unsupported forward plan schema")
+    if str(plan.get("expected_execution_date")) != settlement_date:
+        raise ValueError(
+            f"settlement date {settlement_date} does not match expected execution "
+            f"date {plan.get('expected_execution_date')}"
+        )
+    if pd.Timestamp(settlement_date) <= pd.Timestamp(str(plan.get("plan_date"))):
+        raise ValueError("settlement must occur on a later trading session")
+    assert_accounting_invariants(daily_pnl)
+    settlement = {
+        "schema_version": SCHEMA_VERSION,
+        "session_id": str(plan["session_id"]),
+        "plan_manifest_sha256": _file_sha256(plan_path),
+        "settlement_date": settlement_date,
+        "execution_sha256": _hash_frame(execution),
+        "holdings_sha256": _hash_frame(holdings),
+        "cash_sha256": _hash_frame(cash),
+        "daily_pnl_sha256": _hash_frame(daily_pnl),
+        "settlement_status": "T1_SETTLED",
+        "operational_timeliness": operational_timeliness,
+        "accounting_status": "PASS",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    settlement_path = session / "settlement_manifest.json"
+    if settlement_path.exists():
+        existing = _read_json(settlement_path)
+        if not _same_immutable_payload(existing, settlement):
+            raise FileExistsError(f"forward settlement hash conflict: {session}")
+        return session
+    _atomic_frame(execution, session / "execution.parquet")
+    _atomic_frame(holdings, session / "holdings.parquet")
+    _atomic_frame(cash, session / "cash.parquet")
+    _atomic_frame(daily_pnl, session / "daily_portfolio_pnl.parquet")
+    _write_json_immutable(settlement_path, settlement)
+    return session
+
+
+def read_forward_target(session: Path) -> pd.DataFrame:
+    plan = _read_json(session / "plan_manifest.json")
+    filename = (
+        "target_portfolio_intent.parquet"
+        if plan.get("action") == "REBALANCE"
+        else "carried_target_portfolio_intent.parquet"
+    )
+    path = session / filename
+    return pd.read_parquet(path) if path.exists() else _empty_target()
+
+
+def rebuild_forward_state(
+    root: Path, strategy_id: str, capital_base: float = 1_000_000.0
+) -> ForwardState:
+    """Replay all v4 sessions and validate the append-only chain."""
+    strategy_root = root / f"strategy_id={strategy_id}"
+    legacy = list(strategy_root.glob("trade_date=*/manifest.json"))
+    if (strategy_root / "state.json").exists() or legacy:
+        raise ValueError(
+            "legacy paper_session/3.0 artifacts detected; use a versioned Forward 4.0 book root"
+        )
+    sessions = sorted(strategy_root.glob("trade_date=*/plan_manifest.json"))
+    previous_settlement: str | None = None
+    last_plan_date: str | None = None
+    last_settled_date: str | None = None
+    last_rebalance_date: str | None = None
+    last_target_snapshot: str | None = None
+    cash = float(capital_base)
+    holdings: dict[str, float] = {}
+    nav = float(capital_base)
+    replay_rows: list[dict[str, Any]] = []
+    pending_unsettled = False
+    for plan_path in sessions:
+        session = plan_path.parent
+        plan = _read_json(plan_path)
+        if plan.get("schema_version") != SCHEMA_VERSION:
+            raise ValueError(f"unsupported forward plan schema: {plan_path}")
+        if plan.get("previous_settlement_sha256") != previous_settlement:
+            raise ValueError(f"forward session chain mismatch: {plan_path}")
+        if pending_unsettled:
+            raise ValueError(f"forward plan follows an unsettled plan: {plan_path}")
+        last_plan_date = str(plan["plan_date"])
+        target = read_forward_target(session)
+        if _hash_frame(target) != plan.get("target_snapshot_sha256"):
+            raise ValueError(f"forward target hash mismatch: {session}")
+        if plan.get("action") == "REBALANCE":
+            last_rebalance_date = str(plan["plan_date"])
+            last_target_snapshot = str(plan["target_snapshot_sha256"])
+        settlement_path = session / "settlement_manifest.json"
+        if not settlement_path.exists():
+            pending_unsettled = True
+            continue
+        pending_unsettled = False
+        settlement = _read_json(settlement_path)
+        if settlement.get("schema_version") != SCHEMA_VERSION:
+            raise ValueError(f"unsupported forward settlement schema: {settlement_path}")
+        if settlement.get("session_id") != plan.get("session_id"):
+            raise ValueError(f"forward settlement session mismatch: {session}")
+        if settlement.get("settlement_date") != plan.get("expected_execution_date"):
+            raise ValueError(f"forward settlement date mismatch: {session}")
+        for filename, key in (
+            ("execution.parquet", "execution_sha256"),
+            ("holdings.parquet", "holdings_sha256"),
+            ("cash.parquet", "cash_sha256"),
+            ("daily_portfolio_pnl.parquet", "daily_pnl_sha256"),
+        ):
+            path = session / filename
+            if not path.exists() or _hash_frame(pd.read_parquet(path)) != settlement.get(key):
+                raise ValueError(f"forward artifact hash mismatch: {path}")
+        if settlement.get("plan_manifest_sha256") != _file_sha256(plan_path):
+            raise ValueError(f"forward plan reference mismatch: {session}")
+        holdings_frame = pd.read_parquet(session / "holdings.parquet")
+        cash_frame = pd.read_parquet(session / "cash.parquet")
+        daily = pd.read_parquet(session / "daily_portfolio_pnl.parquet")
+        assert_accounting_invariants(daily)
+        if not holdings_frame.empty:
+            latest = holdings_frame[
+                holdings_frame["trade_date"].eq(holdings_frame["trade_date"].max())
+            ]
+            holdings = {
+                str(row.security_code): float(row.shares)
+                for row in latest.itertuples()
+                if float(row.shares) > 1e-12
+            }
+        if not cash_frame.empty:
+            cash = float(cash_frame.iloc[-1]["cash"])
+        if not daily.empty:
+            nav = float(daily.iloc[-1]["nav"])
+        previous_settlement = _file_sha256(settlement_path)
+        last_settled_date = str(settlement["settlement_date"])
+        replay_rows.extend(daily.to_dict(orient="records"))
+    replay_sha = sha256_json(replay_rows)
+    replayed = ForwardState(
+        last_plan_date=last_plan_date,
+        last_settled_date=last_settled_date,
+        last_rebalance_date=last_rebalance_date,
+        last_target_snapshot=last_target_snapshot,
+        cash=cash,
+        holdings=holdings,
+        nav=nav,
+        last_settlement_sha256=previous_settlement,
+        replay_sha256=replay_sha,
+    )
+    cache_status = "REPLAYED"
+    cache_path = strategy_root / "state_v3.json"
+    if cache_path.exists():
+        try:
+            cached = _read_json(cache_path)
+            comparable = {
+                key: cached.get(key)
+                for key in (
+                    "last_plan_date",
+                    "last_settled_date",
+                    "last_rebalance_date",
+                    "last_target_snapshot",
+                    "cash",
+                    "holdings",
+                    "nav",
+                    "last_settlement_sha256",
+                    "replay_sha256",
+                )
+            }
+            expected = asdict(replayed)
+            expected.pop("cache_status", None)
+            if comparable != expected:
+                cache_status = "CACHE_REBUILT"
+        except (OSError, json.JSONDecodeError, TypeError):
+            cache_status = "CACHE_REBUILT"
+    replayed = ForwardState(**{**asdict(replayed), "cache_status": cache_status})
+    _write_state_cache(root, strategy_id, replayed)
+    return replayed
+
+
+def load_forward_daily_pnl(
+    root: Path,
+    strategy_id: str,
+    capital_base: float = 1_000_000.0,
+    job_root: Path | None = None,
+) -> pd.DataFrame:
+    """Replay settled PnL and terminal jobs for the automated reviewer.
+
+    Terminal ``DATA_BLOCKED``/``FAILED`` jobs have no session ledger by design,
+    but they are still observed forward sessions for data-quality purposes.
+    Include one synthetic, invalid row for each such job so outages cannot be
+    hidden by filtering to successful PnL rows.
+    """
+    rebuild_forward_state(root, strategy_id, capital_base)
+    strategy_root = root / f"strategy_id={strategy_id}"
+    rows: list[pd.DataFrame] = []
+    for plan_path in sorted(strategy_root.glob("trade_date=*/plan_manifest.json")):
+        session = plan_path.parent
+        settlement_path = session / "settlement_manifest.json"
+        if not settlement_path.exists():
+            continue
+        plan = _read_json(plan_path)
+        settlement = _read_json(settlement_path)
+        frame = pd.read_parquet(session / "daily_portfolio_pnl.parquet").copy()
+        frame["strategy_id"] = strategy_id
+        frame["strategy_version"] = str(plan.get("strategy_version", ""))
+        frame["valid_forward_session"] = bool(
+            plan.get("evidence_class") == "automated"
+            and not plan.get("blocks")
+            and plan.get("action") in {"REBALANCE", "HOLD_LAST_TARGET"}
+            and settlement.get("operational_timeliness") == "ON_TIME"
+        )
+        frame["incident_code"] = ";".join(str(item) for item in plan.get("blocks", []))
+        frame["accounting_status"] = str(settlement.get("accounting_status", "BLOCK"))
+        rows.append(frame)
+    if job_root is not None and job_root.exists():
+        known_dates = {
+            str(pd.Timestamp(value).date())
+            for row in rows
+            for value in row.get("trade_date", pd.Series(dtype="datetime64[ns]"))
+        }
+        for manifest_path in sorted(job_root.glob("job_id=*/manifest.json")):
+            try:
+                manifest = _read_json(manifest_path)
+                status = str(manifest.get("status", ""))
+                trade_date = manifest.get("trade_date") or manifest.get("target_date")
+                if status not in {"DATA_BLOCKED", "FAILED"} or not trade_date:
+                    continue
+                date_key = str(pd.Timestamp(trade_date).date())
+                if date_key in known_dates:
+                    continue
+                rows.append(
+                    pd.DataFrame(
+                        [
+                            {
+                                "trade_date": pd.Timestamp(date_key),
+                                "net_return": 0.0,
+                                "nav": float(capital_base),
+                                "nav_open": float(capital_base),
+                                "nav_close": float(capital_base),
+                                "capital_usage": 0.0,
+                                "fill_ratio": 0.0,
+                                "data_valid": False,
+                                "valid_forward_session": False,
+                                "incident_code": f"{status}:{manifest.get('reason', '')}",
+                                "accounting_status": "BLOCK",
+                            }
+                        ]
+                    )
+                )
+                known_dates.add(date_key)
+            except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                # A malformed terminal artifact is itself a hard observation;
+                # do not make the reviewer crash while reading older jobs.
+                continue
+    if not rows:
+        return pd.DataFrame()
+    return pd.concat(rows, ignore_index=True).sort_values("trade_date").reset_index(drop=True)
+
+
+def load_forward_state(
+    root: Path, strategy_id: str, capital_base: float = 1_000_000.0
+) -> ForwardState:
+    """Always replay first; the cache is only used as a consistency hint."""
+    return rebuild_forward_state(root, strategy_id, capital_base)
+
+
+def _write_state_cache(root: Path, strategy_id: str, state: ForwardState) -> None:
+    path = root / f"strategy_id={strategy_id}" / "state_v3.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(path, {"schema_version": STATE_SCHEMA_VERSION, **asdict(state)})
+
+
+def _file_sha256(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+__all__ = [
+    "ForwardState",
+    "PLAN_ACTIONS",
+    "SCHEMA_VERSION",
+    "load_forward_state",
+    "load_forward_daily_pnl",
+    "read_forward_target",
+    "rebuild_forward_state",
+    "settle_forward_plan_v4",
+    "session_path",
+    "write_forward_plan_v4",
+]

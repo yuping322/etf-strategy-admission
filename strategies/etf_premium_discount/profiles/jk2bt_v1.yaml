@@ -1,0 +1,20 @@
+schema_version: etf_strategy_profile/1.0
+strategy_id: etf_premium_discount
+strategy_version: v1
+profile_id: jk2bt_v1
+required_history_sessions: {etf_market_daily: 3, etf_nav_iopv: 3}
+universe: jk2bt_fund_premium_pool
+signal:
+  implementation: jk2bt_premium_discount_v1
+  signal_instance: close_with_prior_nav
+  nav_field: nav
+  nav_lag_sessions: 1
+  premium_threshold: -0.025
+  max_abs_premium: 0.20
+  top_n: 2
+  min_amount_cny: 10000000
+  adaptive_threshold_floor: -0.015
+  adaptive_threshold_step: 0.0015
+rebalance: {frequency: daily, hold_days: 1}
+risk_budget: {max_single_etf_weight: 0.50, max_total_exposure: 1.0}
+execution_policy: {policy_id: etf_execution_policy, policy_version: "1.0"}

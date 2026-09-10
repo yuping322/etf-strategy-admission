@@ -1,0 +1,57 @@
+schema_version: etf_admission_config/1.0
+
+run:
+  run_id: etf_admission_example_20260731
+  mode: admission
+  start: 2018-01-01
+  end: 2026-07-31
+  as_of: 2026-07-31T18:30:00+08:00
+
+dependency:
+  analysis_v2_lock: dependency/analysis_v2.lock.yaml
+  require_contract_api: etf_admission/1.0
+
+strategies:
+  - strategy_id: etf_momentum_rsrs
+    version: v1
+    run_state: ACTIVE
+    allocation: 0.40
+    profile_id: jk2bt_v1
+    required: true
+
+evaluation:
+  sleeve_mode: portfolio
+  benchmark_id: etf_composite_benchmark_v1
+  periods_id: fixed_periods_v1
+  primary_scenario: next_open_components_2pct_v1
+  scenarios:
+    - {scenario_id: next_open_components_1pct_v1, execution_model: next_open, commission_rate: 0.0003, exchange_fee_rate: 0.0001, slippage_bps: 1.0, participation_rate: 0.02, min_trade_notional: 10000, lot_size: 100}
+    - {scenario_id: next_open_components_2pct_v1, execution_model: next_open, commission_rate: 0.0003, exchange_fee_rate: 0.0001, slippage_bps: 2.0, participation_rate: 0.02, min_trade_notional: 10000, lot_size: 100}
+    - {scenario_id: next_close_components_2pct_v1, execution_model: next_close, commission_rate: 0.0003, exchange_fee_rate: 0.0001, slippage_bps: 2.0, participation_rate: 0.02, min_trade_notional: 10000, lot_size: 100}
+    - {scenario_id: next_open_stress_cost_2pct_v1, execution_model: next_open, commission_rate: 0.0008, exchange_fee_rate: 0.0002, slippage_bps: 5.0, participation_rate: 0.10, min_trade_notional: 10000, lot_size: 100}
+  combo_context: current_etf_roster_v1
+  include_parameter_neighborhood: false
+
+risk:
+  allow_short: false
+  allow_leverage: false
+  cash_buffer: 0.02
+  max_total_turnover_per_rebalance: 1.00
+
+data:
+  strict: true
+  timezone: Asia/Shanghai
+  catalog_path: config/data_catalog.yaml
+  instrument_master: etf_instrument_master_v1
+  block_on_unknown_product_policy: true
+
+outputs:
+  root: var/runs
+  immutable: true
+  publish_latest_pointer: false
+
+decision:
+  rule_set: etf_admission_rules_v1
+  require_human_approval_for_lifecycle_change: true
+  lockbox_available: false
+  fail_closed: true

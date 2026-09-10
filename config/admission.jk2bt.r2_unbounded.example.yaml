@@ -1,0 +1,26 @@
+schema_version: etf_admission_config/1.0
+
+run:
+  run_id: etf_jk2bt_r2_unbounded_diagnostic_20260801
+  mode: admission
+  start: 2018-01-01
+  end: 2026-07-31
+  as_of: 2026-07-31T18:30:00+08:00
+
+strategies:
+  - {strategy_id: etf_momentum_r2, version: v1, allocation: 1.0, profile_id: jk2bt_unbounded_v2}
+
+evaluation:
+  benchmark_id: etf_composite_benchmark_v1
+  primary_scenario: next_open_base
+  periods:
+    research: [2018-01-01, 2020-12-31]
+    validation: [2021-01-01, 2023-12-31]
+    lockbox: [2024-01-01, 2026-07-31]
+  scenarios:
+    - {scenario_id: next_open_base, execution_model: next_open, commission_rate: 0.0003, exchange_fee_rate: 0.0001, slippage_bps: 1.0, participation_rate: 0.02, min_trade_notional: 10000, lot_size: 100}
+    - {scenario_id: next_open_stress, execution_model: next_open, commission_rate: 0.0008, exchange_fee_rate: 0.0002, slippage_bps: 5.0, participation_rate: 0.10, min_trade_notional: 10000, lot_size: 100}
+
+data: {strict: true, timezone: Asia/Shanghai, require_bundle_manifest: true}
+outputs: {root: var/runs, immutable: true, publish_latest_pointer: false}
+decision: {rule_set: etf_admission_rules_v1, fail_closed: true, lockbox_available: false}

@@ -1,0 +1,101 @@
+schema_version: etf_strategy_registry_lock/1.0
+project: etf-strategy-admission
+strategies:
+- strategy_id: etf_bbi_broad
+  version: v1
+  distribution: etf-strategy-bbi-broad
+  distribution_version: 0.1.0
+  bundle: strategies/etf_bbi_broad
+  strategy_entrypoint: etf_bbi_broad:generate_intent
+  strategy_module_sha256: 07ba9a4848e9480c090d90d9f292b2f0ccc17fa76e4b4fb0c29fd8ff80cd6550
+  card_sha256: 12f29120a73e1e12724f213ad4516f12248c4901bce09b2d4e7cff3de097d216
+  profile_sha256:
+    fixture_v1: 5c339069b7a40f0109e3ff0a5cb98620ca4d87885e01cc972f2a0fe1795814a8
+    jk2bt_v1: fd828aa66056dd7f44d7ae4b77d413469781db26d44ddf0b249ba8630b3cbeb7
+  data_requirements_sha256: d679cc752ed6728c2234606f366b65ac091d8c0f878ef98fe638bc8e4a96cb33
+- strategy_id: etf_epo_lowcorr
+  version: v1
+  distribution: etf-strategy-epo-lowcorr
+  distribution_version: 0.1.0
+  bundle: strategies/etf_epo_lowcorr
+  strategy_entrypoint: etf_epo_lowcorr:generate_intent
+  strategy_module_sha256: b5971558f4f53c7715428c6be7629a2c301f9e06f2274a1ea9e148bf7d8b5efe
+  card_sha256: d9c3b3e4af7353bf973c42c314dedda2c0ab3745d65758874dd59a0fcd472881
+  profile_sha256:
+    fixture_v1: 24c764b66aae321fdf85bacd2cb37816ed77d8fb719062fc9fc2073c7c4015cf
+    jk2bt_v1: 910321caaf9c0250e7a8f842f8cf785a391275bb448cff2ea798e259d560155a
+  data_requirements_sha256: 4fb87c3fd7050d1006fb8eccb656f2e8fa9e10944fca0858183691a26f8fd7dd
+- strategy_id: etf_industry_rotation
+  version: v1
+  distribution: etf-strategy-industry-rotation
+  distribution_version: 0.1.0
+  bundle: strategies/etf_industry_rotation
+  strategy_entrypoint: etf_industry_rotation:generate_intent
+  strategy_module_sha256: 52d91a0727794fa0bedbd9b1a7ead77652db67bc26ac7c617ab399adb13896e2
+  card_sha256: 736855426ba43a8908080dbf9563bfbec43e598e4fd9fd6e7d62dc59b28de722
+  profile_sha256:
+    fixture_v1: 0ab505a35bd5851b4a848528cf6a726db2c998e93889490a1e714b94bae18458
+    jk2bt_v1: 302fc85d74bb1b528c020bb2f46600fd7728d513131654353e08e6fa6b543236
+  data_requirements_sha256: 99de4af64e6b0c7e4bb5a99b17b7eeaf6d0c1b9dc63c27aa862d942b14b0c05c
+- strategy_id: etf_momentum_classic
+  version: v1
+  distribution: etf-strategy-momentum-classic
+  distribution_version: 0.1.0
+  bundle: strategies/etf_momentum_classic
+  strategy_entrypoint: etf_momentum_classic:generate_intent
+  strategy_module_sha256: d06cc2f9862e3c99fe54093e995d2ca18a744fbb28e3f1f0808a18bac38270c4
+  card_sha256: ed9cc953701030594dfbfc9bedc0dd6fa2b5d1d2e20efe4367fc8c1a373facb6
+  profile_sha256:
+    fixture_v1: 1b4dab639b2499a0413cb3893645b8128cb04f53682e3c59df15a2ef579a7d49
+    jk2bt_v1: e09a1558adf27a24cbd7f0963ec5e4dc717a0c80456338c050ed853fcab184be
+  data_requirements_sha256: 4f5bd3c1f026501414ff7c2366d30117348682b03edd3912ffd0dc2e9d26b7ef
+- strategy_id: etf_momentum_r2
+  version: v1
+  distribution: etf-strategy-momentum-r2
+  distribution_version: 0.1.0
+  bundle: strategies/etf_momentum_r2
+  strategy_entrypoint: etf_momentum_r2:generate_intent
+  strategy_module_sha256: 89f8941c2dcfb98f4f0938241a461f30db93f254da080a83ed0d36a44cff1937
+  card_sha256: 3a1eb0c4eae6f4e270308ce5c1ce95ff96acc1a3ac0a3d525bcb0cfb0141e51b
+  profile_sha256:
+    fixture_v1: 95334468ec8c6f39b6828f4efcf185892c91c2f5634dc427a4c90789b04453d0
+    jk2bt_v1: 826a46b1f9f6c420ec5307bec457d68db8de954f0cdfc9690cc9c18adf969d78
+  data_requirements_sha256: c2ab6b73def4d17795f6dc8bc39629c8d835bb7209915e34645ab2bf922a92c3
+- strategy_id: etf_momentum_return
+  version: v2
+  distribution: etf-strategy-momentum-return
+  distribution_version: 0.1.0
+  bundle: strategies/etf_momentum_return
+  strategy_entrypoint: etf_momentum_return:generate_intent
+  strategy_module_sha256: 922dac01a53bba8b1e9c8cbcbf891016d35de726763032dab5841b8b86bf1361
+  card_sha256: 3695cf3a356acf6bd2ee46e9996d6c5a68c76b61e8daf958ba254268b3a5cc70
+  profile_sha256:
+    analysis_v2_v1: 741eefe6372caaa62f1f8672649e1f5724c4de2a77c94521137d1ea9eb9a1703
+    analysis_v2_v2: 0fac31dcde3d40010e7f547273140c8bee9e42b881438d561446b737cf59753f
+    fixture_v1: 2c2b8b4e31fa958bd036be5190946e9088738d142982aba1e295ce8f82adfc26
+    fixture_v2: fedecd9dc7723d03781b877459ad39c6146bc178b0f17efa489364364ee12042
+  data_requirements_sha256: f504b710f4b423c8d03f0ed69cec56318f4ba172e705ce46f38297dbd6523b06
+- strategy_id: etf_momentum_rsrs
+  version: v1
+  distribution: etf-strategy-momentum-rsrs
+  distribution_version: 0.1.0
+  bundle: strategies/etf_momentum_rsrs
+  strategy_entrypoint: etf_momentum_rsrs:generate_intent
+  strategy_module_sha256: f739c7aea820de36127628780e83aa400992aed7593edf46ee9dc846ca3309b9
+  card_sha256: e64eae692ffca794f8ab6a199f6c7f953aa6da4dc27b6759ae8e8717c462ed89
+  profile_sha256:
+    fixture_v1: b5495f9eaac1aac922e8acbf51306035baf51fc564bf8df4b7b84132f5e95b97
+    jk2bt_v1: baeba575b07203507523f70918cf32e91a02b0af3927830b1af6e5136d797f47
+  data_requirements_sha256: 82cc5cd11917fd2664b2501242ce70890ce76a1ac11eb01bec06e1f53c453adf
+- strategy_id: etf_premium_discount
+  version: v1
+  distribution: etf-strategy-premium-discount
+  distribution_version: 0.1.0
+  bundle: strategies/etf_premium_discount
+  strategy_entrypoint: etf_premium_discount:generate_intent
+  strategy_module_sha256: 0fcc74b57be037927eb9a62307882657ab5a07fad497a3f4cb03ecddc78c3821
+  card_sha256: 3a3271b8ee557d53e58355da30c431bdcbeb9e2ae5e8509e228df1c01ee4c35d
+  profile_sha256:
+    fixture_v1: 3dd01954127147031564ee3e308cc4be63fd7050892adb20f8544ffc60637b3c
+    jk2bt_v1: 3c723abea09f59ec1f0f98885504b0051b71ff78e1fa4aaeb8f75b4e8862afb5
+  data_requirements_sha256: 1bcea273232ef40a0fb67358b028451c6f346864d565b75128d235f934824213

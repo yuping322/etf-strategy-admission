@@ -1,0 +1,50 @@
+schema_version: etf_admission_config/1.0
+
+run:
+  run_id: fixture_run_20260731
+  mode: admission
+  start: 2026-01-02
+  end: 2026-01-22
+  as_of: 2026-01-22T18:30:00+08:00
+
+strategies:
+  - strategy_id: etf_momentum_rsrs_fixture
+    version: v1
+    run_state: ACTIVE
+    allocation: 1.0
+    profile_id: fixture_v1
+    required: true
+
+evaluation:
+  sleeve_mode: standalone
+  benchmark_id: cash
+  primary_scenario: fixture_next_open
+  scenarios:
+    - scenario_id: fixture_next_open
+      execution_model: next_open
+      commission_rate: 0.0003
+      exchange_fee_rate: 0.0001
+      tax_rate: 0.0
+      slippage_bps: 1.0
+      impact_bps: 0.0
+      premium_discount_bps: 0.0
+      participation_rate: 0.50
+      min_trade_notional: 100
+      lot_size: 100
+      drift_threshold: 0.0
+      cash_buffer: 0.0
+
+data:
+  strict: true
+  timezone: Asia/Shanghai
+
+outputs:
+  root: var/runs
+  immutable: true
+  publish_latest_pointer: false
+
+decision:
+  rule_set: etf_admission_rules_v1
+  require_human_approval_for_lifecycle_change: true
+  fail_closed: true
+

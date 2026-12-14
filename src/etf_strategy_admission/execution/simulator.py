@@ -75,7 +75,7 @@ def execute_rebalance(
     for code in all_codes:
         if deltas[code] >= 0:
             continue
-        if abs(deltas[code]) / nav < scenario.drift_threshold:
+        if nav > 0 and abs(deltas[code]) / nav < scenario.drift_threshold:
             order_seq += 1
             requests.append(
                 _no_trade(
@@ -124,7 +124,7 @@ def execute_rebalance(
     for code in all_codes:
         if deltas[code] <= 0:
             continue
-        if abs(deltas[code]) / nav < scenario.drift_threshold:
+        if nav > 0 and abs(deltas[code]) / nav < scenario.drift_threshold:
             order_seq += 1
             requests.append(
                 _no_trade(
@@ -373,11 +373,11 @@ def _execute_one(
             return _finish(base, "NO_HOLDING", cash)
         shares = float(actual)
         traded_notional = shares * execution_price
-        total_cost = (
-            traded_notional
-            * (scenario.commission_rate + scenario.exchange_fee_rate + scenario.tax_rate)
-            + traded_notional * scenario.premium_discount_bps / 10_000
-        )
+        commission = traded_notional * scenario.commission_rate
+        exchange_fee = traded_notional * scenario.exchange_fee_rate
+        tax = traded_notional * scenario.tax_rate
+        premium = traded_notional * scenario.premium_discount_bps / 10_000
+        total_cost = commission + exchange_fee + tax + premium
         holdings[code] = holdings.get(code, 0.0) - shares
         if holdings[code] <= 1e-12:
             holdings.pop(code, None)
@@ -440,6 +440,7 @@ def _no_trade(
         "run_id": run_id,
         "schema_version": "execution_record/1.0",
         "scenario_id": scenario.scenario_id,
+        "scenario_role": scenario.scenario_role,
         "strategy_id": strategy_id,
         "strategy_version": strategy_version,
         "intent_id": intent_id,
@@ -490,6 +491,7 @@ def _rejected_target(
         "run_id": run_id,
         "schema_version": "execution_record/1.0",
         "scenario_id": scenario.scenario_id,
+        "scenario_role": scenario.scenario_role,
         "strategy_id": strategy_id,
         "strategy_version": strategy_version,
         "intent_id": intent_id,

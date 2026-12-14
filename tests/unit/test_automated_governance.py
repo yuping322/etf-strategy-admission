@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from etf_strategy_admission.automated_governance import (
@@ -14,6 +15,7 @@ from etf_strategy_admission.automated_governance import (
     persist_ai_audit,
     persist_equivalence_audit,
 )
+from etf_strategy_admission.data.bundle import write_bundle_manifest
 
 
 def _candidate() -> dict[str, object]:
@@ -29,9 +31,46 @@ def _candidate() -> dict[str, object]:
     }
 
 
-def test_data_policy_binds_source_configuration() -> None:
+def _write_minimal_bundle(bundle: Path) -> Path:
+    bundle.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        {
+            "security_code": ["510300.SH"],
+            "listing_date": ["2015-01-01"],
+            "delisting_date": [None],
+            "asset_type": ["etf"],
+            "sleeve": ["broad_style"],
+            "tracking_index_id": ["CSI300"],
+            "clone_group_id": ["510300.SH"],
+        }
+    ).to_parquet(bundle / "instrument_master.parquet", index=False)
+    pd.DataFrame(
+        {
+            "trade_date": [pd.Timestamp("2026-07-31")],
+            "security_code": ["510300.SH"],
+            "open": [4.1],
+            "close": [4.2],
+            "amount": [1_000_000.0],
+            "known_at": [pd.Timestamp("2026-07-31 20:30", tz="Asia/Shanghai")],
+        }
+    ).to_parquet(bundle / "etf_market_daily.parquet", index=False)
+    write_bundle_manifest(
+        bundle,
+        source_provider="tencent_fqkline+eastmoney_nav",
+        source_version="2026-07-31/qfq-day",
+        bundle_id="fixture_tencent_20260731",
+        exporter_release="test@1",
+        exporter_sha256="a" * 64,
+        adjustment_policy="qfq",
+        known_at_policy="operational_capture/v1",
+        pit_policy="no_future_rows",
+    )
+    return bundle
+
+
+def test_data_policy_binds_source_configuration(tmp_path: Path) -> None:
     root = Path(__file__).parents[2]
-    bundle = root / "var/evidence/golden_momentum/data_bundle_tencent_20260731_v2"
+    bundle = _write_minimal_bundle(tmp_path / "bundle")
     policy = build_data_technical_policy(
         bundle,
         source_config=root / "config/data_sources.yaml",
@@ -47,7 +86,7 @@ def test_data_policy_binds_source_configuration() -> None:
 
 def test_data_policy_blocks_source_configuration_drift(tmp_path: Path) -> None:
     root = Path(__file__).parents[2]
-    bundle = root / "var/evidence/golden_momentum/data_bundle_tencent_20260731_v2"
+    bundle = _write_minimal_bundle(tmp_path / "bundle")
     source_config = tmp_path / "sources.yaml"
     source_config.write_text(
         (root / "config/data_sources.yaml")

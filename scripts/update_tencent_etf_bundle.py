@@ -459,7 +459,7 @@ def _normalize_known_at(frame: pd.DataFrame) -> pd.DataFrame:
         return frame
     normalized = frame.copy()
     parsed = pd.to_datetime(normalized["known_at"], errors="raise", utc=True)
-    normalized["known_at"] = parsed.dt.tz_convert("Asia/Shanghai")
+    normalized["known_at"] = parsed.dt.tz_convert("Asia/Shanghai").dt.as_unit("us")
     return normalized
 
 

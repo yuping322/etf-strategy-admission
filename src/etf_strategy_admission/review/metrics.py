@@ -23,12 +23,19 @@ def metrics(daily: pd.DataFrame, periods_per_year: int = 252) -> dict[str, float
             "sortino": 0.0,
             "calmar": 0.0,
             "max_drawdown": 0.0,
+            "mean_cash_weight": 0.0,
+            "turnover": 0.0,
+            "fill_ratio": 1.0,
             "cost_drag": 0.0,
         }
     returns = pd.to_numeric(daily["net_return"], errors="coerce").fillna(0.0)
     nav = pd.Series((1.0 + returns).cumprod())
     total = float(nav.iloc[-1] - 1.0) if not nav.empty else 0.0
-    annual = float((1.0 + total) ** (periods_per_year / max(len(returns), 1)) - 1.0)
+    annual = (
+        -1.0
+        if 1.0 + total <= 0.0
+        else float((1.0 + total) ** (periods_per_year / max(len(returns), 1)) - 1.0)
+    )
     volatility = float(returns.std(ddof=1) * np.sqrt(periods_per_year)) if len(returns) > 1 else 0.0
     sharpe = float(annual / volatility) if volatility > 0 else 0.0
     downside = returns.where(returns < 0, 0.0).std(ddof=1) * np.sqrt(periods_per_year)

@@ -735,7 +735,9 @@ def _run_one(
         _dataset_frames=bounded,
         universe_id=universe_id,
     )
-    scheduled = _should_rebalance_forward(runtime, as_of, state.last_rebalance_date)
+    scheduled = _should_rebalance_forward(
+        runtime, as_of, state.last_rebalance_date, calendar=calendar
+    )
     if not blocks and scheduled:
         result = _evaluate_strategy(
             registered.strategy,
@@ -1019,9 +1021,15 @@ def _build_simulated_target_orders(
     return pd.DataFrame(rows, columns=columns)
 
 
-def _should_rebalance_forward(runtime: Any, as_of: pd.Timestamp, previous: str | None) -> bool:
+def _should_rebalance_forward(
+    runtime: Any,
+    as_of: pd.Timestamp,
+    previous: str | None,
+    *,
+    calendar: pd.DatetimeIndex | None = None,
+) -> bool:
     previous_date = pd.Timestamp(previous) if previous else None
-    return _should_rebalance(runtime, pd.Timestamp(as_of), previous_date)
+    return _should_rebalance(runtime, pd.Timestamp(as_of), previous_date, calendar=calendar)
 
 
 def _settle_pending_and_recover_gaps(

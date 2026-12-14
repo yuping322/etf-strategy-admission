@@ -17,7 +17,17 @@ CALENDAR_ID = "XSHG/exchange_calendars/v1"
 
 def sessions(start: str | pd.Timestamp, end: str | pd.Timestamp) -> pd.DatetimeIndex:
     calendar = xcals.get_calendar("XSHG")
-    values = calendar.sessions_in_range(pd.Timestamp(start), pd.Timestamp(end))
+    start_ts = pd.Timestamp(start)
+    end_ts = pd.Timestamp(end)
+    if start_ts.tzinfo is not None:
+        start_ts = start_ts.tz_localize(None)
+    if end_ts.tzinfo is not None:
+        end_ts = end_ts.tz_localize(None)
+    start_ts = max(start_ts.normalize(), calendar.first_session)
+    end_ts = min(end_ts.normalize(), calendar.last_session)
+    if start_ts > end_ts:
+        return pd.DatetimeIndex([])
+    values = calendar.sessions_in_range(start_ts, end_ts)
     result = pd.DatetimeIndex(values)
     if result.tz is not None:
         result = result.tz_localize(None)

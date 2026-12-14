@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from ..models import DecisionContext
@@ -49,17 +50,20 @@ def validate_intents(
         "strategy_version does not match RuntimeSpec",
     )
     reject(out["asset_type"].ne("etf"), "UNSUPPORTED_ASSET_TYPE", "only ETF assets are supported")
+    weights_num = pd.to_numeric(out["target_weight"], errors="coerce")
     reject(
-        out["target_weight"].isna() | out["target_weight"].lt(0),
+        weights_num.isna() | ~np.isfinite(weights_num) | weights_num.lt(0),
         "INVALID_WEIGHT",
-        "target_weight must be non-negative",
+        "target_weight must be finite and non-negative",
     )
+    exposure_num = pd.to_numeric(out["exposure_multiplier"], errors="coerce")
     reject(
-        out["exposure_multiplier"].isna()
-        | out["exposure_multiplier"].lt(0)
-        | out["exposure_multiplier"].gt(1),
+        exposure_num.isna()
+        | ~np.isfinite(exposure_num)
+        | exposure_num.lt(0)
+        | exposure_num.gt(1),
         "INVALID_EXPOSURE",
-        "exposure_multiplier must be in [0,1]",
+        "exposure_multiplier must be finite and in [0,1]",
     )
 
     out["as_of_date"] = pd.to_datetime(out["as_of_date"], errors="coerce").dt.date
@@ -250,7 +254,13 @@ def _intent_risk_rows(
                 checks.append(
                     (rule, maximum <= limit + 1e-12, f"{column} concentration exceeds risk budget")
                 )
-        clone_counts = group.groupby("clone_group_id", dropna=False)["security_code"].nunique()
+        non_blank_clones = group.loc[
+            group["clone_group_id"].notna()
+            & group["clone_group_id"].astype(str).str.strip().ne("")
+        ]
+        clone_counts = non_blank_clones.groupby("clone_group_id", dropna=True)[
+            "security_code"
+        ].nunique()
         checks.append(
             (
                 "CLONE_GROUP_OVERLAP",

@@ -775,6 +775,7 @@ def _run_strategy_scenario(
             runtime,
             pd.Timestamp(as_of),
             last_scheduled_rebalance,
+            calendar=calendar,
         )
         if scheduled:
             last_scheduled_rebalance = pd.Timestamp(as_of)
@@ -882,7 +883,7 @@ def _run_strategy_scenario(
         )
         next_bars = prices[prices["trade_date"].eq(effective)].copy()
         current_nav = float(account.cash or 0.0) + sum(
-            shares * float(current_close.get(code, 0.0))
+            shares * account.effective_price(code, current_close)
             for code, shares in account.holdings.items()
         )
         execution = execute_rebalance(
@@ -935,7 +936,11 @@ def _run_strategy_scenario(
         daily["strategy_version"] = runtime.strategy_version
         daily["scenario_id"] = scenario.scenario_id
         daily["period_label"] = "research"
-        daily["nav_open"] = daily["nav"] / (1.0 + daily["net_return"])
+        if "nav_open" not in daily.columns:
+            denom = 1.0 + daily["net_return"]
+            daily["nav_open"] = daily["nav"].where(denom.ne(0.0), 0.0) / denom.where(
+                denom.ne(0.0), 1.0
+            )
         benchmark_frame = benchmark["returns"]
         if isinstance(benchmark_frame, pd.DataFrame) and not benchmark_frame.empty:
             daily = daily.merge(benchmark_frame, on="trade_date", how="left", validate="one_to_one")
@@ -996,6 +1001,8 @@ def _should_rebalance(
     runtime: RuntimeSpec,
     as_of: pd.Timestamp,
     previous: pd.Timestamp | None,
+    *,
+    calendar: pd.DatetimeIndex | None = None,
 ) -> bool:
     rebalance = runtime.signal_config.get("rebalance", {})
     cadence = str(rebalance.get("type", "daily")) if isinstance(rebalance, dict) else "daily"
@@ -1007,7 +1014,15 @@ def _should_rebalance(
         hold_days = int(rebalance["hold_days"])
         if hold_days < 1:
             raise ValueError("rebalance hold_days must be >= 1")
-        if (as_of - previous).days < hold_days:
+        if calendar is not None and len(calendar) > 0:
+            normalized_cal = pd.DatetimeIndex(calendar).normalize()
+            elapsed_sessions = int(
+                ((normalized_cal > previous.normalize()) & (normalized_cal <= as_of.normalize()))
+                .sum()
+            )
+            if elapsed_sessions < hold_days:
+                return False
+        elif (as_of - previous).days < hold_days:
             return False
     if cadence == "daily":
         return True
@@ -1017,7 +1032,11 @@ def _should_rebalance(
             target_weekday = int(rebalance["weekday"]) - 1
             if as_of.weekday() != target_weekday:
                 return False
-        return previous is None or as_of.isocalendar().week != previous.isocalendar().week
+        if previous is None:
+            return True
+        as_of_iso = as_of.isocalendar()
+        prev_iso = previous.isocalendar()
+        return (as_of_iso.year, as_of_iso.week) != (prev_iso.year, prev_iso.week)
     if cadence == "monthly":
         return previous is None or (as_of.year, as_of.month) != (previous.year, previous.month)
     raise ValueError(f"unsupported strategy rebalance cadence: {cadence}")

@@ -46,8 +46,14 @@ class StrategyDataView:
                 if current["trade_date"].gt(as_of).any():
                     raise ValueError(f"strategy data dataset contains future rows: {name}")
             if "known_at" in current.columns:
-                known_at = pd.to_datetime(current["known_at"], errors="coerce")
-                if known_at.isna().any() or known_at.gt(self.known_cutoff).any():
+                known_at = pd.to_datetime(current["known_at"], errors="coerce", utc=True)
+                cutoff_ts = pd.Timestamp(self.known_cutoff)
+                cutoff_utc = (
+                    cutoff_ts.tz_localize("UTC")
+                    if cutoff_ts.tzinfo is None
+                    else cutoff_ts.tz_convert("UTC")
+                )
+                if known_at.isna().any() or known_at.gt(cutoff_utc).any():
                     raise ValueError(f"strategy data dataset contains future known_at rows: {name}")
             frames[name] = current
         object.__setattr__(self, "_price_frame", frames["etf_market_daily"])

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
@@ -14,6 +15,7 @@ class TargetWeightAccount:
     cash: float | None = None
     previous_cash: float | None = None
     holdings: dict[str, float] = field(default_factory=dict)
+    last_prices: dict[str, float] = field(default_factory=dict)
     previous_nav: float | None = None
     rows: list[dict[str, object]] = field(default_factory=list)
     holding_rows: list[dict[str, object]] = field(default_factory=list)
@@ -36,6 +38,14 @@ class TargetWeightAccount:
             str(key): float(value) for key, value in holdings_after.items() if float(value) > 1e-12
         }
 
+    def effective_price(self, code: str, prices: Mapping[str, float]) -> float:
+        raw = prices.get(code)
+        if raw is not None and pd.notna(raw):
+            price = float(raw)
+            if math.isfinite(price) and price > 0:
+                return price
+        return float(self.last_prices.get(code, 0.0))
+
     def close_day(
         self,
         trade_date: pd.Timestamp,
@@ -44,8 +54,14 @@ class TargetWeightAccount:
         execution: pd.DataFrame,
         total_fees: float,
     ) -> dict[str, object]:
+        for code, raw in close_prices.items():
+            if raw is not None and pd.notna(raw):
+                price = float(raw)
+                if math.isfinite(price) and price > 0:
+                    self.last_prices[str(code)] = price
         market_value = sum(
-            shares * float(close_prices.get(code, 0.0)) for code, shares in self.holdings.items()
+            shares * self.effective_price(code, close_prices)
+            for code, shares in self.holdings.items()
         )
         nav = float(self.cash or 0.0) + market_value
         previous = float(self.previous_nav or self.capital_base)
@@ -57,20 +73,22 @@ class TargetWeightAccount:
         target_total = float(sum(float(value) for value in target_weights.values()))
         drift = 0.0
         for code in set(self.holdings) | set(target_weights):
-            actual_weight = (
-                self.holdings.get(code, 0.0) * float(close_prices.get(code, 0.0)) / nav
-                if nav
-                else 0.0
-            )
+            price = self.effective_price(code, close_prices)
+            actual_weight = self.holdings.get(code, 0.0) * price / nav if nav else 0.0
             drift = max(drift, abs(actual_weight - float(target_weights.get(code, 0.0))))
+            raw_close = close_prices.get(code)
+            recorded_close = (
+                float(raw_close)
+                if raw_close is not None and pd.notna(raw_close)
+                else (price if price > 0 else float("nan"))
+            )
             self.holding_rows.append(
                 {
                     "trade_date": trade_date,
                     "security_code": code,
                     "shares": self.holdings.get(code, 0.0),
-                    "close_price": float(close_prices.get(code, float("nan"))),
-                    "market_value": self.holdings.get(code, 0.0)
-                    * float(close_prices.get(code, 0.0)),
+                    "close_price": recorded_close,
+                    "market_value": self.holdings.get(code, 0.0) * price,
                     "actual_weight": actual_weight,
                     "target_weight": float(target_weights.get(code, 0.0)),
                     "weight_drift": actual_weight - float(target_weights.get(code, 0.0)),
@@ -126,7 +144,9 @@ class TargetWeightAccount:
             else 0.0,
             "requested_notional": requested_notional,
             "filled_notional": filled_notional,
-            "fill_ratio": filled_notional / requested_notional if requested_notional else 1.0,
+            "fill_ratio": (
+                min(1.0, filled_notional / requested_notional) if requested_notional else 1.0
+            ),
             "gross_turnover": filled_notional / previous if previous else 0.0,
             "active_positions": len(self.holdings),
             "is_active": bool(self.holdings),

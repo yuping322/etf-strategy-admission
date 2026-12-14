@@ -1,6 +1,10 @@
 # 当前状态
 
-更新时间：2026-09-09。
+更新时间：2026-12-13。
+
+## Batch 29：v1 底座基础设施确定性缺陷修复（代码与单测合入完成）
+
+已合入 `etf_strategy_admission_infra_bugfix_v1.patch`（涵盖 `trading_calendar.py`、`data/views.py`、`execution/simulator.py`、`accounting/target_weight.py`、`intent/validation.py`、`review/metrics.py`、`runner.py`、`daily_paper.py`、`scripts/update_tencent_etf_bundle.py` 及新增回归单测 `tests/unit/test_infrastructure_bugfixes.py`）。本次为纯底座基础设施修复，未变更任何已冻结策略参数、准入状态或生产 release pointer。
 
 ## Batch 28：数据源分级与可选 NAV 延迟降级（完成，v23 已切入调度）
 

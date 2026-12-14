@@ -75,6 +75,12 @@ def _load_overrides_cached(resolved_path: str) -> CalendarOverrides:
     extra_sessions = frozenset(
         pd.Timestamp(str(item)).normalize() for item in (raw.get("extra_sessions") or [])
     )
+    overlap = extra_holidays & extra_sessions
+    if overlap:
+        raise ValueError(
+            f"calendar overrides contain dates in both extra_holidays and extra_sessions: "
+            f"{sorted(d.date().isoformat() for d in overlap)}"
+        )
     return CalendarOverrides(
         path=path,
         coverage_start=coverage_start,
@@ -120,7 +126,7 @@ def calendar_coverage_bounds(
 def _normalize_ts(value: str | pd.Timestamp) -> pd.Timestamp:
     ts = pd.Timestamp(value)
     if ts.tzinfo is not None:
-        ts = ts.tz_localize(None)
+        ts = ts.tz_convert("Asia/Shanghai").tz_localize(None)
     return ts.normalize()
 
 

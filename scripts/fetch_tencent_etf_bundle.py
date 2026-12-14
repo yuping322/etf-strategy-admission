@@ -79,12 +79,15 @@ def fetch_daily(
         page = data.get("qfqday") or data.get("day") or []
         if not page:
             break
-        page = [row[:6] for row in page]
+        page = [row[:6] for row in page if isinstance(row, (list, tuple)) and len(row) >= 6]
+        if not page:
+            break
         rows.extend(page)
         oldest = pd.Timestamp(str(page[0][0]))
-        if oldest <= first or len(page) < 500:
+        next_cursor = oldest - pd.Timedelta(days=1)
+        if oldest <= first or len(page) < 500 or next_cursor >= cursor:
             break
-        cursor = oldest - pd.Timedelta(days=1)
+        cursor = next_cursor
         time.sleep(pause)
     if not rows:
         raise RuntimeError(f"Tencent returned no daily rows for {symbol}")

@@ -8,6 +8,7 @@ import pandas as pd
 
 def max_drawdown(nav: pd.Series) -> float:
     values = pd.to_numeric(nav, errors="coerce").dropna()
+    values = values[values > 0]
     if values.empty:
         return 0.0
     return float((values / values.cummax() - 1.0).min())
@@ -38,7 +39,11 @@ def metrics(daily: pd.DataFrame, periods_per_year: int = 252) -> dict[str, float
     )
     volatility = float(returns.std(ddof=1) * np.sqrt(periods_per_year)) if len(returns) > 1 else 0.0
     sharpe = float(annual / volatility) if volatility > 0 else 0.0
-    downside = returns.where(returns < 0, 0.0).std(ddof=1) * np.sqrt(periods_per_year)
+    downside = (
+        float(returns.where(returns < 0, 0.0).std(ddof=1) * np.sqrt(periods_per_year))
+        if len(returns) > 1
+        else 0.0
+    )
     sortino = float(annual / downside) if downside > 0 else 0.0
     drawdown = max_drawdown(nav)
     calmar = float(annual / abs(drawdown)) if drawdown < 0 else 0.0
@@ -50,13 +55,25 @@ def metrics(daily: pd.DataFrame, periods_per_year: int = 252) -> dict[str, float
         "sortino": sortino,
         "calmar": calmar,
         "max_drawdown": drawdown,
-        "mean_cash_weight": float(daily.get("cash_weight", pd.Series(dtype=float)).mean())
-        if "cash_weight" in daily
-        else 0.0,
-        "turnover": float(daily.get("gross_turnover", pd.Series(dtype=float)).sum())
+        "mean_cash_weight": (
+            float(val)
+            if "cash_weight" in daily
+            and pd.notna(val := pd.to_numeric(daily["cash_weight"], errors="coerce").mean())
+            else 0.0
+        ),
+        "turnover": float(
+            pd.to_numeric(daily.get("gross_turnover", pd.Series(dtype=float)), errors="coerce")
+            .fillna(0.0)
+            .sum()
+        )
         if "gross_turnover" in daily
         else 0.0,
-        "fill_ratio": float(daily.get("fill_ratio", pd.Series([1.0])).mean()),
+        "fill_ratio": (
+            float(fr)
+            if "fill_ratio" in daily
+            and pd.notna(fr := pd.to_numeric(daily["fill_ratio"], errors="coerce").mean())
+            else 1.0
+        ),
         "cost_drag": float(
             daily[
                 [

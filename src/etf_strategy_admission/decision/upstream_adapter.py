@@ -6,6 +6,8 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
 
+from ..lifecycle import LIFECYCLE_STATES
+
 UPSTREAM_SCHEMA_VERSION = "investment_platform.admission_decision/1.0"
 VALID_VERDICTS = frozenset({"Promote", "Hold", "Degrade", "Reject", "Block"})
 
@@ -70,9 +72,14 @@ def validate_upstream_admission_decision(payload: Mapping[str, Any]) -> None:
         raise ValueError(f"invalid verdict: {payload.get('verdict')}")
     if not str(payload.get("decision_run_id", "")).strip():
         raise ValueError("decision_run_id is required")
+    if payload.get("lifecycle_status") not in LIFECYCLE_STATES:
+        raise ValueError(f"invalid lifecycle_status: {payload.get('lifecycle_status')}")
     digests = payload.get("evidence_digests")
     if not isinstance(digests, Mapping) or not digests:
         raise ValueError("evidence_digests must be a non-empty mapping")
+    for k, v in digests.items():
+        if not str(k).strip() or not isinstance(v, str) or not v.strip():
+            raise ValueError(f"evidence_digests contains empty key or value: {k!r}")
     if not isinstance(payload.get("conditions"), list):
         raise ValueError("conditions must be a list")
     if not isinstance(payload.get("hard_blocks"), list):

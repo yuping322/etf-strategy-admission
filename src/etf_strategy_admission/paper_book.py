@@ -148,9 +148,10 @@ def settle_t1_session(
 
 
 def replay_paper_book(root: Path) -> dict[str, Any]:
-    """Replay settled daily PnL in date order and return a reconciliation."""
+    """Replay settled daily PnL per strategy in date order and reconcile NAV."""
     sessions = sorted(root.glob("strategy_id=*/trade_date=*/manifest.json"))
-    rows: list[pd.DataFrame] = []
+    rows_by_strategy: dict[str, list[pd.DataFrame]] = {}
+    settled_count = 0
     issues: list[str] = []
     for manifest_path in sessions:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -177,29 +178,55 @@ def replay_paper_book(root: Path) -> dict[str, Any]:
             elif _hash_frame(pd.read_parquet(path)) != manifest.get(key):
                 issues.append(f"{key}_mismatch:{manifest_path.parent}")
         if not frame.empty:
-            rows.append(frame)
-    combined = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame()
-    if combined.empty:
+            sid = str(
+                manifest.get("strategy_id")
+                or manifest_path.parent.parent.name.removeprefix("strategy_id=")
+            )
+            rows_by_strategy.setdefault(sid, []).append(frame)
+            settled_count += 1
+    if not rows_by_strategy:
         return {
             "status": "BLOCK" if issues else "EMPTY",
             "sessions": len(sessions),
             "issues": issues,
         }
-    combined["trade_date"] = pd.to_datetime(combined["trade_date"])
-    combined = combined.sort_values("trade_date")
-    returns = pd.to_numeric(combined["net_return"], errors="coerce").fillna(0.0)
-    replay_nav = float((1.0 + returns).prod())
-    reported_nav = float(combined.iloc[-1]["nav"] / combined.iloc[0]["nav_open"])
     tolerance = 1e-10
-    if abs(replay_nav - reported_nav) > tolerance:
-        issues.append("nav_replay_mismatch")
+    per_strategy: dict[str, dict[str, Any]] = {}
+    max_diff = 0.0
+    for sid, strat_rows in sorted(rows_by_strategy.items()):
+        combined = pd.concat(strat_rows, ignore_index=True)
+        combined["trade_date"] = pd.to_datetime(combined["trade_date"])
+        combined = combined.sort_values("trade_date")
+        returns = pd.to_numeric(combined["net_return"], errors="coerce").fillna(0.0)
+        replay_nav = float((1.0 + returns).prod())
+        nav_open_first = float(combined.iloc[0]["nav_open"])
+        reported_nav = (
+            float(combined.iloc[-1]["nav"] / nav_open_first) if nav_open_first > 0 else float("nan")
+        )
+        diff = abs(replay_nav - reported_nav)
+        if not pd.notna(diff) or diff > tolerance:
+            issues.append(
+                f"nav_replay_mismatch:{sid}"
+                if len(rows_by_strategy) > 1
+                else "nav_replay_mismatch"
+            )
+        if pd.notna(diff):
+            max_diff = max(max_diff, diff)
+        per_strategy[sid] = {
+            "settled_sessions": len(strat_rows),
+            "replay_nav_multiple": replay_nav,
+            "reported_nav_multiple": reported_nav,
+            "max_abs_difference": diff,
+        }
+    first_summary = next(iter(per_strategy.values()))
     return {
         "status": "PASS" if not issues else "BLOCK",
         "sessions": len(sessions),
-        "settled_sessions": len(rows),
-        "replay_nav_multiple": replay_nav,
-        "reported_nav_multiple": reported_nav,
-        "max_abs_difference": abs(replay_nav - reported_nav),
+        "settled_sessions": settled_count,
+        "replay_nav_multiple": first_summary["replay_nav_multiple"],
+        "reported_nav_multiple": first_summary["reported_nav_multiple"],
+        "max_abs_difference": max_diff,
+        "strategies": per_strategy,
         "issues": issues,
     }
 

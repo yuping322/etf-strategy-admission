@@ -138,7 +138,13 @@ class TargetWeightAccount:
                     if cycle != "T+0":
                         self.locked_shares[code] = self.locked_shares.get(code, 0.0) + filled_shares
 
-        for code in list(self.avg_costs):
+        tracked_codes = (
+            set(self.avg_costs)
+            | set(self.holding_sessions)
+            | set(self.peak_prices)
+            | set(self.locked_shares)
+        )
+        for code in tracked_codes:
             if code not in self.holdings:
                 self.avg_costs.pop(code, None)
                 self.holding_sessions.pop(code, None)

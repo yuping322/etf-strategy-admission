@@ -172,7 +172,7 @@ def update_bundle(
             market,
             target,
             entity_key="security_code",
-            expected_entities=sorted(SYMBOLS),
+            expected_entities=sorted(target_symbols),
         )
         if market_missing:
             raise RuntimeError(
@@ -276,8 +276,8 @@ def update_bundle(
                 "regime_daily": regime,
             },
             expected_entities={
-                "etf_market_daily": sorted(SYMBOLS),
-                "nav_iopv": sorted(SYMBOLS),
+                "etf_market_daily": sorted(target_symbols),
+                "nav_iopv": sorted(target_symbols),
                 "tracking_benchmark_returns": sorted(TRACKING_INDEXES),
                 "index_market_daily": ["000300.XSHG"],
                 "benchmark_returns": ["etf_composite_benchmark_v1"],
@@ -501,6 +501,8 @@ def main() -> None:
     parser.add_argument("--target-date", required=True)
     parser.add_argument("--pointer", type=Path, required=True)
     parser.add_argument("--source-config", type=Path, default=None)
+    parser.add_argument("--universe-config", type=Path, default=None)
+    parser.add_argument("--universes", nargs="+", default=None)
     args = parser.parse_args()
     print(
         update_bundle(
@@ -509,6 +511,8 @@ def main() -> None:
             args.target_date,
             args.pointer,
             args.source_config,
+            universe_config=args.universe_config,
+            universes=args.universes,
         )
     )
 

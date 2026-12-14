@@ -123,7 +123,7 @@ def create_approval(
         raise ValueError("approver is required")
     if not reason.strip():
         raise ValueError("approval reason is required")
-    if expires_at is not None and expires_at <= effective_from:
+    if expires_at is not None and _normalize_dt(expires_at) <= _normalize_dt(effective_from):
         raise ValueError("expires_at must be strictly after effective_from")
     created_at = datetime.now(timezone.utc)
     id_payload: dict[str, Any] = {
@@ -212,6 +212,8 @@ def build_activation_plan(
         if approval.to_status != lifecycle_status:
             blocks.append("lifecycle_approval_status_mismatch")
         check_time = as_of or datetime.now(timezone.utc)
+        if as_of is not None and _normalize_dt(as_of) < _normalize_dt(approval.effective_from):
+            blocks.append("APPROVAL_NOT_YET_EFFECTIVE")
         if approval.expires_at is not None and _normalize_dt(check_time) > _normalize_dt(
             approval.expires_at
         ):

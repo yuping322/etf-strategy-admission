@@ -894,15 +894,33 @@ def _run_strategy_scenario(
             prices[prices["trade_date"].eq(as_of)].set_index("security_code")["close"].to_dict()
         )
         next_bars = prices[prices["trade_date"].eq(effective)].copy()
+        account.on_session_start()
+        if "corporate_actions" in data_frames:
+            ca_frame = data_frames.get("corporate_actions")
+            account.apply_corporate_actions(pd.Timestamp(effective), ca_frame)
+            if ca_frame is not None and not ca_frame.empty:
+                ex_dates = pd.to_datetime(ca_frame["ex_date"]).dt.normalize()
+                day_ca = ca_frame.loc[ex_dates.eq(pd.Timestamp(effective).normalize())]
+                for ca_row in day_ca.itertuples():
+                    ca_code = str(getattr(ca_row, "security_code", getattr(ca_row, "code", "")))
+                    if ca_code not in current_close or pd.isna(current_close[ca_code]):
+                        continue
+                    base_px = float(current_close[ca_code])
+                    if not (base_px > 0 and base_px == base_px and base_px != float("inf")):
+                        continue
+                    atype = str(getattr(ca_row, "action_type", "")).strip().lower()
+                    if atype == "cash_dividend":
+                        div_ps = float(getattr(ca_row, "cash_per_share", 0.0) or 0.0)
+                        if div_ps == div_ps and div_ps > 0:
+                            current_close[ca_code] = max(1e-6, base_px - div_ps)
+                    elif atype in {"split", "reverse_split"}:
+                        ratio = float(getattr(ca_row, "split_ratio", 1.0) or 1.0)
+                        if ratio == ratio and ratio > 0:
+                            current_close[ca_code] = base_px / ratio
         current_nav = float(account.cash or 0.0) + sum(
             shares * account.effective_price(code, current_close)
             for code, shares in account.holdings.items()
         )
-        account.on_session_start()
-        if "corporate_actions" in data_frames:
-            account.apply_corporate_actions(
-                pd.Timestamp(effective), data_frames.get("corporate_actions")
-            )
         execution = execute_rebalance(
             run_id=config.run_id,
             strategy_id=runtime.strategy_id,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import multiprocessing
 import os
 from dataclasses import dataclass
@@ -209,18 +210,19 @@ def run_daily_paper(
             "technical_evidence_set": technical_evidence_set or config.technical_evidence_set,
         }
     )
-    active_strategies = tuple(
+    enabled_strategies = tuple(
         item for item in config.strategies if item.enabled and item.run_state.upper() != "DISABLED"
     )
+    if not enabled_strategies:
+        raise ValueError("daily paper config must contain at least one enabled strategy")
+    active_strategies = enabled_strategies
     if strategy_filter is not None:
         wanted = set(strategy_filter)
         active_strategies = tuple(
-            item for item in active_strategies if item.strategy_id in wanted
+            item for item in enabled_strategies if item.strategy_id in wanted
         )
         if not active_strategies:
             raise ValueError(f"no enabled strategies match strategy_filter: {sorted(wanted)}")
-    if not active_strategies:
-        raise ValueError("daily paper config must contain at least one enabled strategy")
     config = DailyPaperConfig(**{**config.__dict__, "strategies": active_strategies})
     automated_mode = config.mode == "personal_paper" or config.evidence_mode == "automated"
     if automated_mode or config.technical_evidence_set is not None:
@@ -418,7 +420,7 @@ def run_daily_paper(
     state_root = (state_dir or config.state_dir).expanduser().resolve()
     reports = (report_dir or config.report_dir).expanduser().resolve()
     state_root.mkdir(parents=True, exist_ok=True)
-    _ensure_book_config(state_root, config)
+    _ensure_book_config(state_root, config, book_strategies=enabled_strategies)
     prices = provider.prices("1900-01-01", "2100-01-01")
     instruments = provider.instrument_master()
     validate_instrument_master(instruments)
@@ -833,8 +835,31 @@ def _run_one(
             .set_index("security_code")["close"]
             .to_dict()
         )
+        last_valid_close = (
+            bounded["etf_market_daily"]
+            .dropna(subset=["close"])
+            .sort_values("trade_date")
+            .groupby("security_code")["close"]
+            .last()
+            .to_dict()
+        )
+
+        def _safe_px(sec_code: str) -> float:
+            raw_px = as_of_close.get(sec_code)
+            if (
+                raw_px is not None
+                and pd.notna(raw_px)
+                and math.isfinite(float(raw_px))
+                and float(raw_px) > 0
+            ):
+                return float(raw_px)
+            fb_px = last_valid_close.get(sec_code, 0.0)
+            if pd.notna(fb_px) and math.isfinite(float(fb_px)) and float(fb_px) > 0:
+                return float(fb_px)
+            return 0.0
+
         mv_by_code = {
-            code: float(sh) * float(as_of_close.get(code, 0.0))
+            code: float(sh) * _safe_px(code)
             for code, sh in state.holdings.items()
             if float(sh) > 0
         }
@@ -844,11 +869,11 @@ def _run_one(
             code: PositionSnapshot(
                 code=code,
                 shares=float(sh),
-                avg_cost=float(as_of_close.get(code, 0.0)),
+                avg_cost=_safe_px(code),
                 market_value=mv_by_code.get(code, 0.0),
                 weight=mv_by_code.get(code, 0.0) / est_nav if est_nav > 0 else 0.0,
                 holding_sessions=0,
-                peak_price_since_entry=float(as_of_close.get(code, 0.0)),
+                peak_price_since_entry=_safe_px(code),
                 unrealized_return=0.0,
                 locked_shares=0.0,
             )
@@ -937,7 +962,9 @@ def _run_one(
         data_bundle_sha256=bundle_hash,
         data_policy_id=_artifact_id(config.data_policy),
         evidence_set_id=config.evidence_set_id,
-        freeze_id=_eligibility_freeze_id(config.forward_eligibility),
+        freeze_id=_eligibility_freeze_id(
+            allocation.forward_eligibility or config.forward_eligibility
+        ),
         release_sha256=config.release_sha256,
         known_at=context.known_cutoff.isoformat(),
         decision_at=context.decision_at.isoformat(),
@@ -1122,17 +1149,44 @@ def _build_simulated_target_orders(
     ]
     if target.empty:
         return pd.DataFrame(columns=columns)
-    close = prices.loc[prices["trade_date"].eq(as_of)].set_index("security_code")["close"]
-    nav_t = float(state.cash) + sum(
-        float(shares) * float(close.get(code, 0.0)) for code, shares in state.holdings.items()
+    bounded_prices = prices.loc[prices["trade_date"].le(as_of)]
+    close = bounded_prices.loc[bounded_prices["trade_date"].eq(as_of)].set_index(
+        "security_code"
+    )["close"]
+    last_valid_close = (
+        bounded_prices.dropna(subset=["close"])
+        .sort_values("trade_date")
+        .groupby("security_code")["close"]
+        .last()
+        .to_dict()
     )
-    if nav_t <= 0:
+
+    def _safe_close(sec_code: str) -> float:
+        raw_px = close.get(sec_code)
+        if (
+            raw_px is not None
+            and pd.notna(raw_px)
+            and math.isfinite(float(raw_px))
+            and float(raw_px) > 0
+        ):
+            return float(raw_px)
+        fb_px = last_valid_close.get(sec_code, 0.0)
+        if pd.notna(fb_px) and math.isfinite(float(fb_px)) and float(fb_px) > 0:
+            return float(fb_px)
+        return 0.0
+
+    nav_t = float(state.cash) + sum(
+        float(shares) * _safe_close(code) for code, shares in state.holdings.items()
+    )
+    if not math.isfinite(nav_t) or nav_t <= 0:
         nav_t = float(state.nav)
     rows: list[dict[str, Any]] = []
     for row in target.itertuples(index=False):
         code = str(getattr(row, "security_code"))
-        weight = float(getattr(row, "target_weight"))
-        price = float(close.get(code, 0.0))
+        weight = float(getattr(row, "target_weight")) * float(
+            getattr(row, "exposure_multiplier", 1.0)
+        )
+        price = _safe_close(code)
         current_notional = float(state.holdings.get(code, 0.0)) * price
         target_notional = nav_t * weight
         rows.append(
@@ -1241,7 +1295,10 @@ def _settle_pending_and_recover_gaps(
             )
             current = load_forward_state(root, allocation.strategy_id, config.initial_capital)
         else:
-            current = load_forward_state(root, allocation.strategy_id, config.initial_capital)
+            raise ValueError(
+                f"forward recovery gap conflict: existing plan at {missing_path} "
+                "is not tracked in state"
+            )
     return metrics
 
 
@@ -1360,8 +1417,14 @@ def _catalog_specs() -> tuple[DatasetSpec, ...]:
     )
 
 
-def _ensure_book_config(state_root: Path, config: DailyPaperConfig) -> None:
+def _ensure_book_config(
+    state_root: Path,
+    config: DailyPaperConfig,
+    *,
+    book_strategies: tuple[StrategyAllocation, ...] | None = None,
+) -> None:
     path = state_root / "paper_book_config.json"
+    strategies = book_strategies if book_strategies is not None else config.strategies
     payload = {
         "schema_version": "paper_book_config/2.0",
         "book_id": config.book_id,
@@ -1371,7 +1434,7 @@ def _ensure_book_config(state_root: Path, config: DailyPaperConfig) -> None:
         "account_isolation": "one_account_per_strategy",
         "strategies": [
             {"strategy_id": row.strategy_id, "strategy_version": row.version}
-            for row in config.strategies
+            for row in strategies
         ],
     }
     if path.exists():

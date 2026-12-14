@@ -294,6 +294,8 @@ def rebuild_forward_state(
                 for row in latest.itertuples()
                 if float(row.shares) > 1e-12
             }
+        else:
+            holdings = {}
         if not cash_frame.empty:
             cash = float(cash_frame.iloc[-1]["cash"])
         if not daily.empty:

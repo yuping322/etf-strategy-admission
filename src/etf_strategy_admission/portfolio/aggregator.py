@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,7 +25,7 @@ class StrategyWeightSpec:
     weight: float
 
     def __post_init__(self) -> None:
-        if self.weight < 0 or self.weight > 1.0 + 1e-12:
+        if not math.isfinite(self.weight) or self.weight < 0 or self.weight > 1.0 + 1e-12:
             raise ValueError(f"strategy weight out of [0, 1]: {self.weight}")
 
 
@@ -44,7 +45,7 @@ class PortfolioRiskLimits:
             ("max_clone_group_weight", self.max_clone_group_weight),
             ("min_cash_buffer", self.min_cash_buffer),
         ):
-            if val < 0 or val > 1.0 + 1e-12:
+            if not math.isfinite(val) or val < 0 or val > 1.0 + 1e-12:
                 raise ValueError(f"{name} must be in [0, 1]: {val}")
 
 
@@ -139,7 +140,11 @@ class PortfolioAllocator:
             label = f"{spec.strategy_id}/{spec.version}"
             for code, weight in sub_targets.items():
                 w = float(weight)
-                if w <= 0:
+                if not math.isfinite(w) or w < 0:
+                    raise ValueError(
+                        f"invalid non-finite or negative target weight for {label}/{code}: {weight}"
+                    )
+                if w == 0.0:
                     continue
                 contrib = spec.weight * w
                 raw_weights[code] = raw_weights.get(code, 0.0) + contrib

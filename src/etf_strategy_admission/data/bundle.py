@@ -16,7 +16,11 @@ from typing import Any
 import pandas as pd
 import yaml
 
-from .contracts import validate_instrument_master, validate_price_panel
+from .contracts import (
+    validate_corporate_actions,
+    validate_instrument_master,
+    validate_price_panel,
+)
 
 SCHEMA_VERSION = "etf_data_bundle_manifest/1.0"
 DATASET_READINESS_POLICY = "core_forward_optional_review_lag/v1"
@@ -31,6 +35,7 @@ OPTIONAL_TABLES = (
     "regime_daily",
     "industry_membership",
     "cross_border_calendar",
+    "corporate_actions",
 )
 
 
@@ -102,6 +107,8 @@ def build_bundle_manifest(
             validate_instrument_master(frame)
         elif stem == "etf_market_daily":
             validate_price_panel(frame)
+        elif stem == "corporate_actions":
+            validate_corporate_actions(frame)
         tables.append(_table_entry(root, stem, path, frame))
     if bundle_id is None:
         bundle_id = f"etf_bundle_{_manifest_digest(tables)[:12]}"

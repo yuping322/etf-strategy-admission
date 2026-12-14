@@ -59,12 +59,15 @@ class TencentFqklineFetcher:
             page = data.get("qfqday") or data.get("day") or []
             if not page:
                 break
-            page = [row[:6] for row in page]
+            page = [row[:6] for row in page if isinstance(row, (list, tuple)) and len(row) >= 6]
+            if not page:
+                break
             rows.extend(page)
             oldest = pd.Timestamp(str(page[0][0]))
-            if oldest <= first or len(page) < 500:
+            next_cursor = oldest - pd.Timedelta(days=1)
+            if oldest <= first or len(page) < 500 or next_cursor >= cursor:
                 break
-            cursor = oldest - pd.Timedelta(days=1)
+            cursor = next_cursor
             if self.pause > 0:
                 time.sleep(self.pause)
         if not rows:
@@ -132,7 +135,9 @@ class EastmoneyKlineFetcher:
         klines = (payload.get("data") or {}).get("klines") or []
         if not klines:
             raise RuntimeError(f"Eastmoney returned no kline rows for {security_code}")
-        parsed = [str(item).split(",")[:7] for item in klines]
+        parsed = [parts[:7] for item in klines if len(parts := str(item).split(",")) >= 7]
+        if not parsed:
+            raise RuntimeError(f"Eastmoney returned no valid kline rows for {security_code}")
         frame = pd.DataFrame(
             parsed,
             columns=["trade_date", "open", "close", "high", "low", "volume", "amount"],

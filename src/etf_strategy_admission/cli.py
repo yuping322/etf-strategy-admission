@@ -401,6 +401,12 @@ def build_parser() -> argparse.ArgumentParser:
     daily.add_argument("--forward-eligibility", type=Path, default=None)
     daily.add_argument("--data-policy", type=Path, default=None)
     daily.add_argument("--release-manifest", type=Path, default=None)
+    daily.add_argument(
+        "--strategy",
+        action="append",
+        default=None,
+        help="limit execution to specific enabled strategy_id(s)",
+    )
     forward_replay = sub.add_parser("forward-book-replay")
     forward_replay.add_argument("--book-root", type=Path, required=True)
     forward_replay.add_argument("--strategy-id", required=True)
@@ -610,6 +616,7 @@ def main(argv: list[str] | None = None) -> int:
             release_manifest=args.release_manifest,
             data_bundle_root=args.parquet_root or configured_bundle_root,
             technical_evidence_set=args.technical_evidence_set,
+            strategy_filter=tuple(args.strategy) if args.strategy else None,
         )
         job_manifest = (
             (args.state_dir or daily_config.state_dir)

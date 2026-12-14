@@ -67,12 +67,18 @@ def verify(root: Path) -> dict[str, object]:
         result["calendar_overrides_sha256"] = cal_digest
     period_spec = root / "config" / "period_spec.yaml"
     if period_spec.is_file():
+        ps_raw = yaml.safe_load(period_spec.read_text(encoding="utf-8")) or {}
+        if not isinstance(ps_raw, dict) or ps_raw.get("schema_version") != "etf_period_spec/1.0":
+            issues.append("period_spec_invalid_schema")
         ps_digest = hashlib.sha256(period_spec.read_bytes()).hexdigest()
         result["period_spec_sha256"] = ps_digest
         if raw.get("period_spec_sha256") and str(raw["period_spec_sha256"]) != ps_digest:
             issues.append("period_spec_sha256_mismatch")
     source_locks = root / "config" / "source_locks.yaml"
     if source_locks.is_file():
+        sl_raw = yaml.safe_load(source_locks.read_text(encoding="utf-8")) or {}
+        if not isinstance(sl_raw, dict) or sl_raw.get("schema_version") != "source_locks/1.0":
+            issues.append("source_locks_invalid_schema")
         sl_digest = hashlib.sha256(source_locks.read_bytes()).hexdigest()
         result["source_locks_sha256"] = sl_digest
         if raw.get("source_locks_sha256") and str(raw["source_locks_sha256"]) != sl_digest:

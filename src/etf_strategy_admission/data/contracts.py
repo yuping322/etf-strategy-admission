@@ -167,6 +167,8 @@ def validate_corporate_actions(frame: pd.DataFrame) -> None:
     missing = sorted(required - set(frame.columns))
     if missing:
         raise ValueError(f"corporate_actions missing required columns: {missing}")
+    if pd.to_datetime(frame["ex_date"], errors="coerce").isna().any():
+        raise ValueError("corporate_actions contains unparseable ex_date values")
     valid_types = {"cash_dividend", "split", "reverse_split"}
     bad = sorted(set(frame["action_type"].astype(str).str.lower()) - valid_types)
     if bad:

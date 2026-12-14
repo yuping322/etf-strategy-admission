@@ -1,6 +1,10 @@
 # 当前状态
 
-更新时间：2026-12-13。
+更新时间：2026-12-14。
+
+## Batch 31：v2 红队二/三轮深度加固（代码与单测合入完成）
+
+已基于 `1d95cb4` 合入 `etf_strategy_admission_redteam_r2_r3_on_1d95cb4.patch`（涵盖 `accounting/target_weight.py`、`cli.py`、`daily_paper.py`、`data/{bundle,contracts,trading_calendar,views,fetchers/failover}.py`、`decision/upstream_adapter.py`、`execution/simulator.py`、`forward.py`、`lifecycle.py`、`paper_book.py`、`portfolio/aggregator.py`、`review/metrics.py`、`runner.py`、`tools/release_integrity.py` 及 2 个拉取脚本，并新增 `test_v2_redteam_hardening.py` 与 `test_v2_redteam_round3.py`），全量单元测试通过，未变更既有已冻结策略参数或生产 release pointer。
 
 ## Batch 30：v2 底座架构升级（F-01~F-10 完整合入并验证）
 

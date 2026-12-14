@@ -333,3 +333,30 @@ def review_strategy_periodically(
     return PeriodicReviewResult(
         strategy_id, strategy_version, recommendation, tuple(reasons), board
     )
+
+
+PERIOD_SPEC_SCHEMA_VERSION = "etf_period_spec/1.0"
+
+
+def load_period_spec(path: str | Path) -> tuple[dict[str, object], str]:
+    """Load and digest-pin config/period_spec.yaml (F-07)."""
+    import hashlib
+
+    import yaml
+
+    spec_path = Path(path).expanduser().resolve()
+    raw_bytes = spec_path.read_bytes()
+    digest = hashlib.sha256(raw_bytes).hexdigest()
+    raw = yaml.safe_load(raw_bytes.decode("utf-8")) or {}
+    if not isinstance(raw, dict) or raw.get("schema_version") != PERIOD_SPEC_SCHEMA_VERSION:
+        raise ValueError(f"unsupported period_spec schema in {spec_path}")
+    windows = raw.get("windows")
+    if not isinstance(windows, dict) or not windows:
+        raise ValueError(f"period_spec windows missing in {spec_path}")
+    return raw, digest
+
+
+def period_spec_digest(path: str | Path) -> str:
+    """Return SHA-256 digest of a validated period_spec.yaml file."""
+    _, digest = load_period_spec(path)
+    return digest

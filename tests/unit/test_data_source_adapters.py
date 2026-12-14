@@ -12,6 +12,7 @@ def test_repository_source_config_is_credential_free() -> None:
     config = load_source_config(root / "config" / "data_sources.yaml")
     assert {item["source_id"] for item in config["sources"]} == {
         "tencent_fqkline",
+        "eastmoney_kline",
         "eastmoney_nav",
         "purchased_export",
     }

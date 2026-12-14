@@ -11,6 +11,13 @@ sources:
     data_role: etf_daily_ohlc_qfq
     adjustment_policy: qfq-day
     point_in_time: publication_timestamp_required
+  - source_id: eastmoney_kline
+    adapter: eastmoney_kline
+    provider: Eastmoney
+    endpoint: https://push2his.eastmoney.com/api/qt/stock/kline/get
+    data_role: etf_daily_ohlc_qfq_backup
+    adjustment_policy: qfq-day
+    point_in_time: publication_timestamp_required
   - source_id: eastmoney_nav
     adapter: eastmoney_fund_nav
     provider: Eastmoney

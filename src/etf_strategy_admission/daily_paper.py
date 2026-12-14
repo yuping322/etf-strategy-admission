@@ -20,7 +20,7 @@ from .config import StrategyAllocation
 from .data.bundle import verify_bundle_manifest
 from .data.catalog import DataCatalog, DatasetSpec
 from .data.contracts import ETFDataProvider, validate_instrument_master, validate_price_panel
-from .data.trading_calendar import CALENDAR_ID, calendar_hash, sessions
+from .data.trading_calendar import calendar_hash, calendar_id, sessions
 from .data.universe import build_membership, load_universe_definition, membership_hash
 from .data.views import StrategyDataView
 from .execution import execute_rebalance
@@ -33,7 +33,7 @@ from .forward import (
     write_forward_plan_v4,
 )
 from .intent.validation import validate_intents
-from .models import DecisionContext, ExecutionScenario
+from .models import DecisionContext, ExecutionScenario, PortfolioStateView, PositionSnapshot
 from .profiles import load_profile
 from .registry import StrategyRegistry
 from .runner import _evaluate_strategy, _should_rebalance
@@ -78,6 +78,7 @@ class DailyPaperConfig:
     technical_evidence_set: Path | None = None
     universe_memberships: Path | None = None
     strategy_timeout_seconds: int = 180
+    forward_start_after: str = ""
 
 
 def _trading_date(value: object, *, timezone: str) -> pd.Timestamp:
@@ -91,9 +92,16 @@ def _trading_date(value: object, *, timezone: str) -> pd.Timestamp:
 def load_daily_config(path: str | Path) -> DailyPaperConfig:
     config_path = Path(path).expanduser().resolve()
     raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
-    if raw.get("schema_version") != "etf_daily_paper/1.0":
+    if raw.get("schema_version") not in {"etf_daily_paper/1.0", "etf_daily_paper/2.0"}:
         raise ValueError("unsupported daily paper config schema")
     roots = raw.get("paths", {})
+
+    def _cfg_rel(value: object | None) -> Path | None:
+        if value is None or str(value).strip() == "":
+            return None
+        candidate = Path(str(value)).expanduser()
+        return candidate if candidate.is_absolute() else (config_path.parent / candidate).resolve()
+
     items = raw.get("strategies") or [
         {"strategy_id": sid, "version": ver, "profile_id": profile, "allocation": 0.0}
         for sid, ver, profile in DEFAULT_STRATEGIES
@@ -106,6 +114,10 @@ def load_daily_config(path: str | Path) -> DailyPaperConfig:
             profile_id=str(item.get("profile_id", "jk2bt_v1")),
             run_state=str(item.get("run_state", "ACTIVE")),
             required=bool(item.get("required", False)),
+            enabled=bool(item.get("enabled", True)),
+            forward_start_after=str(item.get("forward_start_after", "")),
+            forward_eligibility=_cfg_rel(item.get("forward_eligibility")),
+            freeze_manifest=_cfg_rel(item.get("freeze_manifest")),
         )
         for item in items
     )
@@ -122,6 +134,7 @@ def load_daily_config(path: str | Path) -> DailyPaperConfig:
         participation_rate=float(scenario_raw.get("participation_rate", 0.02)),
         min_trade_notional=float(scenario_raw.get("min_trade_notional", 10_000.0)),
         lot_size=int(scenario_raw.get("lot_size", 100)),
+        auto_size_down_for_fees=bool(scenario_raw.get("auto_size_down_for_fees", False)),
         policy_id="etf_execution_policy",
         policy_version="2.0",
     )
@@ -162,6 +175,7 @@ def load_daily_config(path: str | Path) -> DailyPaperConfig:
             roots.get("universe_memberships", "universe_memberships.yaml")
         ),
         strategy_timeout_seconds=int(raw.get("strategy_timeout_seconds", 180)),
+        forward_start_after=str(raw.get("forward_start_after", "")),
     )
 
 
@@ -179,6 +193,7 @@ def run_daily_paper(
     release_manifest: Path | None = None,
     data_bundle_root: Path | None = None,
     technical_evidence_set: Path | None = None,
+    strategy_filter: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     release_id = os.environ.get("ETF_ADMISSION_RELEASE_ID", config.release_id)
     release_sha256 = os.environ.get("ETF_ADMISSION_RELEASE_SHA256", config.release_sha256)
@@ -194,6 +209,19 @@ def run_daily_paper(
             "technical_evidence_set": technical_evidence_set or config.technical_evidence_set,
         }
     )
+    active_strategies = tuple(
+        item for item in config.strategies if item.enabled and item.run_state.upper() != "DISABLED"
+    )
+    if strategy_filter is not None:
+        wanted = set(strategy_filter)
+        active_strategies = tuple(
+            item for item in active_strategies if item.strategy_id in wanted
+        )
+        if not active_strategies:
+            raise ValueError(f"no enabled strategies match strategy_filter: {sorted(wanted)}")
+    if not active_strategies:
+        raise ValueError("daily paper config must contain at least one enabled strategy")
+    config = DailyPaperConfig(**{**config.__dict__, "strategies": active_strategies})
     automated_mode = config.mode == "personal_paper" or config.evidence_mode == "automated"
     if automated_mode or config.technical_evidence_set is not None:
         if config.technical_evidence_set is None:
@@ -242,40 +270,57 @@ def run_daily_paper(
             }
         )
     governance_receipt: dict[str, Any] | None = None
+    strategy_eligibilities: dict[tuple[str, str], dict[str, Any]] = {}
     if automated_mode:
         missing = [
             name
             for name, path in (
-                ("forward_eligibility", config.forward_eligibility),
                 ("data_policy", config.data_policy),
                 ("release_manifest", config.release_manifest),
             )
             if path is None or not path.exists()
         ]
+        if not any(
+            (alloc.forward_eligibility or config.forward_eligibility) is not None
+            for alloc in config.strategies
+        ):
+            missing.insert(0, "forward_eligibility")
         if missing:
             raise ValueError(f"personal forward requires explicit artifacts: {missing}")
-        if len(config.strategies) != 1 or (
-            config.strategies[0].strategy_id,
-            config.strategies[0].version,
-        ) != ("etf_momentum_return", "v2"):
-            raise ValueError("personal forward roster must contain only etf_momentum_return/v2")
-        eligibility_path = config.forward_eligibility
         policy_path = config.data_policy
         release_manifest_path = config.release_manifest
-        if eligibility_path is None or policy_path is None or release_manifest_path is None:
+        if policy_path is None or release_manifest_path is None:
             raise ValueError("personal forward artifact resolution failed")
-        eligibility = json.loads(eligibility_path.read_text(encoding="utf-8"))
-        if not bool(eligibility.get("allowed")):
-            raise ValueError(
-                f"automated forward eligibility is blocked: {eligibility.get('hard_blocks', [])}"
-            )
-        if eligibility.get("evidence_class") != "automated":
-            raise ValueError("personal forward eligibility evidence_class must be automated")
-        if (
-            eligibility.get("strategy_id") != "etf_momentum_return"
-            or eligibility.get("strategy_version") != "v2"
-        ):
-            raise ValueError("personal forward eligibility identity is not the golden strategy")
+        for alloc in config.strategies:
+            raw_elig_path = alloc.forward_eligibility or config.forward_eligibility
+            if raw_elig_path is None:
+                raise ValueError(
+                    f"personal forward requires forward_eligibility for "
+                    f"{alloc.strategy_id}/{alloc.version}"
+                )
+            resolved_elig = _resolve_json_artifact(raw_elig_path, "forward_eligibility.json")
+            if not resolved_elig.exists():
+                raise ValueError(
+                    f"personal forward eligibility missing for {alloc.strategy_id}/{alloc.version}"
+                )
+            eligibility = json.loads(resolved_elig.read_text(encoding="utf-8"))
+            if not bool(eligibility.get("allowed")):
+                raise ValueError(
+                    f"automated forward eligibility is blocked for "
+                    f"{alloc.strategy_id}/{alloc.version}: "
+                    f"{eligibility.get('hard_blocks', [])}"
+                )
+            if eligibility.get("evidence_class") != "automated":
+                raise ValueError("personal forward eligibility evidence_class must be automated")
+            if (
+                eligibility.get("strategy_id") != alloc.strategy_id
+                or eligibility.get("strategy_version") != alloc.version
+            ):
+                raise ValueError(
+                    f"personal forward eligibility identity mismatch for "
+                    f"{alloc.strategy_id}/{alloc.version}"
+                )
+            strategy_eligibilities[(alloc.strategy_id, alloc.version)] = eligibility
         if config.release_sha256.startswith("pending"):
             raise ValueError("personal forward release_sha256 cannot be pending")
         release_raw = json.loads(release_manifest_path.read_text(encoding="utf-8"))
@@ -306,38 +351,53 @@ def run_daily_paper(
         missing = [
             name
             for name, path in (
-                ("forward_eligibility", config.forward_eligibility),
                 ("data_policy", config.data_policy),
                 ("release_manifest", config.release_manifest),
             )
             if path is None or not path.exists()
         ]
+        if not any(
+            (alloc.forward_eligibility or config.forward_eligibility) is not None
+            for alloc in config.strategies
+        ):
+            missing.insert(0, "forward_eligibility")
         if missing:
             raise ValueError(f"official forward requires explicit artifacts: {missing}")
-        eligibility_path = config.forward_eligibility
         policy_path = config.data_policy
         release_manifest_path = config.release_manifest
-        if eligibility_path is None or policy_path is None or release_manifest_path is None:
+        if policy_path is None or release_manifest_path is None:
             raise ValueError("official forward artifact resolution failed")
         if config.evidence_set_id.strip() == "":
             raise ValueError("official forward requires an explicit evidence set")
-        if len(config.strategies) != 1 or (
-            config.strategies[0].strategy_id,
-            config.strategies[0].version,
-        ) != ("etf_momentum_return", "v2"):
-            raise ValueError("official forward roster must contain only etf_momentum_return/v2")
-        eligibility = json.loads(eligibility_path.read_text(encoding="utf-8"))
-        if not bool(eligibility.get("allowed")):
-            raise ValueError(
-                f"forward eligibility is blocked: {eligibility.get('hard_blocks', [])}"
-            )
-        if eligibility.get("evidence_class") != "official":
-            raise ValueError("forward eligibility evidence_class must be official")
-        if (
-            eligibility.get("strategy_id") != "etf_momentum_return"
-            or eligibility.get("strategy_version") != "v2"
-        ):
-            raise ValueError("forward eligibility identity is not the golden strategy")
+        for alloc in config.strategies:
+            raw_elig_path = alloc.forward_eligibility or config.forward_eligibility
+            if raw_elig_path is None:
+                raise ValueError(
+                    f"official forward requires forward_eligibility for "
+                    f"{alloc.strategy_id}/{alloc.version}"
+                )
+            resolved_elig = _resolve_json_artifact(raw_elig_path, "forward_eligibility.json")
+            if not resolved_elig.exists():
+                raise ValueError(
+                    f"official forward eligibility missing for {alloc.strategy_id}/{alloc.version}"
+                )
+            eligibility = json.loads(resolved_elig.read_text(encoding="utf-8"))
+            if not bool(eligibility.get("allowed")):
+                raise ValueError(
+                    f"forward eligibility is blocked for {alloc.strategy_id}/{alloc.version}: "
+                    f"{eligibility.get('hard_blocks', [])}"
+                )
+            if eligibility.get("evidence_class") != "official":
+                raise ValueError("forward eligibility evidence_class must be official")
+            if (
+                eligibility.get("strategy_id") != alloc.strategy_id
+                or eligibility.get("strategy_version") != alloc.version
+            ):
+                raise ValueError(
+                    f"forward eligibility identity mismatch for "
+                    f"{alloc.strategy_id}/{alloc.version}"
+                )
+            strategy_eligibilities[(alloc.strategy_id, alloc.version)] = eligibility
         if config.release_sha256.startswith("pending"):
             raise ValueError("official forward release_sha256 cannot be pending")
         release_raw = json.loads(release_manifest_path.read_text(encoding="utf-8"))
@@ -367,7 +427,12 @@ def run_daily_paper(
     today = _trading_date(pd.Timestamp.now(tz=config.timezone), timezone=config.timezone)
     latest_price_date = _trading_date(prices["trade_date"].max(), timezone=config.timezone)
     earliest_price_date = _trading_date(prices["trade_date"].min(), timezone=config.timezone)
-    calendar = sessions(earliest_price_date - pd.Timedelta(days=31), today + pd.Timedelta(days=31))
+    cal_upper = max(today, latest_price_date)
+    if target_date != "auto":
+        cal_upper = max(cal_upper, _trading_date(target_date, timezone=config.timezone))
+    calendar = sessions(
+        earliest_price_date - pd.Timedelta(days=31), cal_upper + pd.Timedelta(days=31)
+    )
     calendar_sha256 = calendar_hash(calendar)
     if target_date == "auto":
         if today not in set(calendar):
@@ -408,39 +473,62 @@ def run_daily_paper(
             calendar_sha256=calendar_sha256,
         )
     if automated_mode or config.evidence_mode == "official" or config.mode == "official_paper":
-        eligibility_path = config.forward_eligibility
-        if eligibility_path is None:
-            raise ValueError("official forward eligibility is missing")
-        eligibility = json.loads(eligibility_path.read_text(encoding="utf-8"))
-        start = _trading_date(eligibility.get("valid_from", ""), timezone=config.timezone)
-        end = _trading_date(eligibility.get("valid_until", ""), timezone=config.timezone)
-        cutoff = _trading_date("2026-07-31", timezone=config.timezone)
-        if pd.isna(start) or pd.isna(end) or as_of.normalize() < start or as_of.normalize() > end:
-            raise ValueError("target date is outside forward eligibility validity window")
-        if as_of.normalize() <= cutoff:
-            raise ValueError(
-                "personal/official forward starts on the first trading day after 2026-07-31"
+        for alloc in config.strategies:
+            eligibility = strategy_eligibilities.get((alloc.strategy_id, alloc.version))
+            if eligibility is None:
+                raise ValueError(
+                    f"forward eligibility is missing for {alloc.strategy_id}/{alloc.version}"
+                )
+            start = _trading_date(eligibility.get("valid_from", ""), timezone=config.timezone)
+            end = _trading_date(eligibility.get("valid_until", ""), timezone=config.timezone)
+            cutoff_raw = (
+                alloc.forward_start_after
+                or str(eligibility.get("forward_start_after", "")).strip()
+                or config.forward_start_after
             )
-        first_forward = calendar[calendar > cutoff]
-        golden_sessions = state_root / "paper" / "strategy_id=etf_momentum_return"
-        has_forward_plan = any(golden_sessions.glob("trade_date=*/plan_manifest.json"))
-        if (
-            len(first_forward)
-            and not has_forward_plan
-            and as_of.normalize() != pd.Timestamp(first_forward[0]).normalize()
-        ):
-            # A late data publication or a missed cron invocation must not
-            # silently move the official start date.  Materialize an
-            # engineering recovery HOLD for the missed first date; the normal
-            # controller will settle it and continue with the current date.
-            _materialize_initial_forward_recovery(
-                config,
-                state_root / "paper",
-                pd.Timestamp(first_forward[0]),
-                pd.Timestamp(first_forward[1])
-                if len(first_forward) > 1
-                else _next_session(calendar, pd.Timestamp(first_forward[0])),
-            )
+            if cutoff_raw:
+                cutoff = _trading_date(cutoff_raw, timezone=config.timezone)
+            elif not pd.isna(start):
+                cutoff = start - pd.Timedelta(days=1)
+            else:
+                cutoff = _trading_date("2026-07-31", timezone=config.timezone)
+            if (
+                pd.isna(start)
+                or pd.isna(end)
+                or as_of.normalize() < start
+                or as_of.normalize() > end
+            ):
+                raise ValueError(
+                    f"target date is outside forward eligibility validity window for "
+                    f"{alloc.strategy_id}/{alloc.version}"
+                )
+            if as_of.normalize() <= cutoff:
+                raise ValueError(
+                    f"personal/official forward for {alloc.strategy_id}/{alloc.version} "
+                    f"starts on the first trading day after {cutoff.date().isoformat()}"
+                )
+            first_forward = calendar[calendar > cutoff]
+            strategy_sessions = state_root / "paper" / f"strategy_id={alloc.strategy_id}"
+            has_forward_plan = any(strategy_sessions.glob("trade_date=*/plan_manifest.json"))
+            if (
+                len(first_forward)
+                and not has_forward_plan
+                and as_of.normalize() != pd.Timestamp(first_forward[0]).normalize()
+            ):
+                # A late data publication or a missed cron invocation must not
+                # silently move the official start date.  Materialize an
+                # engineering recovery HOLD for the missed first date; the normal
+                # controller will settle it and continue with the current date.
+                _materialize_initial_forward_recovery(
+                    config,
+                    state_root / "paper",
+                    pd.Timestamp(first_forward[0]),
+                    pd.Timestamp(first_forward[1])
+                    if len(first_forward) > 1
+                    else _next_session(calendar, pd.Timestamp(first_forward[0])),
+                    strategy_id=alloc.strategy_id,
+                    strategy_version=alloc.version,
+                )
     catalog = DataCatalog(provider, datasets=_catalog_specs())
     frames = catalog.load_frames("1900-01-01", str(as_of.date()))
     frames["etf_market_daily"] = prices.loc[prices["trade_date"].le(as_of)].copy()
@@ -488,7 +576,7 @@ def run_daily_paper(
         "status": overall,
         "bundle_sha256": bundle_hash,
         "registry_sha256": registry_hash,
-        "calendar_id": CALENDAR_ID,
+        "calendar_id": calendar_id(),
         "calendar_sha256": calendar_sha256,
         "data_latest_date": latest_price_date.date().isoformat(),
         "release_id": config.release_id,
@@ -739,9 +827,51 @@ def _run_one(
         runtime, as_of, state.last_rebalance_date, calendar=calendar
     )
     if not blocks and scheduled:
+        as_of_close = (
+            bounded["etf_market_daily"]
+            .loc[pd.to_datetime(bounded["etf_market_daily"]["trade_date"]).eq(as_of)]
+            .set_index("security_code")["close"]
+            .to_dict()
+        )
+        mv_by_code = {
+            code: float(sh) * float(as_of_close.get(code, 0.0))
+            for code, sh in state.holdings.items()
+            if float(sh) > 0
+        }
+        est_nav = float(state.cash) + sum(mv_by_code.values())
+        peak_nav = max(float(state.nav), est_nav, config.initial_capital)
+        pos_views = {
+            code: PositionSnapshot(
+                code=code,
+                shares=float(sh),
+                avg_cost=float(as_of_close.get(code, 0.0)),
+                market_value=mv_by_code.get(code, 0.0),
+                weight=mv_by_code.get(code, 0.0) / est_nav if est_nav > 0 else 0.0,
+                holding_sessions=0,
+                peak_price_since_entry=float(as_of_close.get(code, 0.0)),
+                unrealized_return=0.0,
+                locked_shares=0.0,
+            )
+            for code, sh in state.holdings.items()
+            if float(sh) > 0
+        }
+        p_state = PortfolioStateView(
+            as_of_date=as_of.date(),
+            nav=est_nav,
+            cash=float(state.cash),
+            peak_nav=peak_nav,
+            current_drawdown=min(0.0, est_nav / peak_nav - 1.0) if peak_nav > 0 else 0.0,
+            positions=pos_views,
+        )
         result = _evaluate_strategy(
             registered.strategy,
-            StrategyRequest(runtime=runtime, context=context, data=view, trigger="schedule"),
+            StrategyRequest(
+                runtime=runtime,
+                context=context,
+                data=view,
+                trigger="schedule",
+                portfolio_state=p_state,
+            ),
         )
         validation = validate_intents(
             result.intents,
@@ -1276,7 +1406,7 @@ def _write_terminal_job(
         "status": status,
         "reason": reason,
         "data_latest_date": latest_data_date,
-        "calendar_id": CALENDAR_ID,
+        "calendar_id": calendar_id(),
         "calendar_sha256": calendar_sha256,
         "release_id": config.release_id,
         "release_sha256": config.release_sha256,
@@ -1295,25 +1425,30 @@ def _materialize_initial_forward_recovery(
     book_root: Path,
     plan_date: pd.Timestamp,
     execution_date: pd.Timestamp | None,
+    *,
+    strategy_id: str = "etf_momentum_return",
+    strategy_version: str = "v2",
 ) -> None:
     """Record a missed first date without counting it as official evidence."""
     if execution_date is None:
         raise ValueError("no execution session available for initial recovery")
-    session = session_path(book_root, "etf_momentum_return", plan_date.date().isoformat())
+    session = session_path(book_root, strategy_id, plan_date.date().isoformat())
     if (session / "plan_manifest.json").exists():
         return
     write_forward_plan_v4(
         book_root,
         trade_date=plan_date.date().isoformat(),
         expected_execution_date=execution_date.date().isoformat(),
-        strategy_id="etf_momentum_return",
-        strategy_version="v2",
+        strategy_id=strategy_id,
+        strategy_version=strategy_version,
         action="NO_POSITION",
         plan_status="MISSED_FORWARD_SESSION",
         intent=pd.DataFrame(),
         carried_target=pd.DataFrame(columns=["security_code", "target_weight"]),
         planned_orders=pd.DataFrame(columns=["security_code", "target_weight"]),
-        config_sha256=sha256_json({"recovery": True, "strategy": "etf_momentum_return"}),
+        config_sha256=sha256_json(
+            {"recovery": True, "strategy": strategy_id, "version": strategy_version}
+        ),
         data_bundle_sha256="recovery",
         data_policy_id="",
         evidence_set_id="",

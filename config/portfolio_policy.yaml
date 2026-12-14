@@ -1,0 +1,17 @@
+schema_version: portfolio_policy/1.0
+portfolio_id: etf_core_all_weather_v1
+allocation_mode: static_weight
+strategy_weights:
+  - strategy_id: etf_momentum_return
+    version: v2
+    weight: 0.50
+  - strategy_id: etf_momentum_classic
+    version: v1
+    weight: 0.50
+risk_limits:
+  max_gross_exposure: 1.00
+  max_single_instrument_weight: 0.35
+  max_sector_weight: 0.50
+  max_clone_group_weight: 0.40
+  min_cash_buffer: 0.02
+breach_policy: cap_and_park_cash

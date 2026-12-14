@@ -779,6 +779,12 @@ def _run_strategy_scenario(
         )
         if scheduled:
             last_scheduled_rebalance = pd.Timestamp(as_of)
+            as_of_close_map = (
+                bounded_prices[bounded_prices["trade_date"].eq(pd.Timestamp(context.as_of_date))]
+                .set_index("security_code")["close"]
+                .to_dict()
+            )
+            p_state = account.state_view(context.as_of_date, as_of_close_map)
             result = _evaluate_strategy(
                 strategy,
                 StrategyRequest(
@@ -786,6 +792,7 @@ def _run_strategy_scenario(
                     context=context,
                     data=data_view,
                     trigger="schedule",
+                    portfolio_state=p_state,
                 ),
             )
             if result.status == "DATA_BLOCKED":
@@ -860,7 +867,12 @@ def _run_strategy_scenario(
             current_target = {}
         intent_frames.append(validation.valid)
         if not validation.valid.empty:
-            previous_intents = pd.concat([previous_intents, validation.valid], ignore_index=True)
+            non_empty_prev = [f for f in (previous_intents, validation.valid) if not f.empty]
+            previous_intents = (
+                pd.concat(non_empty_prev, ignore_index=True)
+                if non_empty_prev
+                else empty_intent_frame()
+            )
         if result is not None and result.status == "READY" and validation.valid.empty:
             # An empty READY snapshot is an explicit clear-all instruction.
             current_target = {}
@@ -886,6 +898,11 @@ def _run_strategy_scenario(
             shares * account.effective_price(code, current_close)
             for code, shares in account.holdings.items()
         )
+        account.on_session_start()
+        if "corporate_actions" in data_frames:
+            account.apply_corporate_actions(
+                pd.Timestamp(effective), data_frames.get("corporate_actions")
+            )
         execution = execute_rebalance(
             run_id=config.run_id,
             strategy_id=runtime.strategy_id,
@@ -900,11 +917,13 @@ def _run_strategy_scenario(
             scenario=scenario,
             nav=current_nav,
             instrument_master=instruments,
+            locked_shares=account.locked_shares,
         )
         account.apply_execution(
             execution.records,
             execution.cash_after,
             execution.holdings_after,
+            instrument_master=instruments,
         )
         close_prices = (
             prices[prices["trade_date"].eq(effective)].set_index("security_code")["close"].to_dict()
@@ -953,10 +972,16 @@ def _run_strategy_scenario(
         daily["target_tracking_error"] = daily["actual_target_drift"]
     assert_accounting_invariants(daily)
     execution_frame = (
-        pd.concat(execution_frames, ignore_index=True) if execution_frames else pd.DataFrame()
+        pd.concat([f for f in execution_frames if not f.empty], ignore_index=True)
+        if any(not f.empty for f in execution_frames)
+        else pd.DataFrame()
     )
     return _ScenarioResult(
-        intents=pd.concat(intent_frames, ignore_index=True) if intent_frames else pd.DataFrame(),
+        intents=(
+            pd.concat([f for f in intent_frames if not f.empty], ignore_index=True)
+            if any(not f.empty for f in intent_frames)
+            else pd.DataFrame()
+        ),
         execution=execution_frame,
         daily=daily,
         holdings=account.holdings_frame(),
@@ -1182,7 +1207,7 @@ def _write_portfolio_review_outputs(
     if "return" not in prices_with_returns:
         prices_with_returns["return"] = prices_with_returns.groupby("security_code")[
             "close"
-        ].pct_change()
+        ].pct_change(fill_method=None)
     tracking_loader = getattr(provider, "tracking_benchmark_returns", None)
     tracking_benchmarks = (
         tracking_loader(config.start, config.end)

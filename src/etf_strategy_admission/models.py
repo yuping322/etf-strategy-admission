@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from types import MappingProxyType
 from typing import Any
 
 
@@ -47,6 +48,11 @@ class StrategyCard:
     def requested_role(self) -> str:
         return str(self.raw.get("admission", {}).get("requested_role", "None"))
 
+    @property
+    def source_provenance(self) -> Mapping[str, Any]:
+        prov = self.raw.get("source_provenance")
+        return prov if isinstance(prov, Mapping) else {}
+
 
 @dataclass(frozen=True)
 class DecisionContext:
@@ -81,11 +87,12 @@ class ExecutionScenario:
     max_abs_premium_discount_bps: float | None = None
     allow_stale_underlying: bool = False
     scenario_role: str = "sensitivity"
+    auto_size_down_for_fees: bool = False
 
     def __post_init__(self) -> None:
         if self.scenario_role not in {"primary", "sensitivity", "stress"}:
             raise ValueError("scenario_role must be primary, sensitivity or stress")
-        if self.execution_model not in {"next_open", "next_close"}:
+        if self.execution_model not in {"next_open", "next_close", "intraday_trigger"}:
             raise ValueError(f"unsupported execution_model: {self.execution_model}")
         if not 0 <= self.participation_rate <= 1:
             raise ValueError("participation_rate must be in [0, 1]")
@@ -104,6 +111,55 @@ class PortfolioState:
     cash: float
     holdings: Mapping[str, float] = field(default_factory=dict)
     nav: float = 1_000_000.0
+
+
+@dataclass(frozen=True)
+class PositionSnapshot:
+    """Immutable, point-in-time view of one held ETF position as of T close."""
+
+    code: str
+    shares: float
+    avg_cost: float
+    market_value: float
+    weight: float
+    holding_sessions: int
+    peak_price_since_entry: float
+    unrealized_return: float
+    locked_shares: float = 0.0
+
+
+@dataclass(frozen=True)
+class PortfolioStateView:
+    """Immutable, point-in-time portfolio state passed optionally to strategies (F-04)."""
+
+    as_of_date: date
+    nav: float
+    cash: float
+    peak_nav: float
+    current_drawdown: float
+    positions: Mapping[str, PositionSnapshot] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.positions, MappingProxyType):
+            object.__setattr__(self, "positions", MappingProxyType(dict(self.positions)))
+
+
+@dataclass(frozen=True)
+class OrderIntent:
+    """Optional trigger-aware order intent contract (F-08 reservation)."""
+
+    security_code: str
+    target_weight: float
+    trigger_type: str = "market"
+    trigger_price: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.trigger_type not in {"market", "stop_loss", "take_profit"}:
+            raise ValueError(f"unsupported trigger_type: {self.trigger_type}")
+        if self.trigger_type != "market" and (
+            self.trigger_price is None or self.trigger_price <= 0
+        ):
+            raise ValueError("trigger_price must be positive for non-market trigger_type")
 
 
 @dataclass(frozen=True)

@@ -20,6 +20,10 @@ class StrategyAllocation:
     profile_id: str
     run_state: str = "ACTIVE"
     required: bool = False
+    enabled: bool = True
+    forward_start_after: str = ""
+    forward_eligibility: Path | None = None
+    freeze_manifest: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -148,6 +152,8 @@ def _allocation(raw: Any) -> StrategyAllocation:
         profile_id=str(raw.get("profile_id", "default")),
         run_state=str(raw.get("run_state", "ACTIVE")),
         required=bool(raw.get("required", False)),
+        enabled=bool(raw.get("enabled", True)),
+        forward_start_after=str(raw.get("forward_start_after", "")),
     )
 
 
@@ -180,6 +186,7 @@ def _scenario(raw: Any) -> ExecutionScenario:
             else None
         ),
         allow_stale_underlying=bool(raw.get("allow_stale_underlying", False)),
+        auto_size_down_for_fees=bool(raw.get("auto_size_down_for_fees", False)),
     )
 
 

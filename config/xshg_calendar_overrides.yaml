@@ -1,0 +1,34 @@
+schema_version: xshg_calendar_overrides/1.0
+exchange: XSHG
+coverage_start: "2027-01-01"
+coverage_end: "2027-12-31"
+source_evidence: "SSE_2027_HOLIDAY_SCHEDULE_OFFICIAL"
+# Official China / Shanghai Stock Exchange (XSHG) closed weekdays for 2027.
+# Update and bump coverage_end before 2028-01-01; requests beyond coverage_end
+# fail closed with CalendarCoverageError.
+extra_holidays:
+  # New Year's Day (2027-01-01 Fri)
+  - "2027-01-01"
+  # Spring Festival (Lunar New Year Eve 2027-02-05 Fri through 2027-02-11 Thu)
+  - "2027-02-05"
+  - "2027-02-08"
+  - "2027-02-09"
+  - "2027-02-10"
+  - "2027-02-11"
+  # Qingming Festival (2027-04-05 Mon)
+  - "2027-04-05"
+  # Labor Day (2027-05-03 Mon - 2027-05-05 Wed)
+  - "2027-05-03"
+  - "2027-05-04"
+  - "2027-05-05"
+  # Dragon Boat Festival (2027-06-09 Wed)
+  - "2027-06-09"
+  # Mid-Autumn Festival (2027-09-15 Wed)
+  - "2027-09-15"
+  # National Day (2027-10-01 Fri, 2027-10-04 Mon - 2027-10-07 Thu)
+  - "2027-10-01"
+  - "2027-10-04"
+  - "2027-10-05"
+  - "2027-10-06"
+  - "2027-10-07"
+extra_sessions: []

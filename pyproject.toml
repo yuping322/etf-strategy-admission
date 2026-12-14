@@ -31,6 +31,9 @@ packages = ["src/etf_strategy_admission"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+filterwarnings = [
+  "error::FutureWarning:etf_strategy_admission.*",
+]
 
 [tool.ruff]
 line-length = 100

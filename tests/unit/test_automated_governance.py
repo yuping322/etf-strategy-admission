@@ -79,6 +79,7 @@ def test_data_policy_binds_source_configuration(tmp_path: Path) -> None:
     assert policy["source_config_sha256"]
     assert set(policy["configured_source_ids"]) == {
         "tencent_fqkline",
+        "eastmoney_kline",
         "eastmoney_nav",
         "purchased_export",
     }

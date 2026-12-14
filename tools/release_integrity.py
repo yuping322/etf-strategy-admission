@@ -8,6 +8,8 @@ import hashlib
 import json
 from pathlib import Path
 
+import yaml
+
 
 def release_hash(root: Path) -> str:
     digest = hashlib.sha256()
@@ -30,6 +32,16 @@ def release_hash(root: Path) -> str:
     return digest.hexdigest()
 
 
+def _calendar_override_digest(root: Path) -> str | None:
+    override_path = root / "config" / "xshg_calendar_overrides.yaml"
+    if not override_path.is_file():
+        return None
+    raw = yaml.safe_load(override_path.read_text(encoding="utf-8")) or {}
+    if not isinstance(raw, dict) or raw.get("schema_version") != "xshg_calendar_overrides/1.0":
+        return "INVALID_SCHEMA"
+    return hashlib.sha256(override_path.read_bytes()).hexdigest()
+
+
 def verify(root: Path) -> dict[str, object]:
     manifest_path = root / "release_manifest.json"
     if not manifest_path.exists():
@@ -37,14 +49,36 @@ def verify(root: Path) -> dict[str, object]:
     raw = json.loads(manifest_path.read_text(encoding="utf-8"))
     actual = release_hash(root)
     expected = str(raw.get("release_sha256", ""))
-    issues = [] if actual == expected else ["release_sha256_mismatch"]
-    return {
+    issues: list[str] = [] if actual == expected else ["release_sha256_mismatch"]
+    cal_digest = _calendar_override_digest(root)
+    if cal_digest == "INVALID_SCHEMA":
+        issues.append("calendar_overrides_invalid_schema")
+    expected_cal = raw.get("calendar_overrides_sha256")
+    if expected_cal and cal_digest != str(expected_cal):
+        issues.append("calendar_overrides_sha256_mismatch")
+    result: dict[str, object] = {
         "status": "PASS" if not issues else "BLOCK",
         "release_id": raw.get("release_id", ""),
         "expected_sha256": expected,
         "actual_sha256": actual,
         "issues": issues,
     }
+    if cal_digest is not None:
+        result["calendar_overrides_sha256"] = cal_digest
+    period_spec = root / "config" / "period_spec.yaml"
+    if period_spec.is_file():
+        ps_digest = hashlib.sha256(period_spec.read_bytes()).hexdigest()
+        result["period_spec_sha256"] = ps_digest
+        if raw.get("period_spec_sha256") and str(raw["period_spec_sha256"]) != ps_digest:
+            issues.append("period_spec_sha256_mismatch")
+    source_locks = root / "config" / "source_locks.yaml"
+    if source_locks.is_file():
+        sl_digest = hashlib.sha256(source_locks.read_bytes()).hexdigest()
+        result["source_locks_sha256"] = sl_digest
+        if raw.get("source_locks_sha256") and str(raw["source_locks_sha256"]) != sl_digest:
+            issues.append("source_locks_sha256_mismatch")
+    result["status"] = "PASS" if not issues else "BLOCK"
+    return result
 
 
 def main() -> None:

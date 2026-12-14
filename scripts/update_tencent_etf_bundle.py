@@ -31,6 +31,7 @@ from fetch_tencent_etf_bundle import (
     TRACKING_INDEXES,
     fetch_daily,
     fetch_nav,
+    resolve_target_symbols,
 )
 
 from etf_strategy_admission.data.bundle import (
@@ -97,6 +98,8 @@ def update_bundle(
     target_date: str,
     pointer: Path,
     source_config: Path | None = None,
+    universe_config: Path | None = None,
+    universes: list[str] | None = None,
 ) -> Path:
     receipt = verify_bundle_manifest(previous)
     if receipt["status"] != "PASS":
@@ -145,7 +148,12 @@ def update_bundle(
         market_updates: list[pd.DataFrame] = []
         nav_updates: list[pd.DataFrame] = []
         nav_errors: dict[str, str] = {}
-        for security_code, (symbol, _, _) in SYMBOLS.items():
+        target_symbols = (
+            dict(SYMBOLS)
+            if universe_config is None
+            else resolve_target_symbols(universe_config=universe_config, universes=universes)[0]
+        )
+        for security_code, (symbol, _, _) in target_symbols.items():
             frame = fetch_daily(symbol, overlap, end, endpoint=endpoints["tencent_fqkline"])
             frame.insert(1, "security_code", security_code)
             frame["known_at"] = known_at
@@ -194,7 +202,7 @@ def update_bundle(
                 tracking_errors[security_code] = _exception_summary(exc)
                 continue
             ordered = index.sort_values("trade_date").copy()
-            ordered["benchmark_return"] = ordered["close"].pct_change()
+            ordered["benchmark_return"] = ordered["close"].pct_change(fill_method=None)
             tracking_updates.append(
                 pd.DataFrame(
                     {
@@ -227,7 +235,9 @@ def update_bundle(
         benchmark_updates: list[pd.DataFrame] = []
         if csi300 is not None:
             benchmark_update = csi300[["trade_date", "close"]].copy()
-            benchmark_update["benchmark_return"] = benchmark_update["close"].pct_change()
+            benchmark_update["benchmark_return"] = benchmark_update["close"].pct_change(
+                fill_method=None
+            )
             benchmark_update["benchmark_id"] = "etf_composite_benchmark_v1"
             benchmark_updates.append(
                 benchmark_update.iloc[1:][

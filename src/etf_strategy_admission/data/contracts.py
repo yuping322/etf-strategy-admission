@@ -156,3 +156,26 @@ def _coerce_bool(value: object) -> bool:
     if isinstance(value, str):
         return value.strip().lower() in {"1", "true", "yes", "y"}
     return bool(value)
+
+
+def validate_corporate_actions(frame: pd.DataFrame) -> None:
+    """Validate optional corporate_actions table schema (F-08)."""
+    if frame.empty:
+        return
+    code_col = "security_code" if "security_code" in frame.columns else "code"
+    required = {code_col, "ex_date", "action_type"}
+    missing = sorted(required - set(frame.columns))
+    if missing:
+        raise ValueError(f"corporate_actions missing required columns: {missing}")
+    valid_types = {"cash_dividend", "split", "reverse_split"}
+    bad = sorted(set(frame["action_type"].astype(str).str.lower()) - valid_types)
+    if bad:
+        raise ValueError(f"corporate_actions has unsupported action_type: {bad}")
+    if "cash_per_share" in frame.columns:
+        vals = pd.to_numeric(frame["cash_per_share"], errors="coerce").dropna()
+        if (vals < 0).any():
+            raise ValueError("corporate_actions cash_per_share must be non-negative")
+    if "split_ratio" in frame.columns:
+        vals = pd.to_numeric(frame["split_ratio"], errors="coerce").dropna()
+        if (vals <= 0).any():
+            raise ValueError("corporate_actions split_ratio must be positive")

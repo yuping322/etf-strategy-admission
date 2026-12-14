@@ -1,0 +1,15 @@
+schema_version: etf_period_spec/1.0
+spec_id: etf_admission_standard_periods_v1
+timezone: Asia/Shanghai
+windows:
+  in_sample:
+    start: "2018-01-01"
+    end: "2024-12-31"
+  out_of_sample_validation:
+    start: "2025-01-01"
+    end: "2026-07-31"
+  forward_paper_min_sessions: 20
+  shadow_min_sessions: 20
+  periodic_review_cadence_sessions: 20
+  approval_default_validity_days: 90
+  threshold_deferral_max_days: 30

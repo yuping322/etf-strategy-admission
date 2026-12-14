@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +62,8 @@ class ApprovalRecord:
     effective_from: datetime
     created_at: datetime
     rule_version: str = "etf_lifecycle_rules_v1"
+    expires_at: datetime | None = None
+    deferral_deadline: date | None = None
 
     def payload(self) -> dict[str, Any]:
         return asdict(self)
@@ -113,27 +115,34 @@ def create_approval(
     reason: str,
     effective_from: datetime,
     rule_version: str = "etf_lifecycle_rules_v1",
+    expires_at: datetime | None = None,
+    deferral_deadline: date | None = None,
 ) -> ApprovalRecord:
     validate_transition(from_status, to_status)
     if not approver.strip():
         raise ValueError("approver is required")
     if not reason.strip():
         raise ValueError("approval reason is required")
+    if expires_at is not None and expires_at <= effective_from:
+        raise ValueError("expires_at must be strictly after effective_from")
     created_at = datetime.now(timezone.utc)
-    approval_id = sha256_json(
-        {
-            "strategy_id": strategy_id,
-            "strategy_version": strategy_version,
-            "from_status": from_status,
-            "to_status": to_status,
-            "decision_run_id": decision_run_id,
-            "decision_sha256": decision_sha256,
-            "approver": approver,
-            "reason": reason,
-            "effective_from": effective_from.isoformat(),
-            "rule_version": rule_version,
-        }
-    )[:20]
+    id_payload: dict[str, Any] = {
+        "strategy_id": strategy_id,
+        "strategy_version": strategy_version,
+        "from_status": from_status,
+        "to_status": to_status,
+        "decision_run_id": decision_run_id,
+        "decision_sha256": decision_sha256,
+        "approver": approver,
+        "reason": reason,
+        "effective_from": effective_from.isoformat(),
+        "rule_version": rule_version,
+    }
+    if expires_at is not None:
+        id_payload["expires_at"] = expires_at.isoformat()
+    if deferral_deadline is not None:
+        id_payload["deferral_deadline"] = deferral_deadline.isoformat()
+    approval_id = sha256_json(id_payload)[:20]
     return ApprovalRecord(
         approval_id=approval_id,
         strategy_id=strategy_id,
@@ -147,6 +156,8 @@ def create_approval(
         effective_from=effective_from,
         created_at=created_at,
         rule_version=rule_version,
+        expires_at=expires_at,
+        deferral_deadline=deferral_deadline,
     )
 
 
@@ -165,6 +176,12 @@ def persist_approval(record: ApprovalRecord, root: Path) -> Path:
     return path
 
 
+def _normalize_dt(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 def build_activation_plan(
     *,
     strategy_id: str,
@@ -177,6 +194,8 @@ def build_activation_plan(
     policy_version: str = "etf_activation_policy_v1",
     recommended_max_allocation: float | None = None,
     approval: ApprovalRecord | None = None,
+    as_of: datetime | None = None,
+    has_open_threshold_deferral: bool = False,
 ) -> ActivationPlan:
     """Build a fail-closed activation plan without changing lifecycle state."""
     blocks = list(hard_blocks)
@@ -192,6 +211,17 @@ def build_activation_plan(
             blocks.append("lifecycle_approval_identity_mismatch")
         if approval.to_status != lifecycle_status:
             blocks.append("lifecycle_approval_status_mismatch")
+        check_time = as_of or datetime.now(timezone.utc)
+        if approval.expires_at is not None and _normalize_dt(check_time) > _normalize_dt(
+            approval.expires_at
+        ):
+            blocks.append("APPROVAL_EXPIRED")
+        if (
+            has_open_threshold_deferral
+            and approval.deferral_deadline is not None
+            and check_time.date() > approval.deferral_deadline
+        ):
+            blocks.append("DEFERRAL_OVERDUE")
     if health_status != "PASS":
         blocks.append("health_not_pass")
     if desired_allocation < 0 or desired_allocation > 1:

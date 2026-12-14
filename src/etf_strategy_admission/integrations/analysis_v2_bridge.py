@@ -115,7 +115,9 @@ def load_analysis_v2_benchmark(benchmark_id: str, start: str, end: str) -> pd.Da
     result = pd.DataFrame(
         {
             "trade_date": pd.to_datetime(frame[date_column], errors="coerce"),
-            "benchmark_return": pd.to_numeric(frame[close_column], errors="coerce").pct_change(),
+            "benchmark_return": pd.to_numeric(frame[close_column], errors="coerce").pct_change(
+                fill_method=None
+            ),
         }
     )
     return result.dropna(subset=["trade_date", "benchmark_return"]).reset_index(drop=True)

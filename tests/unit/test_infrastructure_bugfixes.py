@@ -57,9 +57,9 @@ def _instruments() -> pd.DataFrame:
 
 
 def test_trading_calendar_sessions_clamps_beyond_calendar_bounds() -> None:
-    result = sessions("2026-12-01", "2027-02-15")
+    result = sessions("2027-12-01", "2028-02-15")
     assert len(result) > 0
-    assert result.max() <= pd.Timestamp("2026-12-31")
+    assert result.max() <= pd.Timestamp("2027-12-31")
     assert sessions("2035-01-01", "2035-02-01").empty
 
 

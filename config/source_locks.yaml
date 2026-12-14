@@ -1,0 +1,18 @@
+schema_version: source_locks/1.0
+# Multi-repository research source locks (F-09).
+# Strategies declaring `source_provenance` on their strategy card are verified
+# against the matching repo entry here; legacy strategies without
+# `source_provenance` fall back to `analysis_v2.lock.yaml`.
+repositories:
+  analysis_v2:
+    repo_url: https://github.com/yuping322/analysis_v2
+    commit: pinned_by_analysis_v2_lock
+    allow_legacy_fallback: true
+  quant_core:
+    repo_url: https://github.com/yuping322/quant-core
+    commit: v1.0.0
+    allow_legacy_fallback: false
+  local_research:
+    repo_url: file://local-research
+    commit: workspace
+    allow_legacy_fallback: false

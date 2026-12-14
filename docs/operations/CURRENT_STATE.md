@@ -2,6 +2,10 @@
 
 更新时间：2026-12-13。
 
+## Batch 30：v2 底座架构升级（F-01~F-10 完整合入并验证）
+
+已基于 Batch 29（v1 基础设施修复）合入 `etf_strategy_admission_v2_all_verified.patch`，完整落地 Batch A (P0: F-01~F-03)、Batch B (P1: F-04~F-07) 与 Batch C (P2: F-08~F-10) 共 10 项底座升级（含 2027+ 双轨交易日历与覆盖配置、多策略配置化模拟盘、多源行情容灾、只读 `PortfolioStateView` 上下文、含费缩手与 T+0/T+1 结算、多策略组合账本与硬风控、分红拆分预留及 Pandas 3.x 兼容）。全量单元测试通过，未变更既有已冻结策略参数或生产 release pointer。
+
 ## Batch 29：v1 底座基础设施确定性缺陷修复（代码与单测合入完成）
 
 已合入 `etf_strategy_admission_infra_bugfix_v1.patch`（涵盖 `trading_calendar.py`、`data/views.py`、`execution/simulator.py`、`accounting/target_weight.py`、`intent/validation.py`、`review/metrics.py`、`runner.py`、`daily_paper.py`、`scripts/update_tencent_etf_bundle.py` 及新增回归单测 `tests/unit/test_infrastructure_bugfixes.py`）。本次为纯底座基础设施修复，未变更任何已冻结策略参数、准入状态或生产 release pointer。

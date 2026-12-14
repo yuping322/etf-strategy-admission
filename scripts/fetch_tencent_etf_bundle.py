@@ -17,6 +17,13 @@ from pathlib import Path
 
 import pandas as pd
 
+from etf_strategy_admission.data.fetchers import (
+    EastmoneyKlineFetcher,
+    FailoverMarketDataFetcher,
+    TencentFqklineFetcher,
+    resolve_universe_symbols,
+    to_tencent_symbol,
+)
 from etf_strategy_admission.data.source_adapters import source_catalog
 
 SYMBOLS = {
@@ -167,11 +174,38 @@ def fetch_nav(
     return frame[["trade_date", "security_code", "nav", "iopv", "nav_source"]]
 
 
-def write_bundle(output: Path, start: str, end: str, *, source_config: Path | None = None) -> None:
+def resolve_target_symbols(
+    *,
+    universe_config: Path | None = None,
+    universes: list[str] | None = None,
+) -> tuple[dict[str, tuple[str, str, str]], str | None]:
+    if universe_config is None:
+        return dict(SYMBOLS), None
+    plan = resolve_universe_symbols(universe_config, universes)
+    resolved: dict[str, tuple[str, str, str]] = {}
+    for code in plan.tradable_codes:
+        if code in SYMBOLS:
+            resolved[code] = SYMBOLS[code]
+        else:
+            resolved[code] = (to_tencent_symbol(code), "universe_etf", code)
+    return resolved, plan.registry_digest
+
+
+def write_bundle(
+    output: Path,
+    start: str,
+    end: str,
+    *,
+    source_config: Path | None = None,
+    universe_config: Path | None = None,
+    universes: list[str] | None = None,
+    enable_failover: bool = True,
+) -> None:
     if output.exists() and any(output.iterdir()):
         raise FileExistsError(f"refusing to overwrite non-empty bundle: {output}")
     output.mkdir(parents=True, exist_ok=True)
     endpoints = {"tencent_fqkline": TENCENT_ENDPOINT, "eastmoney_nav": EASTMONEY_ENDPOINT}
+    eastmoney_kline_endpoint: str | None = None
     if source_config is not None:
         catalog = source_catalog(source_config)
         for source_id in endpoints:
@@ -179,11 +213,44 @@ def write_bundle(output: Path, start: str, end: str, *, source_config: Path | No
             if configured is None:
                 raise ValueError(f"source config missing required adapter: {source_id}")
             endpoints[source_id] = str(configured["endpoint"])
+        if "eastmoney_kline" in catalog:
+            eastmoney_kline_endpoint = str(catalog["eastmoney_kline"]["endpoint"])
+
+    fetchers = [TencentFqklineFetcher(endpoint=endpoints["tencent_fqkline"])]
+    if enable_failover:
+        fetchers.append(
+            EastmoneyKlineFetcher(
+                endpoint=eastmoney_kline_endpoint
+                or "https://push2his.eastmoney.com/api/qt/stock/kline/get"
+            )
+        )
+    failover = FailoverMarketDataFetcher(fetchers)
+    target_symbols, universe_digest = resolve_target_symbols(
+        universe_config=universe_config, universes=universes
+    )
+
     market: list[pd.DataFrame] = []
     nav_frames: list[pd.DataFrame] = []
     instruments: list[dict[str, object]] = []
-    for security_code, (symbol, sleeve, tracking_index_id) in SYMBOLS.items():
-        frame = fetch_daily(symbol, start, end, endpoint=endpoints["tencent_fqkline"])
+    source_audit: dict[str, dict[str, object]] = {}
+    for security_code, (symbol, sleeve, tracking_index_id) in target_symbols.items():
+        if enable_failover and universe_config is not None:
+            fetched = failover.fetch_daily(security_code, start, end)
+            frame = fetched.frame.copy()
+            source_audit[security_code] = {
+                "source_id": fetched.source_id,
+                "failover_used": fetched.failover_used,
+                "retries": fetched.retries,
+                "warnings": list(fetched.warnings),
+            }
+        else:
+            frame = fetch_daily(symbol, start, end, endpoint=endpoints["tencent_fqkline"])
+            source_audit[security_code] = {
+                "source_id": "tencent_fqkline",
+                "failover_used": False,
+                "retries": 0,
+                "warnings": [],
+            }
         frame.insert(1, "security_code", security_code)
         market.append(frame)
         nav_frames.append(
@@ -206,6 +273,19 @@ def write_bundle(output: Path, start: str, end: str, *, source_config: Path | No
                 "cash_equivalent": False,
             }
         )
+    if universe_digest is not None:
+        (output / "fetch_audit.json").write_text(
+            json.dumps(
+                {
+                    "universe_registry_digest": universe_digest,
+                    "symbol_count": len(target_symbols),
+                    "sources": source_audit,
+                },
+                indent=2,
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
     pd.DataFrame(instruments).to_parquet(output / "instrument_master.parquet", index=False)
     pd.concat(market, ignore_index=True).to_parquet(
         output / "etf_market_daily.parquet", index=False
@@ -214,7 +294,7 @@ def write_bundle(output: Path, start: str, end: str, *, source_config: Path | No
 
     benchmark = fetch_daily("sh000300", start, end, endpoint=endpoints["tencent_fqkline"])
     benchmark = benchmark[["trade_date", "close"]].sort_values("trade_date").reset_index(drop=True)
-    benchmark["benchmark_return"] = benchmark["close"].pct_change()
+    benchmark["benchmark_return"] = benchmark["close"].pct_change(fill_method=None)
     # A frozen run needs a benchmark row for every evaluation session.  The
     # first in-range observation has no prior close inside the bundle; encode
     # that boundary return explicitly as zero rather than dropping the date.
@@ -228,7 +308,7 @@ def write_bundle(output: Path, start: str, end: str, *, source_config: Path | No
     for security_code, (index_symbol, index_code, index_id) in TRACKING_INDEXES.items():
         index = fetch_daily(index_symbol, start, end, endpoint=endpoints["tencent_fqkline"])
         index = index[["trade_date", "close"]].sort_values("trade_date").reset_index(drop=True)
-        returns = index["close"].pct_change().fillna(0.0)
+        returns = index["close"].pct_change(fill_method=None).fillna(0.0)
         tracking_frames.append(
             pd.DataFrame(
                 {
@@ -270,8 +350,27 @@ def main() -> None:
         default=None,
         help="optional config/data_sources.yaml; validates and supplies provider endpoints",
     )
+    parser.add_argument(
+        "--universe-config",
+        type=Path,
+        default=None,
+        help="optional universe_memberships.yaml to resolve tradable ETF symbols",
+    )
+    parser.add_argument(
+        "--universes",
+        nargs="+",
+        default=None,
+        help="universe names to include from --universe-config (default: all)",
+    )
     args = parser.parse_args()
-    write_bundle(args.output, args.start, args.end, source_config=args.source_config)
+    write_bundle(
+        args.output,
+        args.start,
+        args.end,
+        source_config=args.source_config,
+        universe_config=args.universe_config,
+        universes=args.universes,
+    )
     print(args.output)
 
 

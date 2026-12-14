@@ -16,7 +16,7 @@ import pandas as pd
 
 from .data.views import StrategyDataView
 from .intent.models import IntentBuildResult, build_intent_snapshot, empty_intent_frame
-from .models import DecisionContext
+from .models import DecisionContext, PortfolioStateView
 from .runtime_spec import RuntimeSpec
 
 
@@ -28,6 +28,7 @@ class StrategyRequest:
     context: DecisionContext
     data: StrategyDataView
     trigger: str = "signal"
+    portfolio_state: PortfolioStateView | None = None
 
 
 class IntentStrategy(Protocol):

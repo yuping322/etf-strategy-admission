@@ -1,0 +1,135 @@
+{
+  "attribution_by_code": {
+    "159980.SZ": {
+      "etf_epo_lowcorr/v1": 0.0008053491701925415
+    },
+    "159985.SZ": {
+      "etf_epo_lowcorr/v1": 0.003568665632709812
+    },
+    "510230.SH": {
+      "etf_epo_lowcorr/v1": 0.04036592254339401
+    },
+    "510300.SH": {
+      "etf_all_weather_es/v1": 0.025855568000316298,
+      "etf_momentum_return/v2": 0.12019324592759811
+    },
+    "510500.SH": {
+      "etf_momentum_return/v2": 0.052459660339289
+    },
+    "510880.SH": {
+      "etf_epo_lowcorr/v1": 0.05000000000000002,
+      "etf_fixed_income_plus/v1": 0.016000000000000004,
+      "etf_multi_sleeve_macd/v1": 0.01875
+    },
+    "511010.SH": {
+      "etf_all_weather_es/v1": 0.09,
+      "etf_contrarian_fear_greed/v1": 0.15,
+      "etf_fixed_income_plus/v1": 0.14,
+      "etf_multi_sleeve_macd/v1": 0.0375
+    },
+    "511880.SH": {
+      "etf_multi_sleeve_macd/v1": 0.0375
+    },
+    "512010.SH": {
+      "etf_momentum_return/v2": 0.07734709373311288
+    },
+    "513030.SH": {
+      "etf_epo_lowcorr/v1": 0.003249502988394111
+    },
+    "513100.SH": {
+      "etf_all_weather_es/v1": 0.01644733599139539,
+      "etf_epo_lowcorr/v1": 0.0020105596653095348,
+      "etf_fixed_income_plus/v1": 0.016000000000000004,
+      "etf_multi_sleeve_macd/v1": 0.01875
+    },
+    "518880.SH": {
+      "etf_all_weather_es/v1": 0.017697096008288313,
+      "etf_fixed_income_plus/v1": 0.02800000000000001,
+      "etf_multi_sleeve_macd/v1": 0.0375
+    }
+  },
+  "blocks": [],
+  "breaches": [],
+  "cash_weight": 0.0,
+  "policy_sha256": "dc1021b9ee188c016bd34caed17546f5db06aa440b3e75130d342750e596eee0",
+  "portfolio_id": "combo_b_balanced_6_v1",
+  "post_cap_attribution_by_code": {
+    "159980.SZ": {
+      "etf_epo_lowcorr/v1": 0.0008053491701925415
+    },
+    "159985.SZ": {
+      "etf_epo_lowcorr/v1": 0.003568665632709812
+    },
+    "510230.SH": {
+      "etf_epo_lowcorr/v1": 0.04036592254339401
+    },
+    "510300.SH": {
+      "etf_all_weather_es/v1": 0.025855568000316298,
+      "etf_momentum_return/v2": 0.12019324592759811
+    },
+    "510500.SH": {
+      "etf_momentum_return/v2": 0.052459660339289
+    },
+    "510880.SH": {
+      "etf_epo_lowcorr/v1": 0.05000000000000002,
+      "etf_fixed_income_plus/v1": 0.016000000000000004,
+      "etf_multi_sleeve_macd/v1": 0.01875
+    },
+    "511010.SH": {
+      "etf_all_weather_es/v1": 0.09,
+      "etf_contrarian_fear_greed/v1": 0.15,
+      "etf_fixed_income_plus/v1": 0.14,
+      "etf_multi_sleeve_macd/v1": 0.0375
+    },
+    "511880.SH": {
+      "etf_multi_sleeve_macd/v1": 0.0375
+    },
+    "512010.SH": {
+      "etf_momentum_return/v2": 0.07734709373311288
+    },
+    "513030.SH": {
+      "etf_epo_lowcorr/v1": 0.003249502988394111
+    },
+    "513100.SH": {
+      "etf_all_weather_es/v1": 0.01644733599139539,
+      "etf_epo_lowcorr/v1": 0.0020105596653095348,
+      "etf_fixed_income_plus/v1": 0.016000000000000004,
+      "etf_multi_sleeve_macd/v1": 0.01875
+    },
+    "518880.SH": {
+      "etf_all_weather_es/v1": 0.017697096008288313,
+      "etf_fixed_income_plus/v1": 0.02800000000000001,
+      "etf_multi_sleeve_macd/v1": 0.0375
+    }
+  },
+  "raw_weights": {
+    "159980.SZ": 0.0008053491701925415,
+    "159985.SZ": 0.003568665632709812,
+    "510230.SH": 0.04036592254339401,
+    "510300.SH": 0.1460488139279144,
+    "510500.SH": 0.052459660339289,
+    "510880.SH": 0.08475000000000002,
+    "511010.SH": 0.4175,
+    "511880.SH": 0.0375,
+    "512010.SH": 0.07734709373311288,
+    "513030.SH": 0.003249502988394111,
+    "513100.SH": 0.053207895656704925,
+    "518880.SH": 0.08319709600828831
+  },
+  "status": "READY",
+  "target_weights": {
+    "159980.SZ": 0.0008053491701925415,
+    "159985.SZ": 0.003568665632709812,
+    "510230.SH": 0.04036592254339401,
+    "510300.SH": 0.1460488139279144,
+    "510500.SH": 0.052459660339289,
+    "510880.SH": 0.08475000000000002,
+    "511010.SH": 0.4175,
+    "511880.SH": 0.0375,
+    "512010.SH": 0.07734709373311288,
+    "513030.SH": 0.003249502988394111,
+    "513100.SH": 0.053207895656704925,
+    "518880.SH": 0.08319709600828831
+  },
+  "trade_date": "2026-12-14"
+}

@@ -70,7 +70,19 @@ with open(dst, "w", encoding="utf-8") as fh:
 PY
 
 TODAY_CST="$(date +%F)"
-BOOTSTRAP_START="$("$PYTHON_BIN" - "$TODAY_CST" "$BOOTSTRAP_DAYS" <<'PY'
+NOW_HHMM="$(date +%H%M)"
+if [[ "$TARGET_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+  FETCH_END="$TARGET_DATE"
+elif [ "$TARGET_DATE" = "latest_closed" ] && [ "$NOW_HHMM" -lt 1505 ]; then
+  FETCH_END="$("$PYTHON_BIN" - "$TODAY_CST" <<'PY'
+import datetime, sys
+print((datetime.date.fromisoformat(sys.argv[1]) - datetime.timedelta(days=1)).isoformat())
+PY
+)"
+else
+  FETCH_END="$TODAY_CST"
+fi
+BOOTSTRAP_START="$("$PYTHON_BIN" - "$FETCH_END" "$BOOTSTRAP_DAYS" <<'PY'
 import datetime, sys
 d = datetime.date.fromisoformat(sys.argv[1]) - datetime.timedelta(days=int(sys.argv[2]))
 print(d.isoformat())
@@ -92,14 +104,14 @@ fi
 # 1. Bootstrap or incrementally update raw_with_adj_factor data bundle
 ACTIVE_BUNDLE=""
 if [ -n "$PREV_BUNDLE" ] && [ -f "$PREV_BUNDLE/bundle_manifest.yaml" ]; then
-  echo "[${COMBO_NAME}] Updating data bundle incrementally from ${PREV_BUNDLE} (target=${TODAY_CST})..."
+  echo "[${COMBO_NAME}] Updating data bundle incrementally from ${PREV_BUNDLE} (target=${FETCH_END})..."
   TMP_POINTER="$RUNTIME_DIR/pointer.txt"
   fetch_ok=0
   for attempt in 1 2 3; do
     if "$PYTHON_BIN" "$REPO_ROOT/scripts/update_tencent_etf_bundle.py" \
       --previous "$PREV_BUNDLE" \
       --output-root "$BUNDLE_ROOT" \
-      --target-date "$TODAY_CST" \
+      --target-date "$FETCH_END" \
       --pointer "$TMP_POINTER" \
       --source-config "$RUNTIME_SOURCES" \
       --universe-config "$UNIVERSE_CONFIG" \
@@ -117,15 +129,15 @@ if [ -n "$PREV_BUNDLE" ] && [ -f "$PREV_BUNDLE/bundle_manifest.yaml" ]; then
     ACTIVE_BUNDLE="$PREV_BUNDLE"
   fi
 else
-  echo "[${COMBO_NAME}] Bootstrapping 2-year raw_with_adj_factor bundle (${BOOTSTRAP_START} ~ ${TODAY_CST})..."
-  NEW_BUNDLE="$BUNDLE_ROOT/bundle_${TODAY_CST}"
+  echo "[${COMBO_NAME}] Bootstrapping 2-year raw_with_adj_factor bundle (${BOOTSTRAP_START} ~ ${FETCH_END})..."
+  NEW_BUNDLE="$BUNDLE_ROOT/bundle_${FETCH_END}"
   rm -rf "$NEW_BUNDLE"
   fetch_ok=0
   for attempt in 1 2 3; do
     if "$PYTHON_BIN" "$REPO_ROOT/scripts/fetch_tencent_etf_bundle.py" \
       --output "$NEW_BUNDLE" \
       --start "$BOOTSTRAP_START" \
-      --end "$TODAY_CST" \
+      --end "$FETCH_END" \
       --source-config "$RUNTIME_SOURCES" \
       --universe-config "$UNIVERSE_CONFIG" \
       --catalog "$CATALOG_CONFIG" \

@@ -1,0 +1,22 @@
+{
+  "account_isolation": "one_account_per_strategy",
+  "book_id": "combo_a_core_def_paper_v1",
+  "initial_capital": 1000000.0,
+  "schema_version": "paper_book_config/2.0",
+  "session_schema_version": "paper_session/4.0",
+  "state_schema_version": "paper_book_state/3.0",
+  "strategies": [
+    {
+      "strategy_id": "etf_momentum_return",
+      "strategy_version": "v2"
+    },
+    {
+      "strategy_id": "etf_fixed_income_plus",
+      "strategy_version": "v1"
+    },
+    {
+      "strategy_id": "etf_all_weather_es",
+      "strategy_version": "v1"
+    }
+  ]
+}

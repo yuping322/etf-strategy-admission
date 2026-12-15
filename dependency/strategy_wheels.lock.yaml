@@ -1,42 +1,62 @@
 schema_version: etf_strategy_wheel_lock/1.0
 wheels:
+- filename: etf_strategy_all_weather_es-0.1.0-py3-none-any.whl
+  distribution: etf-strategy-all-weather-es
+  version: 0.1.0
+  strategy_id: etf_all_weather_es
+  sha256: 1c1adc2a6b50500f005de9dc7dbe46cf07c9eaf137b12db8d112636920ad12ae
 - filename: etf_strategy_bbi_broad-0.1.0-py3-none-any.whl
   distribution: etf-strategy-bbi-broad
   version: 0.1.0
   strategy_id: etf_bbi_broad
-  sha256: cb78f7d5b5e87c016e97ace8b1ee7ff37ff2c2de8994ef4265cb7c7237da1fbb
+  sha256: e84be07e356a836c71d67025f978b5cae776d5d40d44841e081b05fae17b766d
+- filename: etf_strategy_contrarian_fear_greed-0.1.0-py3-none-any.whl
+  distribution: etf-strategy-contrarian-fear-greed
+  version: 0.1.0
+  strategy_id: etf_contrarian_fear_greed
+  sha256: 2332281af0dd2cf6f9f2e93434a518c2df83a5577266c7522829651cc54d71c0
 - filename: etf_strategy_epo_lowcorr-0.1.0-py3-none-any.whl
   distribution: etf-strategy-epo-lowcorr
   version: 0.1.0
   strategy_id: etf_epo_lowcorr
-  sha256: 0de58dc120dc8cd7f2679eb4de529a59c09c6d062ad039f6c78473fa5da9aa15
+  sha256: 42e4fed53fb3c787c81f7b40bdd2384e58fac6000f5198e003137c882bccf35f
+- filename: etf_strategy_fixed_income_plus-0.1.0-py3-none-any.whl
+  distribution: etf-strategy-fixed-income-plus
+  version: 0.1.0
+  strategy_id: etf_fixed_income_plus
+  sha256: 244de46efa21fa5c0ea8db455a56624275ddab014238a9d51112ca67ae9579f3
 - filename: etf_strategy_industry_rotation-0.1.0-py3-none-any.whl
   distribution: etf-strategy-industry-rotation
   version: 0.1.0
   strategy_id: etf_industry_rotation
-  sha256: 612a00a684df1ae9a3c823c1d47b5e7f19dd1e28b0c5ed99e49f9448756c2d08
+  sha256: bd122f9d6f01dd66118eb60d74bdd1a7232f6a2d9f7b24da90dbd89101ea9add
 - filename: etf_strategy_momentum_classic-0.1.0-py3-none-any.whl
   distribution: etf-strategy-momentum-classic
   version: 0.1.0
   strategy_id: etf_momentum_classic
-  sha256: 77bbba6a7672b56e9c21c2e3bc67554ec0b507a5f2a1ea79e46eb59198641d79
+  sha256: 84a754b13e17bf65f28e4985a4b1f7ccd4cc327a3562b8ad194c576262e1ded0
 - filename: etf_strategy_momentum_r2-0.1.0-py3-none-any.whl
   distribution: etf-strategy-momentum-r2
   version: 0.1.0
   strategy_id: etf_momentum_r2
-  sha256: 9182cd3f12d8faed7e55ee3a713dfc275ad5b722eccb08d54ce2fd9196ed43aa
+  sha256: 042178cc0762bd722a686196b4e77b8ba919f783df7948e6495618936678b9c7
 - filename: etf_strategy_momentum_return-0.1.0-py3-none-any.whl
   distribution: etf-strategy-momentum-return
   version: 0.1.0
   strategy_id: etf_momentum_return
-  sha256: b17f16196e1d48de00252d75405260a9805e7a191a7bf9eddd9c620595d2e401
+  sha256: 94b4120295549c2b03ccda89e0a6280a689186e23c79c53584566278fc495d50
 - filename: etf_strategy_momentum_rsrs-0.1.0-py3-none-any.whl
   distribution: etf-strategy-momentum-rsrs
   version: 0.1.0
   strategy_id: etf_momentum_rsrs
-  sha256: 8106b5b0b21e9c7c105023680b7737773bed6e580e78eb7a301c170f69f93e3a
+  sha256: 4ff259871313cc816ffa2bb9d76308083c87915fc49a3b925032f54d6dd9d182
+- filename: etf_strategy_multi_sleeve_macd-0.1.0-py3-none-any.whl
+  distribution: etf-strategy-multi-sleeve-macd
+  version: 0.1.0
+  strategy_id: etf_multi_sleeve_macd
+  sha256: e6fed8c45b1954577e4198036e254f0f8c4cd7ef680cce69e160cddd30566704
 - filename: etf_strategy_premium_discount-0.1.0-py3-none-any.whl
   distribution: etf-strategy-premium-discount
   version: 0.1.0
   strategy_id: etf_premium_discount
-  sha256: d670e2669e8039d097ea46e858287a030ff03e0705f0dd6e0d396bb80856b242
+  sha256: 79de348226fecef0b6c090eed8d3b9f10f764600f3f184a211136dbd6be94f57

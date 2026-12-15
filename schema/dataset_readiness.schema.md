@@ -56,3 +56,9 @@ or publication lag retain predecessor rows, emit exact readiness evidence and
 allow only consumers whose declared requirements remain satisfied. A later
 overlap fetch may backfill the delayed rows into a new bundle without modifying
 the earlier bundle.
+
+## Batch 32 Additions (`source_by_entity`, `price_basis`, `corporate_action_warnings`)
+
+- `datasets.etf_market_daily.source_by_entity`: per-symbol audit mapping `{source_id, failover_used, retries, warnings}` recorded without polluting `fetch_errors`.
+- `bundle_manifest.yaml` `price_basis`: optional enum `qfq_legacy` | `raw_with_adj_factor` (default `qfq_legacy`).
+- `corporate_action_warnings`: optional list of `corporate_action_unexplained_adj_jump` warnings when `adj_factor` steps without a matching `corporate_actions` record.

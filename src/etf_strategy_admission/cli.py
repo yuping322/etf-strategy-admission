@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -398,6 +399,7 @@ def build_parser() -> argparse.ArgumentParser:
     daily.add_argument("--installed-registry", action="store_true")
     daily.add_argument("--evidence-set", default="")
     daily.add_argument("--technical-evidence-set", type=Path, default=None)
+    daily.add_argument("--portfolio-policy", type=Path, default=None)
     daily.add_argument("--forward-eligibility", type=Path, default=None)
     daily.add_argument("--data-policy", type=Path, default=None)
     daily.add_argument("--release-manifest", type=Path, default=None)
@@ -427,6 +429,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="optional daily-paper job root; terminal data failures are included in review",
     )
     forward_periodic.add_argument("--technical-evidence-set", type=Path, default=None)
+    forward_periodic.add_argument(
+        "--book-type",
+        choices=["strategy", "portfolio"],
+        default="strategy",
+    )
+    portfolio_bt = sub.add_parser("portfolio-backtest")
+    portfolio_bt.add_argument("--portfolio-policy", type=Path, required=True)
+    portfolio_bt.add_argument("--parquet-root", type=Path, required=True)
+    portfolio_bt.add_argument("--output-root", type=Path, required=True)
+    portfolio_bt.add_argument("--run-id", required=True)
+    portfolio_bt.add_argument("--start-date", default=None)
+    portfolio_bt.add_argument("--end-date", default=None)
+    portfolio_bt.add_argument("--initial-capital", type=float, default=1_000_000.0)
+    portfolio_bt.add_argument("--project-root", type=Path, default=Path("."))
+    portfolio_bt.add_argument("--installed-registry", action="store_true")
+    portfolio_bt.add_argument("--require-bundle-manifest", action="store_true")
     daily_report_cmd = sub.add_parser("daily-paper-report")
     daily_report_cmd.add_argument("--job-manifest", type=Path, required=True)
     daily_report_cmd.add_argument("--report-dir", type=Path, required=True)
@@ -489,8 +507,21 @@ def _automated_dependency_hashes(
     }
 
 
+def _bind_calendar_overrides(project_root: Path | None) -> None:
+    if os.environ.get("ETF_XSHG_CALENDAR_OVERRIDES"):
+        return
+    if project_root is None:
+        return
+    candidate = (
+        Path(project_root).expanduser().resolve() / "config" / "xshg_calendar_overrides.yaml"
+    )
+    if candidate.is_file():
+        os.environ["ETF_XSHG_CALENDAR_OVERRIDES"] = str(candidate)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    _bind_calendar_overrides(getattr(args, "project_root", None))
     if args.command == "validate-card":
         from .cards import load_card
 
@@ -943,6 +974,32 @@ def main(argv: list[str] | None = None) -> int:
             json.dumps({"status": "PASS", **state.__dict__}, indent=2, sort_keys=True, default=str)
         )
         return 0
+    if args.command == "portfolio-backtest":
+        from .portfolio.backtest import run_portfolio_backtest
+
+        bt_provider = ParquetETFProvider(
+            args.parquet_root,
+            require_manifest=bool(args.require_bundle_manifest),
+        )
+        bt_registry = (
+            discover_installed_strategy_registry(bt_provider.instrument_master())
+            if args.installed_registry
+            else discover_strategy_registry(args.project_root, bt_provider.instrument_master())
+        )
+        uni_path = args.project_root.resolve() / "config" / "universe_memberships.yaml"
+        receipt = run_portfolio_backtest(
+            policy_path=args.portfolio_policy,
+            provider=bt_provider,
+            registry=bt_registry,
+            output_root=args.output_root,
+            run_id=args.run_id,
+            start_date=args.start_date,
+            end_date=args.end_date,
+            initial_capital=float(args.initial_capital),
+            universe_memberships_path=uni_path if uni_path.is_file() else None,
+        )
+        print(json.dumps(receipt, indent=2, sort_keys=True, default=str))
+        return 0
     if args.command == "forward-periodic-review":
         frame = (
             _read_frame(args.pnl)
@@ -955,9 +1012,12 @@ def main(argv: list[str] | None = None) -> int:
             eligibility = json.loads(
                 evidence_paths["eligibility"].read_text(encoding="utf-8")
             )
-            if (
+            id_mismatch = args.book_type == "strategy" and (
                 evidence.get("strategy_id") != args.strategy_id
                 or evidence.get("strategy_version") != args.version
+            )
+            if (
+                id_mismatch
                 or not bool(eligibility.get("allowed"))
                 or eligibility.get("evidence_class") != "automated"
             ):

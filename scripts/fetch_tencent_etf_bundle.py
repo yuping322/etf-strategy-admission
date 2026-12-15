@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an external ETF data bundle from Tencent's public daily endpoint.
+"""Build an external ETF data bundle from public daily endpoints.
 
 This is a data-machine utility, not an admission-time provider.  It writes a
 new directory only; the admission machine consumes the resulting immutable
@@ -13,14 +13,21 @@ import json
 import time
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
 import pandas as pd
 
+from etf_strategy_admission.data.bundle import write_bundle_manifest
 from etf_strategy_admission.data.fetchers import (
     EastmoneyKlineFetcher,
     FailoverMarketDataFetcher,
+    InstrumentCatalogEntry,
     TencentFqklineFetcher,
+    derive_corporate_actions_from_adj_factor,
+    fetch_corporate_actions,
+    fetch_dual_basis_daily,
+    resolve_catalog_entries,
     resolve_universe_symbols,
     to_tencent_symbol,
 )
@@ -46,12 +53,10 @@ TRACKING_INDEXES = {
 START = "2018-01-01"
 END = "2026-07-31"
 REGIME_RULE_VERSION = "csi300_close_vs_sma200_v1"
-# v2 records the paginated-history behavior (the endpoint caps a response at
-# 20 rows even when a larger page size is requested).  Keep this version in
-# every emitted row so a bundle can be reproduced and audited independently.
 NAV_SOURCE_VERSION = "eastmoney_fund_etf_fund_info_em_v2"
 TENCENT_ENDPOINT = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
 EASTMONEY_ENDPOINT = "https://api.fund.eastmoney.com/f10/lsjz"
+DEFAULT_EASTMONEY_KLINE_ENDPOINT = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
 
 
 def fetch_daily(
@@ -62,21 +67,28 @@ def fetch_daily(
     pause: float = 0.15,
     include_ohlc: bool = False,
     endpoint: str = TENCENT_ENDPOINT,
+    adjust: str = "qfq",
 ) -> pd.DataFrame:
-    """Fetch all qfq daily rows by walking backward in 500-row pages."""
+    """Fetch daily rows by walking backward in 500-row pages."""
     rows: list[list[object]] = []
     cursor = pd.Timestamp(end)
     first = pd.Timestamp(start)
     while cursor >= first:
-        param = f"{symbol},day,{first.date()},{cursor.date()},500,qfq"
-        url = endpoint + "?" + urllib.parse.urlencode(
-            {"param": param}
-        )
+        if adjust == "none":
+            param = f"{symbol},day,{first.date()},{cursor.date()},500"
+        else:
+            param = f"{symbol},day,{first.date()},{cursor.date()},500,{adjust}"
+        url = endpoint + "?" + urllib.parse.urlencode({"param": param})
         request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(request, timeout=30) as response:
             payload = json.load(response)
         data = payload.get("data", {}).get(symbol, {})
-        page = data.get("qfqday") or data.get("day") or []
+        if adjust == "none":
+            page = data.get("day") or []
+        elif adjust == "hfq":
+            page = data.get("hfqday") or data.get("day") or []
+        else:
+            page = data.get("qfqday") or data.get("day") or []
         if not page:
             break
         page = [row[:6] for row in page if isinstance(row, (list, tuple)) and len(row) >= 6]
@@ -116,12 +128,7 @@ def fetch_nav(
     pause: float = 0.15,
     endpoint: str = EASTMONEY_ENDPOINT,
 ) -> pd.DataFrame:
-    """Fetch published unit NAV history from Eastmoney's public fund endpoint.
-
-    The endpoint returns publication-date NAV, not intraday IOPV.  The output
-    therefore keeps ``iopv`` explicitly null; callers must not treat NAV as an
-    IOPV substitute.
-    """
+    """Fetch published unit NAV history from Eastmoney's public fund endpoint."""
     rows: list[dict[str, object]] = []
     page = 1
     seen_page_keys: set[tuple[str, str]] = set()
@@ -154,10 +161,6 @@ def fetch_nav(
             raise RuntimeError(f"Eastmoney repeated NAV page for {fund_code}: {page_key}")
         seen_page_keys.add(page_key)
         rows.extend(page_rows)
-        # The endpoint currently caps responses at 20 rows and omits a
-        # reliable total count even when pageSize=100 is requested.  Continue
-        # until an empty page; stopping at page one would silently create a
-        # short, recent-only NAV history.
         page += 1
         if page > 500:
             raise RuntimeError(f"Eastmoney NAV pagination exceeded safety limit for {fund_code}")
@@ -181,17 +184,89 @@ def resolve_target_symbols(
     *,
     universe_config: Path | None = None,
     universes: list[str] | None = None,
+    catalog_config: Path | None = None,
 ) -> tuple[dict[str, tuple[str, str, str]], str | None]:
     if universe_config is None:
         return dict(SYMBOLS), None
+    if catalog_config is not None:
+        entries, plan, _ = resolve_catalog_entries(universe_config, catalog_config, universes)
+        resolved = {
+            code: (to_tencent_symbol(code), entry.sleeve, entry.tracking_index_id)
+            for code, entry in entries.items()
+        }
+        return resolved, plan.registry_digest
     plan = resolve_universe_symbols(universe_config, universes)
-    resolved: dict[str, tuple[str, str, str]] = {}
+    resolved = {}
     for code in plan.tradable_codes:
         if code in SYMBOLS:
             resolved[code] = SYMBOLS[code]
         else:
             resolved[code] = (to_tencent_symbol(code), "universe_etf", code)
     return resolved, plan.registry_digest
+
+
+def resolve_target_catalog(
+    *,
+    universe_config: Path | None = None,
+    universes: list[str] | None = None,
+    catalog_config: Path | None = None,
+) -> tuple[
+    dict[str, InstrumentCatalogEntry | None],
+    dict[str, tuple[str, str, str]],
+    dict[str, tuple[str, str, str]],
+    str | None,
+    str | None,
+]:
+    """Resolve symbols, optional catalog entries, and tracking index mappings."""
+    if universe_config is not None and catalog_config is not None:
+        entries, plan, catalog = resolve_catalog_entries(universe_config, catalog_config, universes)
+        symbols_map = {
+            code: (to_tencent_symbol(code), entry.sleeve, entry.tracking_index_id)
+            for code, entry in entries.items()
+        }
+        tracking_map: dict[str, tuple[str, str, str]] = {}
+        for code, entry in entries.items():
+            if entry.tracking_index is not None:
+                ti = entry.tracking_index
+                tracking_map[code] = (to_tencent_symbol(ti.code), ti.code, ti.index_id)
+        return (
+            {code: entry for code, entry in entries.items()},
+            symbols_map,
+            tracking_map,
+            plan.registry_digest,
+            catalog.digest,
+        )
+    symbols_map, universe_digest = resolve_target_symbols(
+        universe_config=universe_config, universes=universes
+    )
+    tracking_map = {
+        code: TRACKING_INDEXES[code] for code in symbols_map if code in TRACKING_INDEXES
+    }
+    return (
+        {code: None for code in symbols_map},
+        symbols_map,
+        tracking_map,
+        universe_digest,
+        None,
+    )
+
+
+def _canonical_index_code(code: str) -> str:
+    base, _, suffix = code.strip().upper().partition(".")
+    if suffix in {"SH", "XSHG"}:
+        return f"{base}.XSHG"
+    if suffix in {"SZ", "XSHE"}:
+        return f"{base}.XSHE"
+    return code.strip().upper()
+
+
+def _short_index_code(code: str) -> str:
+    base, _, suffix = code.strip().upper().partition(".")
+    if suffix in {"SH", "XSHG"}:
+        return f"{base}.SH"
+    if suffix in {"SZ", "XSHE"}:
+        return f"{base}.SZ"
+    return code.strip().upper()
 
 
 def write_bundle(
@@ -202,8 +277,15 @@ def write_bundle(
     source_config: Path | None = None,
     universe_config: Path | None = None,
     universes: list[str] | None = None,
+    catalog_config: Path | None = None,
     enable_failover: bool = True,
+    price_basis: str = "raw_with_adj_factor",
+    failover_fetcher: FailoverMarketDataFetcher | None = None,
+    write_manifest: bool = True,
+    corporate_actions_fetcher: Callable[[str, str, str], pd.DataFrame] | None = None,
 ) -> None:
+    if price_basis not in {"raw_with_adj_factor", "qfq_legacy"}:
+        raise ValueError(f"unsupported price_basis: {price_basis}")
     if output.exists() and any(output.iterdir()):
         raise FileExistsError(f"refusing to overwrite non-empty bundle: {output}")
     output.mkdir(parents=True, exist_ok=True)
@@ -219,26 +301,45 @@ def write_bundle(
         if "eastmoney_kline" in catalog:
             eastmoney_kline_endpoint = str(catalog["eastmoney_kline"]["endpoint"])
 
-    fetchers = [TencentFqklineFetcher(endpoint=endpoints["tencent_fqkline"])]
-    if enable_failover:
-        fetchers.append(
-            EastmoneyKlineFetcher(
-                endpoint=eastmoney_kline_endpoint
-                or "https://push2his.eastmoney.com/api/qt/stock/kline/get"
+    if failover_fetcher is not None:
+        failover = failover_fetcher
+    else:
+        fetchers = [TencentFqklineFetcher(endpoint=endpoints["tencent_fqkline"])]
+        if enable_failover:
+            fetchers.append(
+                EastmoneyKlineFetcher(
+                    endpoint=eastmoney_kline_endpoint or DEFAULT_EASTMONEY_KLINE_ENDPOINT
+                )
             )
+        failover = FailoverMarketDataFetcher(fetchers)
+
+    catalog_entries, target_symbols, tracking_indexes, universe_digest, catalog_digest = (
+        resolve_target_catalog(
+            universe_config=universe_config,
+            universes=universes,
+            catalog_config=catalog_config,
         )
-    failover = FailoverMarketDataFetcher(fetchers)
-    target_symbols, universe_digest = resolve_target_symbols(
-        universe_config=universe_config, universes=universes
     )
+    signal_only_codes: tuple[str, ...] = ()
+    if universe_config is not None:
+        signal_only_codes = resolve_universe_symbols(universe_config, universes).signal_only_codes
 
     market: list[pd.DataFrame] = []
     nav_frames: list[pd.DataFrame] = []
     instruments: list[dict[str, object]] = []
     source_audit: dict[str, dict[str, object]] = {}
     for security_code, (symbol, sleeve, tracking_index_id) in target_symbols.items():
-        if enable_failover and universe_config is not None:
-            fetched = failover.fetch_daily(security_code, start, end)
+        if price_basis == "raw_with_adj_factor":
+            fetched = fetch_dual_basis_daily(failover, security_code, start, end)
+            frame = fetched.frame.copy()
+            source_audit[security_code] = {
+                "source_id": fetched.source_id,
+                "failover_used": fetched.failover_used,
+                "retries": fetched.retries,
+                "warnings": list(fetched.warnings),
+            }
+        elif enable_failover and (universe_config is not None or failover_fetcher is not None):
+            fetched = failover.fetch_daily(security_code, start, end, adjust="qfq")
             frame = fetched.frame.copy()
             source_audit[security_code] = {
                 "source_id": fetched.source_id,
@@ -259,28 +360,60 @@ def write_bundle(
         nav_frames.append(
             fetch_nav(security_code, start, end, endpoint=endpoints["eastmoney_nav"])
         )
-        instruments.append(
-            {
-                "security_code": security_code,
-                "listing_date": str(frame["trade_date"].min().date()),
-                "delisting_date": None,
-                "asset_type": "etf",
-                "sleeve": sleeve,
-                "tracking_index_id": tracking_index_id,
-                "tracking_index_code": TRACKING_INDEXES.get(security_code, (None, None, None))[1],
-                "tracking_index_status": (
-                    "mapped" if security_code in TRACKING_INDEXES else "not_applicable"
-                ),
-                "clone_group_id": security_code,
-                "cross_border": False,
-                "cash_equivalent": False,
-            }
-        )
-    if universe_digest is not None:
+        entry = catalog_entries.get(security_code)
+        if entry is not None:
+            instruments.append(
+                {
+                    "security_code": security_code,
+                    "listing_date": entry.listing_date or str(frame["trade_date"].min().date()),
+                    "delisting_date": entry.delisting_date,
+                    "asset_type": entry.asset_type,
+                    "product_type": entry.product_type,
+                    "currency": entry.currency,
+                    "sleeve": entry.sleeve,
+                    "sector": entry.effective_sector,
+                    "underlying_market_id": entry.effective_underlying_market_id,
+                    "tracking_index_id": entry.tracking_index_id,
+                    "tracking_index_code": entry.tracking_index_code,
+                    "tracking_index_status": entry.tracking_index_status,
+                    "clone_group_id": entry.clone_group_id,
+                    "settlement_cycle": entry.settlement_cycle,
+                    "cross_border": entry.cross_border,
+                    "cash_equivalent": entry.cash_equivalent,
+                }
+            )
+        else:
+            instruments.append(
+                {
+                    "security_code": security_code,
+                    "listing_date": str(frame["trade_date"].min().date()),
+                    "delisting_date": None,
+                    "asset_type": "etf",
+                    "product_type": "commodity" if sleeve == "commodity" else "domestic_equity",
+                    "currency": "CNY",
+                    "sleeve": sleeve,
+                    "sector": sleeve,
+                    "underlying_market_id": tracking_index_id,
+                    "tracking_index_id": tracking_index_id,
+                    "tracking_index_code": tracking_indexes.get(security_code, (None, None, None))[
+                        1
+                    ],
+                    "tracking_index_status": (
+                        "required" if security_code in tracking_indexes else "not_applicable"
+                    ),
+                    "clone_group_id": security_code,
+                    "settlement_cycle": "T+0" if sleeve == "commodity" else "T+1",
+                    "cross_border": False,
+                    "cash_equivalent": False,
+                }
+            )
+    if universe_digest is not None or catalog_digest is not None:
         (output / "fetch_audit.json").write_text(
             json.dumps(
                 {
                     "universe_registry_digest": universe_digest,
+                    "instrument_catalog_digest": catalog_digest,
+                    "price_basis": price_basis,
                     "symbol_count": len(target_symbols),
                     "sources": source_audit,
                 },
@@ -289,28 +422,104 @@ def write_bundle(
             ),
             encoding="utf-8",
         )
+    market_df = pd.concat(market, ignore_index=True)
     pd.DataFrame(instruments).to_parquet(output / "instrument_master.parquet", index=False)
-    pd.concat(market, ignore_index=True).to_parquet(
-        output / "etf_market_daily.parquet", index=False
-    )
+    market_df.to_parquet(output / "etf_market_daily.parquet", index=False)
     pd.concat(nav_frames, ignore_index=True).to_parquet(output / "nav_iopv.parquet", index=False)
 
-    benchmark = fetch_daily("sh000300", start, end, endpoint=endpoints["tencent_fqkline"])
-    benchmark = benchmark[["trade_date", "close"]].sort_values("trade_date").reset_index(drop=True)
-    benchmark["benchmark_return"] = benchmark["close"].pct_change(fill_method=None)
-    # A frozen run needs a benchmark row for every evaluation session.  The
-    # first in-range observation has no prior close inside the bundle; encode
-    # that boundary return explicitly as zero rather than dropping the date.
-    benchmark["benchmark_return"] = benchmark["benchmark_return"].fillna(0.0)
+    if price_basis == "raw_with_adj_factor":
+        ca_fetcher = (
+            corporate_actions_fetcher
+            if corporate_actions_fetcher is not None
+            else (fetch_corporate_actions if failover_fetcher is None else None)
+        )
+        ca_frames: list[pd.DataFrame] = []
+        any_ca_ok = False
+        if ca_fetcher is not None:
+            for code in sorted(target_symbols):
+                try:
+                    part = ca_fetcher(code, start, end)
+                    any_ca_ok = True
+                    if part is not None and not part.empty:
+                        ca_frames.append(part)
+                except Exception:
+                    continue
+        if any_ca_ok:
+            ca_df = (
+                pd.concat(ca_frames, ignore_index=True)
+                .drop_duplicates(subset=["ex_date", "security_code", "action_type"], keep="last")
+                .sort_values(["ex_date", "security_code", "action_type"])
+                .reset_index(drop=True)
+                if ca_frames
+                else pd.DataFrame(
+                    columns=[
+                        "ex_date",
+                        "security_code",
+                        "action_type",
+                        "cash_per_share",
+                        "split_ratio",
+                        "source",
+                        "known_at",
+                    ]
+                )
+            )
+        else:
+            ca_df = derive_corporate_actions_from_adj_factor(market_df)
+        ca_df.to_parquet(output / "corporate_actions.parquet", index=False)
+
+    benchmark_res = failover.fetch_daily(
+        "000300.SH", start, end, include_ohlc=True, adjust="none"
+    )
+    benchmark_full = benchmark_res.frame.sort_values("trade_date").reset_index(drop=True)
+    index_cols = [c for c in ("trade_date", "high", "low", "close") if c in benchmark_full.columns]
+    index_market_frames: list[pd.DataFrame] = [
+        benchmark_full[index_cols].assign(security_code="000300.XSHG")
+    ]
+    extra_index_targets: dict[str, str] = {}
+    for entry in catalog_entries.values():
+        if entry is not None and entry.tracking_index is not None:
+            if entry.tracking_index.include_in_index_market_daily:
+                canonical = entry.tracking_index.index_market_code or _canonical_index_code(
+                    entry.tracking_index.code
+                )
+                if canonical != "000300.XSHG":
+                    extra_index_targets[canonical] = _short_index_code(entry.tracking_index.code)
+    for sig_code in signal_only_codes:
+        canonical = _canonical_index_code(sig_code)
+        if canonical != "000300.XSHG":
+            extra_index_targets[canonical] = _short_index_code(sig_code)
+    for canonical_code, fetch_code in sorted(extra_index_targets.items()):
+        try:
+            extra_res = failover.fetch_daily(
+                fetch_code, start, end, include_ohlc=True, adjust="none"
+            )
+            extra_df = extra_res.frame.sort_values("trade_date").reset_index(drop=True)
+            extra_cols = [
+                c for c in ("trade_date", "high", "low", "close") if c in extra_df.columns
+            ]
+            index_market_frames.append(
+                extra_df[extra_cols].assign(security_code=canonical_code)
+            )
+        except Exception:
+            continue
+    pd.concat(index_market_frames, ignore_index=True).to_parquet(
+        output / "index_market_daily.parquet", index=False
+    )
+    benchmark = benchmark_full[["trade_date", "close"]].copy()
+    benchmark["benchmark_return"] = benchmark["close"].pct_change(fill_method=None).fillna(0.0)
     benchmark["benchmark_id"] = "etf_composite_benchmark_v1"
     benchmark[["trade_date", "benchmark_id", "benchmark_return"]].to_parquet(
         output / "benchmark_returns.parquet", index=False
     )
 
     tracking_frames: list[pd.DataFrame] = []
-    for security_code, (index_symbol, index_code, index_id) in TRACKING_INDEXES.items():
-        index = fetch_daily(index_symbol, start, end, endpoint=endpoints["tencent_fqkline"])
-        index = index[["trade_date", "close"]].sort_values("trade_date").reset_index(drop=True)
+    for security_code, (index_symbol, index_code, index_id) in tracking_indexes.items():
+        index_res = failover.fetch_daily(index_code, start, end, adjust="none")
+        index = (
+            index_res.frame[["trade_date", "close"]]
+            .sort_values("trade_date")
+            .reset_index(drop=True)
+        )
         returns = index["close"].pct_change(fill_method=None).fillna(0.0)
         tracking_frames.append(
             pd.DataFrame(
@@ -319,17 +528,15 @@ def write_bundle(
                     "security_code": security_code,
                     "benchmark_id": index_code,
                     "benchmark_return": returns,
-                    "benchmark_source": f"tencent_fqkline:{index_symbol}",
+                    "benchmark_source": f"{index_res.source_id}:{index_symbol}",
                     "tracking_index_id": index_id,
                 }
             )
         )
-    pd.concat(tracking_frames, ignore_index=True).to_parquet(
-        output / "tracking_benchmark_returns.parquet", index=False
-    )
-    # Regime is a review-only grouping, never a strategy factor.  The rule is
-    # frozen in the bundle source version so a later run cannot silently alter
-    # historical regime labels.
+    if tracking_frames:
+        pd.concat(tracking_frames, ignore_index=True).to_parquet(
+            output / "tracking_benchmark_returns.parquet", index=False
+        )
     benchmark["sma_200"] = benchmark["close"].rolling(200, min_periods=1).mean()
     benchmark["regime_id"] = benchmark.apply(
         lambda row: (
@@ -340,6 +547,21 @@ def write_bundle(
         axis=1,
     )
     benchmark[["trade_date", "regime_id"]].to_parquet(output / "regime_daily.parquet", index=False)
+
+    if write_manifest:
+        write_bundle_manifest(
+            output,
+            source_provider="tencent_fqkline+eastmoney_kline+eastmoney_nav",
+            source_version=f"{end}/{price_basis}+{REGIME_RULE_VERSION}+{NAV_SOURCE_VERSION}",
+            bundle_id=f"etf_daily_{end}",
+            adjustment_policy=(
+                "Raw OHLCV for execution/accounting + adj_factor for HFQ signals "
+                "+ corporate_actions"
+                if price_basis == "raw_with_adj_factor"
+                else "Tencent qfq OHLC; Eastmoney published unit NAV"
+            ),
+            price_basis=price_basis,
+        )
 
 
 def main() -> None:
@@ -360,10 +582,24 @@ def main() -> None:
         help="optional universe_memberships.yaml to resolve tradable ETF symbols",
     )
     parser.add_argument(
+        "--catalog-config",
+        "--catalog",
+        dest="catalog_config",
+        type=Path,
+        default=None,
+        help="optional config/instrument_catalog.yaml for ETF metadata and tracking indexes",
+    )
+    parser.add_argument(
         "--universes",
         nargs="+",
         default=None,
         help="universe names to include from --universe-config (default: all)",
+    )
+    parser.add_argument(
+        "--price-basis",
+        choices=["raw_with_adj_factor", "qfq_legacy"],
+        default="raw_with_adj_factor",
+        help="price adjustment basis (default: raw_with_adj_factor)",
     )
     args = parser.parse_args()
     write_bundle(
@@ -373,6 +609,8 @@ def main() -> None:
         source_config=args.source_config,
         universe_config=args.universe_config,
         universes=args.universes,
+        catalog_config=args.catalog_config,
+        price_basis=args.price_basis,
     )
     print(args.output)
 

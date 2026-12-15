@@ -9,9 +9,10 @@ only a cache and can always be rebuilt from the session artifacts.
 from __future__ import annotations
 
 import json
+import math
 import os
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,17 @@ from .paper import _hash_frame
 SCHEMA_VERSION = "paper_session/4.0"
 STATE_SCHEMA_VERSION = "paper_book_state/3.0"
 PLAN_ACTIONS = frozenset({"REBALANCE", "HOLD_LAST_TARGET", "NO_POSITION"})
+_CORE_STATE_KEYS = (
+    "last_plan_date",
+    "last_settled_date",
+    "last_rebalance_date",
+    "last_target_snapshot",
+    "cash",
+    "holdings",
+    "nav",
+    "last_settlement_sha256",
+    "replay_sha256",
+)
 
 
 @dataclass(frozen=True)
@@ -39,6 +51,10 @@ class ForwardState:
     last_settlement_sha256: str | None
     replay_sha256: str
     cache_status: str = "REPLAYED"
+    peak_nav: float | None = None
+    avg_costs: Mapping[str, float] = field(default_factory=dict)
+    holding_sessions: Mapping[str, int] = field(default_factory=dict)
+    peak_prices: Mapping[str, float] = field(default_factory=dict)
 
 
 def session_path(root: Path, strategy_id: str, trade_date: str) -> Path:
@@ -240,6 +256,10 @@ def rebuild_forward_state(
     cash = float(capital_base)
     holdings: dict[str, float] = {}
     nav = float(capital_base)
+    peak_nav = float(capital_base)
+    avg_costs: dict[str, float] = {}
+    holding_sessions: dict[str, int] = {}
+    peak_prices: dict[str, float] = {}
     replay_rows: list[dict[str, Any]] = []
     pending_unsettled = False
     for plan_path in sessions:
@@ -270,6 +290,7 @@ def rebuild_forward_state(
             raise ValueError(f"forward settlement session mismatch: {session}")
         if settlement.get("settlement_date") != plan.get("expected_execution_date"):
             raise ValueError(f"forward settlement date mismatch: {session}")
+        loaded_frames: dict[str, pd.DataFrame] = {}
         for filename, key in (
             ("execution.parquet", "execution_sha256"),
             ("holdings.parquet", "holdings_sha256"),
@@ -277,14 +298,48 @@ def rebuild_forward_state(
             ("daily_portfolio_pnl.parquet", "daily_pnl_sha256"),
         ):
             path = session / filename
-            if not path.exists() or _hash_frame(pd.read_parquet(path)) != settlement.get(key):
+            if not path.exists():
                 raise ValueError(f"forward artifact hash mismatch: {path}")
+            frame = pd.read_parquet(path)
+            if _hash_frame(frame) != settlement.get(key):
+                raise ValueError(f"forward artifact hash mismatch: {path}")
+            loaded_frames[filename] = frame
         if settlement.get("plan_manifest_sha256") != _file_sha256(plan_path):
             raise ValueError(f"forward plan reference mismatch: {session}")
-        holdings_frame = pd.read_parquet(session / "holdings.parquet")
-        cash_frame = pd.read_parquet(session / "cash.parquet")
-        daily = pd.read_parquet(session / "daily_portfolio_pnl.parquet")
+        execution_frame = loaded_frames["execution.parquet"]
+        holdings_frame = loaded_frames["holdings.parquet"]
+        cash_frame = loaded_frames["cash.parquet"]
+        daily = loaded_frames["daily_portfolio_pnl.parquet"]
         assert_accounting_invariants(daily)
+        prev_holdings = dict(holdings)
+        traded_codes: set[str] = set()
+        if not execution_frame.empty and {
+            "security_code",
+            "side",
+            "filled_shares",
+            "execution_price",
+        }.issubset(execution_frame.columns):
+            for exec_row in execution_frame.itertuples():
+                status = str(getattr(exec_row, "execution_status", "")).upper()
+                if status not in {"FILLED", "PARTIAL"}:
+                    continue
+                code = str(exec_row.security_code)
+                side = str(exec_row.side).lower()
+                filled_shares = float(getattr(exec_row, "filled_shares", 0.0) or 0.0)
+                exec_price = float(getattr(exec_row, "execution_price", 0.0) or 0.0)
+                if filled_shares > 0:
+                    traded_codes.add(code)
+                if side == "buy" and filled_shares > 0:
+                    prev_sh = prev_holdings.get(code, 0.0)
+                    prev_cost = avg_costs.get(code, exec_price)
+                    new_sh = prev_sh + filled_shares
+                    if new_sh > 0 and math.isfinite(exec_price) and exec_price > 0:
+                        avg_costs[code] = (
+                            prev_sh * prev_cost + filled_shares * exec_price
+                        ) / new_sh
+                        peak_prices[code] = max(peak_prices.get(code, exec_price), exec_price)
+                    holding_sessions.setdefault(code, 0)
+        latest_close_by_code: dict[str, float] = {}
         if not holdings_frame.empty:
             latest = holdings_frame[
                 holdings_frame["trade_date"].eq(holdings_frame["trade_date"].max())
@@ -294,12 +349,38 @@ def rebuild_forward_state(
                 for row in latest.itertuples()
                 if float(row.shares) > 1e-12
             }
+            if "close_price" in latest.columns:
+                for row in latest.itertuples():
+                    raw_px = getattr(row, "close_price", float("nan"))
+                    if raw_px is not None and pd.notna(raw_px):
+                        px = float(raw_px)
+                        if math.isfinite(px) and px > 0:
+                            latest_close_by_code[str(row.security_code)] = px
         else:
             holdings = {}
+        for code in set(avg_costs) | set(holding_sessions) | set(peak_prices):
+            if code not in holdings:
+                avg_costs.pop(code, None)
+                holding_sessions.pop(code, None)
+                peak_prices.pop(code, None)
+        for code, new_sh in holdings.items():
+            prev_sh = prev_holdings.get(code, 0.0)
+            if prev_sh > 1e-12 and code not in traded_codes and abs(new_sh / prev_sh - 1.0) > 1e-6:
+                ratio = new_sh / prev_sh
+                if code in avg_costs and avg_costs[code] > 0:
+                    avg_costs[code] /= ratio
+                if code in peak_prices and peak_prices[code] > 0:
+                    peak_prices[code] /= ratio
+            holding_sessions[code] = holding_sessions.get(code, 0) + 1
+            px = latest_close_by_code.get(code, 0.0)
+            if px > 0:
+                peak_prices[code] = max(peak_prices.get(code, px), px)
+                avg_costs.setdefault(code, px)
         if not cash_frame.empty:
             cash = float(cash_frame.iloc[-1]["cash"])
         if not daily.empty:
             nav = float(daily.iloc[-1]["nav"])
+            peak_nav = max(peak_nav, nav)
         previous_settlement = _file_sha256(settlement_path)
         last_settled_date = str(settlement["settlement_date"])
         replay_rows.extend(daily.to_dict(orient="records"))
@@ -314,28 +395,19 @@ def rebuild_forward_state(
         nav=nav,
         last_settlement_sha256=previous_settlement,
         replay_sha256=replay_sha,
+        peak_nav=peak_nav,
+        avg_costs=avg_costs,
+        holding_sessions=holding_sessions,
+        peak_prices=peak_prices,
     )
     cache_status = "REPLAYED"
     cache_path = strategy_root / "state_v3.json"
     if cache_path.exists():
         try:
             cached = _read_json(cache_path)
-            comparable = {
-                key: cached.get(key)
-                for key in (
-                    "last_plan_date",
-                    "last_settled_date",
-                    "last_rebalance_date",
-                    "last_target_snapshot",
-                    "cash",
-                    "holdings",
-                    "nav",
-                    "last_settlement_sha256",
-                    "replay_sha256",
-                )
-            }
-            expected = asdict(replayed)
-            expected.pop("cache_status", None)
+            comparable = {key: cached.get(key) for key in _CORE_STATE_KEYS}
+            expected_all = asdict(replayed)
+            expected = {key: expected_all.get(key) for key in _CORE_STATE_KEYS}
             if comparable != expected:
                 cache_status = "CACHE_REBUILT"
         except (OSError, json.JSONDecodeError, TypeError):

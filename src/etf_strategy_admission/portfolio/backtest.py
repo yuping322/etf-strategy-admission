@@ -1,0 +1,562 @@
+"""Multi-strategy portfolio backtest with net execution and fee-savings comparison (WP3)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from ..accounting import TargetWeightAccount, assert_accounting_invariants
+from ..data.contracts import ETFDataProvider
+from ..data.universe import build_membership, load_universe_definition
+from ..data.views import StrategyDataView
+from ..execution import execute_rebalance
+from ..models import DecisionContext, ExecutionScenario
+from ..registry import StrategyRegistry
+from ..runner import (
+    StrategyRequest,
+    _evaluate_strategy,
+    _should_rebalance,
+    build_runtime_spec,
+    load_card,
+    load_profile,
+)
+from .aggregator import PortfolioAllocator, load_portfolio_policy
+
+
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _load_optional_dataset(
+    provider: ETFDataProvider, name: str, start: str, end: str
+) -> pd.DataFrame | None:
+    dataset_fn = getattr(provider, "dataset", None)
+    if not callable(dataset_fn):
+        return None
+    try:
+        frame = dataset_fn(name, start, end)
+        if isinstance(frame, pd.DataFrame) and not frame.empty:
+            return frame.copy()
+    except Exception:
+        return None
+    return None
+
+
+def _target_df_to_weights(frame: pd.DataFrame) -> dict[str, float]:
+    if frame is None or frame.empty:
+        return {}
+    out: dict[str, float] = {}
+    for row in frame.itertuples(index=False):
+        code = str(getattr(row, "security_code"))
+        w = float(getattr(row, "target_weight")) * float(getattr(row, "exposure_multiplier", 1.0))
+        if w > 0:
+            out[code] = out.get(code, 0.0) + w
+    return out
+
+
+def run_portfolio_backtest(
+    *,
+    policy_path: Path,
+    provider: ETFDataProvider,
+    registry: StrategyRegistry,
+    output_root: Path,
+    run_id: str,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    initial_capital: float = 1_000_000.0,
+    scenario: ExecutionScenario | None = None,
+    profile_map: Mapping[str, str] | None = None,
+    price_basis: str | None = None,
+    universe_memberships_path: Path | None = None,
+) -> dict[str, Any]:
+    """Run an immutable multi-strategy portfolio backtest with net-order execution."""
+    policy = load_portfolio_policy(policy_path)
+    allocator = PortfolioAllocator(policy)
+    exec_scenario = scenario or ExecutionScenario(scenario_id="portfolio_backtest_next_open_v1")
+
+    instruments = provider.instrument_master()
+    prices = provider.prices(start_date or "2000-01-01", end_date or "2099-12-31").copy()
+    prices["trade_date"] = pd.to_datetime(prices["trade_date"])
+    if start_date:
+        prices = prices.loc[prices["trade_date"].ge(pd.Timestamp(start_date))]
+    if end_date:
+        prices = prices.loc[prices["trade_date"].le(pd.Timestamp(end_date))]
+    if prices.empty:
+        raise ValueError("portfolio backtest price panel is empty for requested window")
+
+    start_str = str(prices["trade_date"].min().date())
+    end_str = str(prices["trade_date"].max().date())
+    resolved_basis = price_basis or str(
+        getattr(provider, "price_basis", "qfq_legacy") or "qfq_legacy"
+    )
+    corporate_actions = (
+        _load_optional_dataset(provider, "corporate_actions", start_str, end_str)
+        if resolved_basis == "raw_with_adj_factor"
+        else None
+    )
+    optional_frames: dict[str, pd.DataFrame] = {}
+    for ds_name in (
+        "etf_nav_iopv",
+        "etf_benchmark_daily",
+        "etf_market_intraday",
+        "index_market_daily",
+        "regime_daily",
+    ):
+        loaded = _load_optional_dataset(provider, ds_name, start_str, end_str)
+        if loaded is not None:
+            optional_frames[ds_name] = loaded
+
+    trade_dates = sorted(pd.Timestamp(d) for d in prices["trade_date"].unique())
+    calendar = pd.DatetimeIndex(trade_dates)
+
+    # Resolve component strategies and independent shadow accounts for fee comparison
+    sub_runtimes: dict[tuple[str, str], tuple[Any, Any]] = {}
+    sub_universes: dict[tuple[str, str], tuple[str | None, pd.DataFrame | None]] = {}
+    sub_price_modes: dict[tuple[str, str], str] = {}
+    sub_accounts: dict[tuple[str, str], TargetWeightAccount] = {}
+    sub_last_rebalance: dict[tuple[str, str], pd.Timestamp | None] = {}
+    sub_pending_targets: dict[tuple[str, str], pd.DataFrame] = {}
+    sub_last_weights: dict[tuple[str, str], dict[str, float]] = {}
+
+    for spec in policy.strategy_weights:
+        key = (spec.strategy_id, spec.version)
+        entry = registry.resolve(spec.strategy_id, spec.version)
+        card = load_card(entry.card_path)
+        profile_paths = entry.profile_paths or {}
+        prof_id = (profile_map or {}).get(spec.strategy_id) or next(
+            iter(profile_paths.keys()), "fixture_v1"
+        )
+        profile = (
+            load_profile(
+                profile_paths[prof_id],
+                strategy_id=spec.strategy_id,
+                strategy_version=spec.version,
+                profile_id=prof_id,
+            )
+            if prof_id in profile_paths
+            else None
+        )
+        runtime = build_runtime_spec(
+            card,
+            allocation=spec.weight,
+            profile_id=prof_id,
+            mode="backtest",
+            profile=profile,
+            strategy_entrypoint=entry.strategy_entrypoint,
+        )
+        sub_runtimes[key] = (entry.strategy, runtime)
+        uni_id: str | None = None
+        uni_frame: pd.DataFrame | None = None
+        if profile is not None and universe_memberships_path is not None:
+            raw_uni = str(profile.raw.get("universe", "")).strip()
+            if raw_uni and universe_memberships_path.is_file():
+                try:
+                    defn = load_universe_definition(universe_memberships_path, raw_uni)
+                    uni_frame = build_membership(
+                        instruments,
+                        universe_id=raw_uni,
+                        tradable_codes=defn["tradable_codes"],
+                        signal_only_codes=defn["signal_only_codes"],
+                        source_evidence_id=defn["source_evidence_id"],
+                        effective_from=defn["effective_from"],
+                    )
+                    uni_id = raw_uni
+                except (KeyError, ValueError):
+                    uni_id = None
+                    uni_frame = None
+        sub_universes[key] = (uni_id, uni_frame)
+        raw_pm = (
+            str((profile.raw.get("signal") or {}).get("price_mode", "")).strip().lower()
+            if profile
+            else ""
+        )
+        if raw_pm in {"raw", "hfq"}:
+            sub_price_modes[key] = raw_pm
+        elif card.family == "relative_value" or spec.strategy_id == "etf_premium_discount":
+            sub_price_modes[key] = "raw"
+        else:
+            sub_price_modes[key] = "hfq"
+        sub_accounts[key] = TargetWeightAccount(
+            capital_base=initial_capital,
+            cash=initial_capital,
+            holdings={},
+            previous_nav=initial_capital,
+            previous_cash=initial_capital,
+        )
+        sub_last_rebalance[key] = None
+        sub_pending_targets[key] = pd.DataFrame(
+            columns=["trade_date", "security_code", "target_weight", "exposure_multiplier"]
+        )
+        sub_last_weights[key] = {}
+
+    account = TargetWeightAccount(
+        capital_base=initial_capital,
+        cash=initial_capital,
+        holdings={},
+        previous_nav=initial_capital,
+        previous_cash=initial_capital,
+    )
+    target_records: list[dict[str, Any]] = []
+    breach_records: list[dict[str, Any]] = []
+    exec_frames: list[pd.DataFrame] = []
+    pending_target = pd.DataFrame(
+        columns=["trade_date", "security_code", "target_weight", "exposure_multiplier"]
+    )
+
+    for idx, dt in enumerate(trade_dates):
+        day_bars = prices.loc[prices["trade_date"].eq(dt)].copy()
+        open_prices = {
+            str(r.security_code): float(r.open)
+            for r in day_bars.itertuples(index=False)
+            if pd.notna(getattr(r, "open", None)) and float(getattr(r, "open")) > 0
+        }
+        close_prices = {
+            str(r.security_code): float(r.close)
+            for r in day_bars.itertuples(index=False)
+            if pd.notna(getattr(r, "close", None)) and float(getattr(r, "close")) > 0
+        }
+
+        # 1. Settle net portfolio account
+        account.on_session_start()
+        if corporate_actions is not None:
+            account.apply_corporate_actions(dt, corporate_actions)
+        if idx > 0:
+            nav_open = float(account.cash or 0.0) + sum(
+                float(sh) * float(open_prices.get(c, close_prices.get(c, 0.0)))
+                for c, sh in account.holdings.items()
+            )
+            exec_res = execute_rebalance(
+                run_id=run_id,
+                strategy_id=policy.portfolio_id,
+                strategy_version="portfolio",
+                intent_id=f"{policy.portfolio_id}_{dt.date().isoformat()}",
+                trade_date=dt,
+                current_prices=open_prices or close_prices,
+                execution_bars=day_bars,
+                target_weights=_target_df_to_weights(pending_target),
+                current_holdings=account.holdings,
+                cash=float(account.cash or 0.0),
+                nav=nav_open,
+                scenario=exec_scenario,
+                instrument_master=instruments,
+                locked_shares=account.locked_shares,
+            )
+            account.apply_execution(
+                exec_res.records,
+                exec_res.cash_after,
+                exec_res.holdings_after,
+                instrument_master=instruments,
+            )
+            account.close_day(
+                dt,
+                close_prices,
+                _target_df_to_weights(pending_target),
+                exec_res.records,
+                exec_res.total_fees,
+            )
+            if not exec_res.records.empty:
+                exec_frames.append(exec_res.records)
+        else:
+            account.close_day(
+                dt,
+                close_prices,
+                _target_df_to_weights(pending_target),
+                pd.DataFrame(),
+                0.0,
+            )
+
+        # 2. Settle shadow sub-strategy accounts & evaluate scheduled signals at dt close
+        bounded_prices = prices.loc[prices["trade_date"].le(dt)].copy()
+        bounded_frames: dict[str, pd.DataFrame] = {"etf_market_daily": bounded_prices}
+        for name, frame in optional_frames.items():
+            if "trade_date" in frame.columns:
+                bounded_frames[name] = frame.loc[
+                    pd.to_datetime(frame["trade_date"]).le(dt)
+                ].copy()
+            else:
+                bounded_frames[name] = frame.copy()
+
+        day_sub_targets: dict[tuple[str, str], dict[str, float]] = {}
+        for spec in policy.strategy_weights:
+            key = (spec.strategy_id, spec.version)
+            strat_fn, runtime = sub_runtimes[key]
+            sub_acc = sub_accounts[key]
+            sub_acc.on_session_start()
+            if corporate_actions is not None:
+                sub_acc.apply_corporate_actions(dt, corporate_actions)
+            if idx > 0:
+                sub_nav_open = float(sub_acc.cash or 0.0) + sum(
+                    float(sh) * float(open_prices.get(c, close_prices.get(c, 0.0)))
+                    for c, sh in sub_acc.holdings.items()
+                )
+                sub_exec = execute_rebalance(
+                    run_id=f"{run_id}_{spec.strategy_id}",
+                    strategy_id=spec.strategy_id,
+                    strategy_version=spec.version,
+                    intent_id=f"{spec.strategy_id}_{dt.date().isoformat()}",
+                    trade_date=dt,
+                    current_prices=open_prices or close_prices,
+                    execution_bars=day_bars,
+                    target_weights=_target_df_to_weights(sub_pending_targets[key]),
+                    current_holdings=sub_acc.holdings,
+                    cash=float(sub_acc.cash or 0.0),
+                    nav=sub_nav_open,
+                    scenario=exec_scenario,
+                    instrument_master=instruments,
+                    locked_shares=sub_acc.locked_shares,
+                )
+                sub_acc.apply_execution(
+                    sub_exec.records,
+                    sub_exec.cash_after,
+                    sub_exec.holdings_after,
+                    instrument_master=instruments,
+                )
+                sub_acc.close_day(
+                    dt,
+                    close_prices,
+                    _target_df_to_weights(sub_pending_targets[key]),
+                    sub_exec.records,
+                    sub_exec.total_fees,
+                )
+            else:
+                sub_acc.close_day(
+                    dt,
+                    close_prices,
+                    _target_df_to_weights(sub_pending_targets[key]),
+                    pd.DataFrame(),
+                    0.0,
+                )
+
+            scheduled = _should_rebalance(runtime, dt, sub_last_rebalance[key], calendar=calendar)
+            if scheduled:
+                sub_last_rebalance[key] = dt
+                cutoff = (dt.tz_localize("Asia/Shanghai") + pd.Timedelta(hours=16)).to_pydatetime()
+                next_dt = trade_dates[idx + 1] if idx + 1 < len(trade_dates) else dt
+                effective_from = (
+                    next_dt.tz_localize("Asia/Shanghai") + pd.Timedelta(hours=9, minutes=30)
+                ).to_pydatetime()
+                context = DecisionContext(
+                    run_id=f"{run_id}_{spec.strategy_id}",
+                    as_of_date=dt.date(),
+                    known_cutoff=cutoff,
+                    decision_at=cutoff,
+                    effective_from=effective_from,
+                    mode="backtest",
+                    data_snapshot_id=run_id,
+                )
+                uni_id, uni_frame = sub_universes[key]
+                sub_frames = dict(bounded_frames)
+                if uni_frame is not None:
+                    sub_frames["universe_membership"] = uni_frame
+                data_view = StrategyDataView(
+                    bounded_prices,
+                    instruments,
+                    dt,
+                    pd.Timestamp(cutoff),
+                    _dataset_frames=sub_frames,
+                    universe_id=uni_id,
+                    price_mode=sub_price_modes[key],
+                )
+                p_state = sub_acc.state_view(dt, close_prices)
+                res = _evaluate_strategy(
+                    strat_fn,
+                    StrategyRequest(
+                        runtime=runtime,
+                        context=context,
+                        data=data_view,
+                        trigger="schedule",
+                        portfolio_state=p_state,
+                    ),
+                )
+                if res.status == "READY":
+                    w_map: dict[str, float] = {}
+                    if res.intents is not None and not res.intents.empty:
+                        for item in res.intents.itertuples(index=False):
+                            c = str(getattr(item, "security_code"))
+                            w = float(getattr(item, "target_weight")) * float(
+                                getattr(item, "exposure_multiplier", 1.0)
+                            )
+                            if w > 0:
+                                w_map[c] = w_map.get(c, 0.0) + w
+                    sub_last_weights[key] = w_map
+                    sub_pending_targets[key] = (
+                        pd.DataFrame(
+                            [
+                                {
+                                    "trade_date": dt,
+                                    "security_code": c,
+                                    "target_weight": w,
+                                    "exposure_multiplier": 1.0,
+                                }
+                                for c, w in sorted(w_map.items())
+                            ]
+                        )
+                        if w_map
+                        else pd.DataFrame(
+                            columns=[
+                                "trade_date",
+                                "security_code",
+                                "target_weight",
+                                "exposure_multiplier",
+                            ]
+                        )
+                    )
+                # NO_REBALANCE / NO_SIGNAL / EMPTY_SIGNAL hold last target weights
+                # (never implicitly liquidate).
+            day_sub_targets[key] = sub_last_weights[key]
+
+        agg = allocator.aggregate(day_sub_targets, instrument_master=instruments)
+        for code, weight in sorted(agg.target_weights.items()):
+            target_records.append(
+                {
+                    "trade_date": dt,
+                    "security_code": code,
+                    "target_weight": float(weight),
+                    "exposure_multiplier": 1.0,
+                    "raw_weight": float(agg.raw_weights.get(code, 0.0)),
+                    "status": agg.status,
+                }
+            )
+        for b in agg.breaches:
+            breach_records.append(
+                {
+                    "trade_date": dt,
+                    "rule_id": b.rule_id,
+                    "scope": b.scope,
+                    "observed_weight": float(b.observed_weight),
+                    "limit_weight": float(b.limit_weight),
+                    "action": b.action,
+                }
+            )
+        if agg.status in {"READY", "CAPPED"}:
+            pending_target = (
+                pd.DataFrame(
+                    [
+                        {
+                            "trade_date": dt,
+                            "security_code": code,
+                            "target_weight": float(weight),
+                            "exposure_multiplier": 1.0,
+                        }
+                        for code, weight in sorted(agg.target_weights.items())
+                    ]
+                )
+                if agg.target_weights
+                else pd.DataFrame(
+                    columns=["trade_date", "security_code", "target_weight", "exposure_multiplier"]
+                )
+            )
+
+    run_dir = Path(output_root) / run_id
+    if run_dir.exists():
+        raise FileExistsError(f"portfolio backtest run directory already exists: {run_dir}")
+    run_dir.mkdir(parents=True, exist_ok=False)
+
+    target_df = (
+        pd.DataFrame(target_records)
+        if target_records
+        else pd.DataFrame(
+            columns=[
+                "trade_date",
+                "security_code",
+                "target_weight",
+                "exposure_multiplier",
+                "raw_weight",
+                "status",
+            ]
+        )
+    )
+    breach_df = (
+        pd.DataFrame(breach_records)
+        if breach_records
+        else pd.DataFrame(
+            columns=["trade_date", "rule_id", "scope", "observed_weight", "limit_weight", "action"]
+        )
+    )
+    exec_df = pd.concat(exec_frames, ignore_index=True) if exec_frames else pd.DataFrame()
+    holdings_df = account.holdings_frame()
+    cash_df = account.cash_frame()
+    pnl_df = account.daily_pnl()
+    if not pnl_df.empty:
+        assert_accounting_invariants(pnl_df)
+
+    target_df.to_parquet(run_dir / "portfolio_target.parquet", index=False)
+    breach_df.to_parquet(run_dir / "risk_breaches.parquet", index=False)
+    exec_df.to_parquet(run_dir / "execution.parquet", index=False)
+    holdings_df.to_parquet(run_dir / "holdings.parquet", index=False)
+    cash_df.to_parquet(run_dir / "cash.parquet", index=False)
+    pnl_df.to_parquet(run_dir / "daily_portfolio_pnl.parquet", index=False)
+
+    final_nav = float(pnl_df["nav"].iloc[-1]) if not pnl_df.empty else initial_capital
+    net_fees = (
+        float(pd.to_numeric(cash_df["fees"], errors="coerce").fillna(0.0).sum())
+        if not cash_df.empty and "fees" in cash_df.columns
+        else 0.0
+    )
+    weighted_independent_fees = 0.0
+    for spec in policy.strategy_weights:
+        sub_cash = sub_accounts[(spec.strategy_id, spec.version)].cash_frame()
+        if not sub_cash.empty and "fees" in sub_cash.columns:
+            weighted_independent_fees += spec.weight * float(
+                pd.to_numeric(sub_cash["fees"], errors="coerce").fillna(0.0).sum()
+            )
+
+    result_payload: dict[str, Any] = {
+        "schema_version": "portfolio_backtest_result/1.0",
+        "run_id": run_id,
+        "portfolio_id": policy.portfolio_id,
+        "policy_sha256": _sha256_file(policy_path),
+        "price_basis": resolved_basis,
+        "start_date": start_str,
+        "end_date": end_str,
+        "trading_days": len(trade_dates),
+        "initial_capital": initial_capital,
+        "final_nav": round(final_nav, 4),
+        "total_return": round(final_nav / initial_capital - 1.0, 6),
+        "net_fees": round(net_fees, 4),
+        "weighted_independent_fees": round(weighted_independent_fees, 4),
+        "fee_savings": round(weighted_independent_fees - net_fees, 4),
+        "breach_count": len(breach_records),
+        "status": "PASS",
+    }
+    (run_dir / "result.json").write_text(
+        json.dumps(result_payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    (run_dir / "report.md").write_text(
+        f"# Portfolio Backtest Report: {policy.portfolio_id}\n\n"
+        f"- Run ID: `{run_id}`\n"
+        f"- Window: `{start_str}` to `{end_str}` ({len(trade_dates)} trading days)\n"
+        f"- Price Basis: `{resolved_basis}`\n"
+        f"- Final NAV: `{result_payload['final_nav']}` "
+        f"(Total Return: `{result_payload['total_return']:.2%}`)\n"
+        f"- Net Execution Fees: `{result_payload['net_fees']}` vs "
+        f"Weighted Independent Fees: `{result_payload['weighted_independent_fees']}` "
+        f"(Fee Savings: `{result_payload['fee_savings']}`)\n"
+        f"- Risk Breaches Recorded: `{len(breach_records)}`\n",
+        encoding="utf-8",
+    )
+    files_manifest = {
+        f.name: _sha256_file(f)
+        for f in sorted(run_dir.iterdir())
+        if f.is_file() and f.name != "manifest.json"
+    }
+    (run_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "portfolio_backtest_manifest/1.0",
+                "run_id": run_id,
+                "portfolio_id": policy.portfolio_id,
+                "files": files_manifest,
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return {**result_payload, "run_dir": str(run_dir)}

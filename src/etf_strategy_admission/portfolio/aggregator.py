@@ -87,6 +87,7 @@ class PortfolioAggregationResult:
     cash_weight: float
     attribution_by_code: Mapping[str, Mapping[str, float]]
     breaches: tuple[RiskBreachRecord, ...] = field(default_factory=tuple)
+    post_cap_attribution_by_code: Mapping[str, Mapping[str, float]] = field(default_factory=dict)
 
 
 def load_portfolio_policy(path: str | Path) -> PortfolioPolicy:
@@ -267,6 +268,13 @@ class PortfolioAllocator:
             )
 
         cleaned = {code: w for code, w in weights.items() if w > 1e-12}
+        post_cap_attribution: dict[str, dict[str, float]] = {}
+        for code, target_w in cleaned.items():
+            raw_w = raw_weights.get(code, 0.0)
+            ratio = (target_w / raw_w) if raw_w > 1e-12 else 0.0
+            post_cap_attribution[code] = {
+                label: contrib * ratio for label, contrib in attribution.get(code, {}).items()
+            }
         cash_weight = max(0.0, 1.0 - sum(cleaned.values()))
         return PortfolioAggregationResult(
             portfolio_id=self.policy.portfolio_id,
@@ -276,6 +284,7 @@ class PortfolioAllocator:
             cash_weight=cash_weight,
             attribution_by_code=attribution,
             breaches=tuple(breaches),
+            post_cap_attribution_by_code=post_cap_attribution,
         )
 
     def execute_net_rebalance(

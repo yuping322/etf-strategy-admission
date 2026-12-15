@@ -106,8 +106,13 @@ def premium_discount_board(
     nav_column: str = "nav",
 ) -> pd.DataFrame:
     """Summarize ETF market price premium/discount to NAV or IOPV."""
+    effective_close = (
+        "raw_close"
+        if close_column == "close" and "raw_close" in frame.columns
+        else close_column
+    )
     reference_column = nav_column if nav_column in frame.columns else "iopv"
-    required = {code_column, date_column, close_column, reference_column}
+    required = {code_column, date_column, effective_close, reference_column}
     if not required.issubset(frame.columns):
         return pd.DataFrame(
             [
@@ -124,7 +129,7 @@ def premium_discount_board(
         )
     data = frame.copy()
     data["premium_discount"] = (
-        pd.to_numeric(data[close_column], errors="coerce")
+        pd.to_numeric(data[effective_close], errors="coerce")
         / pd.to_numeric(data[reference_column], errors="coerce")
         - 1.0
     )

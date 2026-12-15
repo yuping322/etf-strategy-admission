@@ -16,6 +16,9 @@ RELEASE_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PYTHON="$RELEASE_ROOT/venv/bin/python"
 CLI="$RELEASE_ROOT/venv/bin/etf-admission"
 CONFIG="$RELEASE_ROOT/source/config/daily_paper.yaml"
+export ETF_XSHG_CALENDAR_OVERRIDES="${ETF_XSHG_CALENDAR_OVERRIDES:-$RELEASE_ROOT/source/config/xshg_calendar_overrides.yaml}"
+UNIVERSE_CONFIG="${ETF_ADMISSION_UNIVERSE_CONFIG:-$RELEASE_ROOT/source/config/universe_memberships.yaml}"
+INSTRUMENT_CATALOG="${ETF_ADMISSION_INSTRUMENT_CATALOG:-$RELEASE_ROOT/source/config/instrument_catalog.yaml}"
 STATE_ROOT="${ETF_ADMISSION_STATE_ROOT:-/Users/yuping/.etf-strategy-admission/state-v4}"
 REPORT_ROOT="${ETF_ADMISSION_REPORT_ROOT:-/Users/yuping/.etf-strategy-admission/reports}"
 ALERT_DIR="$STATE_ROOT/alerts"
@@ -99,9 +102,12 @@ if [ "${ETF_ADMISSION_FETCH_DAILY:-1}" = "1" ]; then
   fetch_code=1
   while [ "$attempt" -le "$update_attempts" ]; do
     set +e
+    update_extra_args=()
+    [ -f "$UNIVERSE_CONFIG" ] && update_extra_args+=(--universe-config "$UNIVERSE_CONFIG")
+    [ -f "$INSTRUMENT_CATALOG" ] && update_extra_args+=(--catalog "$INSTRUMENT_CATALOG")
     "$PYTHON" "$RELEASE_ROOT/source/scripts/update_tencent_etf_bundle.py" \
       --previous "$ACTIVE_BUNDLE" --output-root "$BUNDLE_ROOT" \
-      --target-date "$(date +%F)" --pointer "$BUNDLE_POINTER"
+      --target-date "$(date +%F)" --pointer "$BUNDLE_POINTER" "${update_extra_args[@]}"
     fetch_code=$?
     set -e
     [ "$fetch_code" -eq 0 ] && break

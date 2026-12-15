@@ -14,6 +14,7 @@ def test_repository_source_config_is_credential_free() -> None:
         "tencent_fqkline",
         "eastmoney_kline",
         "eastmoney_nav",
+        "eastmoney_corporate_actions",
         "purchased_export",
     }
 

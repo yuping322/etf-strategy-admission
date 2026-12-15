@@ -29,6 +29,7 @@ class TargetWeightAccount:
     locked_shares: dict[str, float] = field(default_factory=dict)
     peak_nav: float | None = None
     session_dividends: float = 0.0
+    session_start_cash: float | None = None
 
     def __post_init__(self) -> None:
         if self.cash is None:
@@ -37,6 +38,8 @@ class TargetWeightAccount:
             self.previous_nav = self.capital_base
         if self.previous_cash is None:
             self.previous_cash = float(self.cash)
+        if self.session_start_cash is None:
+            self.session_start_cash = float(self.previous_cash)
         if self.peak_nav is None:
             self.peak_nav = float(self.previous_nav)
 
@@ -44,6 +47,7 @@ class TargetWeightAccount:
         """Clear intraday T+1 share locks and dividend accumulators on new session."""
         self.locked_shares.clear()
         self.session_dividends = 0.0
+        self.session_start_cash = float(self.cash or 0.0)
 
     def apply_corporate_actions(
         self,
@@ -318,12 +322,18 @@ class TargetWeightAccount:
         if usage > 1.000000001:
             raise ValueError("capital usage exceeds one")
         self.rows.append(row)
+        start_cash = float(
+            self.session_start_cash
+            if self.session_start_cash is not None
+            else (self.previous_cash or 0.0)
+        )
         self.cash_rows.append(
             {
                 "trade_date": trade_date,
                 "cash": float(self.cash or 0.0),
-                "cash_before_execution": float(self.previous_cash or 0.0),
-                "cash_change": float(self.cash or 0.0) - float(self.previous_cash or 0.0),
+                "session_start_cash": start_cash,
+                "cash_before_execution": start_cash + float(self.session_dividends),
+                "cash_change": float(self.cash or 0.0) - start_cash,
                 "fees": fees,
                 "dividends": float(self.session_dividends),
                 "other_cash_flow": 0.0,
@@ -336,6 +346,7 @@ class TargetWeightAccount:
         self.session_dividends = 0.0
         self.previous_nav = nav
         self.previous_cash = float(self.cash or 0.0)
+        self.session_start_cash = float(self.cash or 0.0)
         return row
 
     def daily_pnl(self) -> pd.DataFrame:

@@ -14,6 +14,8 @@ from etf_strategy_admission.strategy_api import (
 
 def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     signal = request.runtime.signal_config
+    if signal.get("implementation") == "epo_simple_v1" or signal.get("epo_method") == "simple":
+        return generate_simple_epo_intent(request)
     if signal.get("implementation") == "jk2bt_epo_v1":
         return generate_jk2bt_intent(request)
     lookback = int(signal.get("lookback_days", 60))
@@ -140,6 +142,142 @@ def epo_anchored_weights(
     if total <= 0:
         return {name: float(weight) for name, weight in zip(names, anchor, strict=True)}
     return {name: float(weight / total) for name, weight in zip(names, raw, strict=True)}
+
+
+def generate_simple_epo_intent(request: StrategyRequest) -> IntentBuildResult:
+    """Pure shrinkage EPO over all eligible ETFs without momentum pre-filtering."""
+    signal = request.runtime.signal_config
+    covariance_window = max(10, int(signal.get("covariance_window", 250)))
+    shrinkage = float(signal.get("epo_shrinkage", 0.6))
+    lambda_ = float(signal.get("epo_lambda", 10.0))
+    signal_mode = str(signal.get("epo_signal", "inverse_variance")).strip().lower()
+    min_listing_days = max(0, int(signal.get("min_listing_days", 30)))
+    min_valid_cov_days = max(10, int(signal.get("min_valid_cov_days", 60)))
+
+    universe = request.data.universe()
+    if universe.empty:
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=pd.DataFrame(),
+            status="NO_REBALANCE",
+            reason_codes=("EMPTY_UNIVERSE",),
+        )
+    as_of = pd.Timestamp(request.context.as_of_date)
+    eligible_meta: dict[str, pd.Series] = {}
+    for _, meta in universe.iterrows():
+        code = str(meta["security_code"])
+        listing_raw = meta.get("listing_date")
+        if listing_raw is not None and pd.notna(listing_raw):
+            listing_dt = pd.Timestamp(listing_raw)
+            if (as_of - listing_dt).days < min_listing_days:
+                continue
+        eligible_meta[code] = meta
+    if len(eligible_meta) < 2:
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=pd.DataFrame(),
+            status="NO_REBALANCE",
+            reason_codes=("INSUFFICIENT_LISTED_CANDIDATES",),
+        )
+
+    prices = request.data.history(sorted(eligible_meta), fields=["close"])
+    if prices.empty:
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=pd.DataFrame(),
+            status="NO_REBALANCE",
+            reason_codes=("NO_PRICE_HISTORY",),
+        )
+    close = prices.pivot(index="trade_date", columns="security_code", values="close").sort_index()
+    window = close.tail(covariance_window + 1)
+    valid_codes = [
+        str(col)
+        for col in window.columns
+        if str(col) in eligible_meta and int(window[col].dropna().shape[0]) >= min_valid_cov_days
+    ]
+    if len(valid_codes) < 2:
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=pd.DataFrame(),
+            status="NO_REBALANCE",
+            reason_codes=("EPO_COVARIANCE_HISTORY_INSUFFICIENT",),
+        )
+    returns = window[valid_codes].pct_change().dropna(how="any")
+    if len(returns) < 10:
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=pd.DataFrame(),
+            status="NO_REBALANCE",
+            reason_codes=("EPO_ALIGNED_RETURNS_INSUFFICIENT",),
+        )
+    weights = epo_simple_weights(
+        returns,
+        shrinkage=shrinkage,
+        lambda_=lambda_,
+        signal_mode=signal_mode,
+    )
+    weights = cap_weights(weights, request.runtime.max_single_etf_weight)
+    rows: list[dict[str, object]] = []
+    for code, weight in sorted(weights.items()):
+        if weight <= 1e-6:
+            continue
+        meta = eligible_meta[code]
+        rows.append(
+            {
+                "security_code": code,
+                "sleeve": meta["sleeve"],
+                "tracking_index_id": meta["tracking_index_id"],
+                "clone_group_id": meta["clone_group_id"],
+                "score_raw": float(weight),
+                "target_weight": float(weight),
+            }
+        )
+    frame = pd.DataFrame(rows)
+    return make_target_portfolio(
+        request,
+        frame,
+        observations=frame,
+        rebalance_reason="epo_simple_250d",
+    )
+
+
+def epo_simple_weights(
+    returns: pd.DataFrame,
+    *,
+    shrinkage: float = 0.6,
+    lambda_: float = 10.0,
+    signal_mode: str = "inverse_variance",
+) -> dict[str, float]:
+    """Simple shrinkage EPO weights with NaN correlation guard."""
+    if lambda_ <= 0 or not 0 <= shrinkage <= 1:
+        raise ValueError("invalid EPO lambda or shrinkage")
+    clean = returns.astype(float).replace([np.inf, -np.inf], np.nan).dropna(how="any")
+    cols = [str(c) for c in clean.columns]
+    if not cols:
+        return {}
+    if len(cols) == 1:
+        return {cols[0]: 1.0}
+    if len(clean) < 10:
+        return {c: 1.0 / len(cols) for c in cols}
+    var = np.clip(clean.var(ddof=1).to_numpy(dtype=float), 1e-12, None)
+    std = np.sqrt(var)
+    corr = np.nan_to_num(clean.corr().to_numpy(dtype=float), nan=0.0)
+    np.fill_diagonal(corr, 1.0)
+    shrunk_corr = (1.0 - shrinkage) * corr + shrinkage * np.eye(len(cols))
+    cov_tilde = np.outer(std, std) * shrunk_corr
+    inv_cov = np.linalg.pinv(cov_tilde, rcond=1e-10)
+    inv_var = (1.0 / var) / np.sum(1.0 / var)
+    sig = clean.mean().to_numpy(dtype=float) if signal_mode == "mean" else inv_var
+    raw = np.clip((1.0 / lambda_) * (inv_cov @ sig), 0.0, None)
+    if float(np.sum(raw)) <= 1e-12:
+        raw = inv_var
+    raw = raw / np.sum(raw)
+    return {c: float(v) for c, v in zip(cols, raw, strict=True) if float(v) > 1e-6}
 
 
 def get_rank(

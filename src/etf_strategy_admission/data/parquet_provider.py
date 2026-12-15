@@ -37,6 +37,10 @@ class ParquetETFProvider:
         validate_instrument_master(self._instruments)
         validate_price_panel(self._prices)
 
+    @property
+    def price_basis(self) -> str:
+        return str(self._manifest_receipt.get("price_basis", "") or "qfq_legacy")
+
     def instrument_master(self) -> pd.DataFrame:
         return self._instruments.copy()
 
@@ -58,6 +62,7 @@ class ParquetETFProvider:
             "regime_daily": "regime_daily",
             "industry_membership": "industry_membership",
             "cross_border_calendar": "cross_border_calendar",
+            "corporate_actions": "corporate_actions",
         }
         stem = paths.get(logical_name)
         if stem is None:
@@ -66,8 +71,18 @@ class ParquetETFProvider:
         if not _exists(path):
             return None
         frame = _read_table(path)
+        if logical_name == "corporate_actions" and self.price_basis == "qfq_legacy":
+            if not frame.empty:
+                raise ValueError(
+                    "qfq_legacy_conflicts_with_corporate_actions: refusing to load "
+                    "non-empty corporate_actions on a qfq_legacy bundle"
+                )
+            return None
         if "trade_date" in frame.columns:
             dates = pd.to_datetime(frame["trade_date"], errors="coerce")
+            frame = frame.loc[dates.between(pd.Timestamp(start), pd.Timestamp(end))].copy()
+        elif "ex_date" in frame.columns:
+            dates = pd.to_datetime(frame["ex_date"], errors="coerce")
             frame = frame.loc[dates.between(pd.Timestamp(start), pd.Timestamp(end))].copy()
         return frame
 

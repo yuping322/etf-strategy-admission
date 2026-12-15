@@ -2,6 +2,24 @@
 
 更新时间：2026-12-14。
 
+## Batch 32：v2 框架封版收口 + 红队修复 + 6 个新策略/Profile 合入（完成并验证）
+
+已基于 `0b37d98` 完整落地 Batch 32 封版技术设计文档全部改造项、代码审查全部 P0/P1 修复及 6 个实测入选策略（**零修改**既有 `strategies/etf_momentum_return/`、`config/personal_forward.yaml`、`analysis_v2_etf_pool` 与生产 release pointer）：
+- **Step 0（发布与运行期底座修复）**：`tools/release_integrity.py` 修正 `source/config` 与 `config` 路径探测并新增 `config_digests` 专项校验（覆盖 `xshg_calendar_overrides.yaml`、`period_spec.yaml`、`source_locks.yaml`、`instrument_catalog.yaml`、`portfolio_policy.yaml`）；`tools/build_daily_release.sh` 纳入 `tools/notify_webhook.py` 与一键构建/刷锁脚本 `tools/refresh_strategy_wheels.sh` 并将配置摘要持久化至 `release_manifest.json`；`run_daily_paper_cron.sh`、`run_personal_forward_cron.sh` 及 `cli.py` 显式导出/绑定 `ETF_XSHG_CALENDAR_OVERRIDES`。
+- **WP1（标的元数据配置化 + 增量冷启动 + 多源容灾 + 多指数支持）**：`config/instrument_catalog.yaml` 升级为完整 `instrument_catalog/1.0` 并扩展至 24 只 ETF（保留原 7 只不变，新增 17 只 ETF 补齐 `settlement_cycle`/`product_type`/`cross_border`/`cash_equivalent`/`listing_date`/`tracking_index`）；`config/universe_memberships.yaml` 保留原 7 池不动并新增 7 个策略专属池；`scripts/{fetch,update}_tencent_etf_bundle.py` 补齐 `--catalog` 别名、`--backfill-start` CLI 参数、v2 `instrument_master` 列同步、权威 `fetch_corporate_actions` 接入、同尺度 `prev_close` 连续性锚定，以及多指数 `index_market_daily.parquet`（含 `000300.XSHG` 与 `000001.XSHG`）。
+- **WP2（双轨复权 + 权威分红拆分闭环）**：新增 `eastmoney_corporate_actions` 数据源登记（`config/data_sources.yaml`）与 `corporate_actions/1.0` 目录登记（`config/data_catalog.yaml`）；`TargetWeightAccount` 账本以 `session_start_cash` 彻底消除“同日分红+交易”在 `cash_before_execution` 的双算，并修复拆股后大于 `lot_size` 的零股全清逻辑；`StrategyDataView` 严检 `adj_factor` 有限正值且在 `runner.py` / `daily_paper.py` / `portfolio/backtest.py` 为 `etf_premium_discount` 显式切 `price_mode="raw"`；`tracking_error_board` 使用复权价 `close * adj_factor` 算收益；`bundle.py` 与 `ParquetETFProvider` 双层阻断 `qfq_legacy` / `qfq` 与 `corporate_actions` 并存防双算。
+- **WP3（多策略组合主链 + 组合级回测与独立报告页）**：`PortfolioAllocator` 输出裁剪后归因 `post_cap_attribution_by_code`；`daily_paper.py` 返回组合 `settlement_artifact_path` 与结算指标并由 `daily_report.py` 在 `portfolio_id=<id>.html` 渲染结算持仓/成交/盈亏及 `manifest.json` 哈希；`portfolio/backtest.py` 补齐子策略 `universe_memberships_path` 隔离与 `NO_REBALANCE`/`EMPTY_SIGNAL` 保持前权重语义；`tools/run_personal_forward_cron.sh` 仅对与 `$EVIDENCE_SET` 匹配的策略传递 `--technical-evidence-set`。
+- **WP4（多通道告警 + 全链路 Cron 兜底）**：零依赖 `tools/notify_webhook.py` 默认支持钉钉（`dingding`，含可选 HMAC-SHA256 加签），兼容 `feishu`/`wecom`/`telegram`/`generic_json`，支持 `--webhook`、`--log-file`、`--tail-lines`、脱敏与日历覆盖不足 60 天预警；`tools/run_personal_forward_cron.sh` 接入统一 `EXIT` trap 与组合定期复评。
+- **策略引擎前置能力 & 6 个入选策略合入**：
+  - `runner.py` 仅在 `scheduled and result is not None and result.status == "READY"` 时调用 `execute_rebalance`/`apply_execution`，`NO_REBALANCE` 保持持仓自然漂移零手续费；
+  - `forward.py` 在 `rebuild_forward_state()` 中零侵入回放既有 `paper_session/4.0` 产物重建 `holding_sessions`、`avg_costs`、`peak_prices`、`peak_nav`（不改历史 session hash、不破坏旧 `state_v3.json` 缓存兼容），并接入 `daily_paper.py` 的 `PortfolioStateView` 与 `NO_REBALANCE_HOLD` 结算；
+  - 新增 4 个正式策略 Bundle：`strategies/etf_fixed_income_plus/`（`fixed_income_static_v1`、`vol_balance_etf_v1`）、`strategies/etf_all_weather_es/`（`es4_monthly_cap60_v1`、`es4_monthly_uncap_v1`）、`strategies/etf_multi_sleeve_macd/`（`macd_monthly_v1`）、`strategies/etf_contrarian_fear_greed/`（`fear_greed_daily_v1`）；
+  - 扩展 2 个既有策略 Bundle（完全向后兼容既有 `jk2bt_v1`/`fixture_v1`）：`strategies/etf_epo_lowcorr/` 新增 `epo_250d_pure`，`strategies/etf_momentum_r2/` 新增 `core4_wls_v1`（`R2_WEIGHT_ABOVE_0_5_JK2BT_V1` 收敛至 `jk2bt_v1`）；
+  - 刷新 12 策略 `dependency/strategy_registry.lock.yaml` 与 `dependency/strategy_wheels.lock.yaml`（`etf_momentum_return/v2` 在 registry lock 中全部 SHA-256 零变化）。
+- **文档与治理同步**：新增 `ADR-017`、`ADR-018` 及 `schema/{instrument_catalog,corporate_actions,portfolio_policy}.schema.md`，同步更新 `schema/{dataset_readiness,forward_session}.schema.md`。
+
+新增 `tests/unit/test_v2_p0_closure.py`（15 项）、`tests/unit/test_v2_batch32_design_closure.py`（8 项）、`tests/unit/test_batch32_hardening_regressions.py`（9 项）与 `tests/unit/test_six_new_strategies.py`（6 项），全量质量门禁（`pytest`、`ruff check`、`mypy`、`bash -n`、`release_integrity.py digests`、`validate-card`、`registry-verify`、`strategy-wheel-verify`、`uv lock --check`）全部 PASS。
+
 ## Batch 31：v2 红队二/三轮深度加固（代码与单测合入完成）
 
 已基于 `1d95cb4` 合入 `etf_strategy_admission_redteam_r2_r3_on_1d95cb4.patch`（涵盖 `accounting/target_weight.py`、`cli.py`、`daily_paper.py`、`data/{bundle,contracts,trading_calendar,views,fetchers/failover}.py`、`decision/upstream_adapter.py`、`execution/simulator.py`、`forward.py`、`lifecycle.py`、`paper_book.py`、`portfolio/aggregator.py`、`review/metrics.py`、`runner.py`、`tools/release_integrity.py` 及 2 个拉取脚本，并新增 `test_v2_redteam_hardening.py` 与 `test_v2_redteam_round3.py`），全量单元测试通过，未变更既有已冻结策略参数或生产 release pointer。

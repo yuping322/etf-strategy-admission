@@ -3,7 +3,8 @@ set -euo pipefail
 
 # Unattended personal-paper controller. It never asks for a human approval;
 # every decision is generated from immutable technical evidence. Any missing,
-# stale or inconsistent input fails closed and emits an alert artifact.
+# stale or inconsistent input fails closed, emits an alert artifact, and
+# pushes an optional webhook notification (default: DingTalk).
 export TZ=Asia/Shanghai
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PYTHONDONTWRITEBYTECODE=1
@@ -19,10 +20,18 @@ source "$ENV_FILE"
 RELEASE_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PYTHON="$RELEASE_ROOT/venv/bin/python"
 CLI="$RELEASE_ROOT/venv/bin/etf-admission"
+NOTIFY_SCRIPT="$RELEASE_ROOT/source/tools/notify_webhook.py"
 CONFIG="$RELEASE_ROOT/source/config/personal_forward.yaml"
+if [ -n "${ETF_ADMISSION_PAPER_CONFIG:-}" ]; then
+  CONFIG="$ETF_ADMISSION_PAPER_CONFIG"
+fi
+export ETF_XSHG_CALENDAR_OVERRIDES="${ETF_XSHG_CALENDAR_OVERRIDES:-$RELEASE_ROOT/source/config/xshg_calendar_overrides.yaml}"
 SOURCE_CONFIG="$RELEASE_ROOT/source/config/data_sources.yaml"
+UNIVERSE_CONFIG="$RELEASE_ROOT/source/config/universe_memberships.yaml"
+CATALOG_CONFIG="$RELEASE_ROOT/source/config/instrument_catalog.yaml"
 STATE_ROOT="${ETF_ADMISSION_PERSONAL_STATE_ROOT:-/Users/yuping/.etf-strategy-admission/personal-state-v4}"
 REPORT_ROOT="${ETF_ADMISSION_PERSONAL_REPORT_ROOT:-/Users/yuping/.etf-strategy-admission/personal-reports-v4}"
+CRON_LOG="${ETF_ADMISSION_CRON_LOG:-$STATE_ROOT/logs/cron.log}"
 ALERT_DIR="$STATE_ROOT/alerts"
 LOCK_DIR="$STATE_ROOT/personal-forward.lock"
 TECHNICAL_ROOT="${ETF_ADMISSION_TECHNICAL_EVIDENCE_ROOT:-/Users/yuping/.etf-strategy-admission/personal-evidence}"
@@ -37,13 +46,80 @@ if [ -z "$PREVIOUS_BUNDLE" ] && [ -f "$BUNDLE_POINTER" ]; then
   PREVIOUS_BUNDLE="$(sed -n '1p' "$BUNDLE_POINTER")"
 fi
 
-alert() {
-  reason="$1"
-  code="$2"
-  printf '{"status":"AUTOMATED_FORWARD_BLOCKED","reason":"%s","exit_code":%s,"at":"%s"}\n' \
-    "$reason" "$code" "$(date -Iseconds)" > "$ALERT_DIR/$(date +%Y-%m-%dT%H%M%S)-personal-forward.json"
+ALERT_SENT=0
+STAGE="init"
+PREP_OUTPUT=""
+LOCK_ACQUIRED=0
+
+notify_webhook() {
+  local has_url="${ETF_ADMISSION_WEBHOOK_URL:-${ETF_ADMISSION_DINGTALK_WEBHOOK:-}}"
+  if [ -n "$has_url" ] && [ -x "$PYTHON" ] && [ -f "$NOTIFY_SCRIPT" ]; then
+    "$PYTHON" "$NOTIFY_SCRIPT" --best-effort "$@" || true
+  fi
 }
 
+ping_heartbeat() {
+  local outcome="$1"
+  if [ -z "${ETF_ADMISSION_HEARTBEAT_URL:-}" ]; then
+    return 0
+  fi
+  if [ "$outcome" = "fail" ]; then
+    curl --max-time 10 -fsS "${ETF_ADMISSION_HEARTBEAT_URL%/}/fail" >/dev/null 2>&1 || true
+  else
+    curl --max-time 10 -fsS "$ETF_ADMISSION_HEARTBEAT_URL" >/dev/null 2>&1 || true
+  fi
+}
+
+alert() {
+  local reason="$1"
+  local code="$2"
+  local ts
+  ts="$(date -Iseconds)"
+  local alert_file="$ALERT_DIR/$(date +%Y-%m-%dT%H%M%S)-personal-forward.json"
+  if [ -x "$PYTHON" ]; then
+    "$PYTHON" - "$reason" "$code" "$ts" "$STAGE" "$alert_file" <<'PY' || true
+import json, sys
+payload = {
+    "status": "AUTOMATED_FORWARD_BLOCKED",
+    "reason": sys.argv[1],
+    "exit_code": int(sys.argv[2]) if sys.argv[2].isdigit() else sys.argv[2],
+    "stage": sys.argv[4],
+    "at": sys.argv[3],
+}
+with open(sys.argv[5], "w", encoding="utf-8") as fh:
+    json.dump(payload, fh, ensure_ascii=False)
+    fh.write("\n")
+PY
+  else
+    printf '{"status":"AUTOMATED_FORWARD_BLOCKED","reason":"%s","exit_code":%s,"stage":"%s","at":"%s"}\n' \
+      "$reason" "$code" "$STAGE" "$ts" > "$alert_file"
+  fi
+  ALERT_SENT=1
+  local alert_msg
+  alert_msg="$(printf '### ETF 模拟盘告警\n- **阶段**: `%s`\n- **原因**: `%s`\n- **退出码**: `%s`\n- **时间**: `%s`\n- **状态目录**: `%s`' "$STAGE" "$reason" "$code" "$ts" "$STATE_ROOT")"
+  local log_args=()
+  [ -f "$CRON_LOG" ] && log_args+=(--log-file "$CRON_LOG" --tail-lines 20)
+  notify_webhook --level error \
+    --title "[ETF Paper ALERT] ${reason}" \
+    --message "$alert_msg" "${log_args[@]}"
+  ping_heartbeat "fail"
+}
+
+cleanup_and_trap() {
+  local rc=$?
+  set +e
+  if [ "$rc" -ne 0 ] && [ "$ALERT_SENT" -eq 0 ]; then
+    alert "unhandled_exit_at_${STAGE}" "$rc"
+  fi
+  [ -n "$PREP_OUTPUT" ] && rm -f "$PREP_OUTPUT"
+  if [ "$LOCK_ACQUIRED" -eq 1 ]; then
+    /bin/rm -f "$LOCK_DIR/pid"
+    rmdir "$LOCK_DIR" 2>/dev/null || true
+  fi
+}
+trap cleanup_and_trap EXIT INT TERM
+
+STAGE="lock"
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
   if [ -f "$LOCK_DIR/pid" ]; then
     owner="$(sed -n '1p' "$LOCK_DIR/pid")"
@@ -58,13 +134,10 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
     exit 2
   fi
 fi
+LOCK_ACQUIRED=1
 printf '%s\n' "$$" > "$LOCK_DIR/pid"
-cleanup_lock() {
-  /bin/rm -f "$LOCK_DIR/pid"
-  rmdir "$LOCK_DIR" 2>/dev/null || true
-}
-trap cleanup_lock EXIT INT TERM
 
+STAGE="release_integrity"
 if [ ! -x "$PYTHON" ] || [ ! -x "$CLI" ] || [ ! -f "$CONFIG" ] || [ ! -f "$SOURCE_CONFIG" ]; then
   alert "release_runtime_incomplete" 2
   exit 2
@@ -76,11 +149,11 @@ fi
 export ETF_ADMISSION_RELEASE_ID="$(sed -n 's/.*"release_id": "\([^"]*\)".*/\1/p' "$RELEASE_ROOT/release_manifest.json")"
 export ETF_ADMISSION_RELEASE_SHA256="$(sed -n 's/.*"release_sha256": "\([^"]*\)".*/\1/p' "$RELEASE_ROOT/release_manifest.json")"
 
+STAGE="data_source_verify"
 if ! "$CLI" data-source-verify --config "$SOURCE_CONFIG"; then
   alert "data_source_config_invalid" 2
   exit 2
 fi
-
 ANALYSIS_V2_WHEEL="$(find "$RELEASE_ROOT/wheels/core" -maxdepth 1 -type f -name 'analysis_v2-*.whl' -print | sed -n '1p')"
 ANALYSIS_V2_WHEEL_COUNT="$(find "$RELEASE_ROOT/wheels/core" -maxdepth 1 -type f -name 'analysis_v2-*.whl' -print | wc -l | tr -d ' ')"
 if [ -z "$ANALYSIS_V2_WHEEL" ] || [ "$ANALYSIS_V2_WHEEL_COUNT" -ne 1 ]; then
@@ -94,9 +167,14 @@ if ! "$CLI" dependency-verify \
   exit 2
 fi
 
+STAGE="bundle_update"
 source_update_failed=0
 fetch_code=0
-if [ -n "$PREVIOUS_BUNDLE" ] && [ "${ETF_ADMISSION_FETCH_DAILY:-1}" = "1" ]; then
+if [ "${ETF_ADMISSION_FETCH_DAILY:-1}" = "1" ]; then
+  if [ -z "$PREVIOUS_BUNDLE" ] || [ ! -d "$PREVIOUS_BUNDLE" ]; then
+    alert "previous_bundle_missing_for_update" 2
+    exit 2
+  fi
   mkdir -p "$BUNDLE_ROOT"
   update_attempts="${ETF_ADMISSION_UPDATE_ATTEMPTS:-3}"
   case "$update_attempts" in
@@ -106,12 +184,15 @@ if [ -n "$PREVIOUS_BUNDLE" ] && [ "${ETF_ADMISSION_FETCH_DAILY:-1}" = "1" ]; the
   update_delay="${ETF_ADMISSION_UPDATE_RETRY_DELAY_SECONDS:-60}"
   attempt=1
   fetch_code=1
+  update_extra_args=()
+  [ -f "$UNIVERSE_CONFIG" ] && update_extra_args+=(--universe-config "$UNIVERSE_CONFIG")
+  [ -f "$CATALOG_CONFIG" ] && update_extra_args+=(--catalog "$CATALOG_CONFIG")
   while [ "$attempt" -le "$update_attempts" ]; do
     set +e
     "$PYTHON" "$RELEASE_ROOT/source/scripts/update_tencent_etf_bundle.py" \
       --previous "$PREVIOUS_BUNDLE" --output-root "$BUNDLE_ROOT" \
       --target-date "$(date +%F)" --pointer "$BUNDLE_POINTER" \
-      --source-config "$SOURCE_CONFIG"
+      --source-config "$SOURCE_CONFIG" "${update_extra_args[@]}"
     fetch_code=$?
     set -e
     [ "$fetch_code" -eq 0 ] && break
@@ -121,13 +202,12 @@ if [ -n "$PREVIOUS_BUNDLE" ] && [ "${ETF_ADMISSION_FETCH_DAILY:-1}" = "1" ]; the
     attempt=$((attempt + 1))
   done
   if [ "$fetch_code" -ne 0 ]; then
-    # Keep the verified previous bundle and continue through daily-paper-run.
-    # That run writes an immutable DATA_BLOCKED terminal job, allowing the
-    # periodic review to count the outage instead of losing the observation.
     source_update_failed=1
+    echo "personal bundle update failed after $update_attempts attempts; controller will fail closed on the prior bundle" >&2
   fi
 fi
 
+STAGE="bundle_and_registry_verify"
 if [ ! -f "$BUNDLE_POINTER" ]; then
   alert "immutable_bundle_pointer_missing" 2
   exit 2
@@ -154,6 +234,7 @@ if ! "$CLI" registry-verify --project-root "$RELEASE_ROOT/source" \
   exit 2
 fi
 
+STAGE="evidence_prepare"
 for required in "$CANDIDATE_REPORT" "$TRIAL_CENSUS" "$BASELINE_RUN"; do
   if [ -z "$required" ] || [ ! -f "$required" ]; then
     alert "automated_evidence_input_missing" 2
@@ -162,7 +243,6 @@ for required in "$CANDIDATE_REPORT" "$TRIAL_CENSUS" "$BASELINE_RUN"; do
 done
 
 PREP_OUTPUT="$(mktemp)"
-trap 'rm -f "$PREP_OUTPUT"; cleanup_lock' EXIT INT TERM
 if ! "$CLI" golden-forward-prepare \
   --bundle-root "$ACTIVE_BUNDLE" \
   --source-config "$SOURCE_CONFIG" \
@@ -181,6 +261,7 @@ if [ ! -f "$EVIDENCE_SET" ]; then
   exit 2
 fi
 
+STAGE="daily_paper_run"
 set +e
 perl -e 'alarm 1800; exec @ARGV' "$CLI" daily-paper-run \
   --config "$CONFIG" --technical-evidence-set "$EVIDENCE_SET" \
@@ -189,26 +270,115 @@ perl -e 'alarm 1800; exec @ARGV' "$CLI" daily-paper-run \
   --installed-registry
 code=$?
 set -e
+
+STAGE="periodic_review"
 REVIEW_ROOT="$STATE_ROOT/reviews"
-REVIEW_ID="personal_forward_review_$(date +%F)_${ETF_ADMISSION_RELEASE_SHA256:0:12}"
-if [ ! -d "$REVIEW_ROOT/$REVIEW_ID" ]; then
-  set +e
-  "$CLI" forward-periodic-review \
-    --book-root "$STATE_ROOT/paper" \
-    --job-root "$STATE_ROOT/jobs" \
-    --strategy-id etf_momentum_return --version v2 \
-    --output-root "$REVIEW_ROOT" --run-id "$REVIEW_ID" \
-    --technical-evidence-set "$EVIDENCE_SET"
-  review_code=$?
-  set -e
-  if [ "$review_code" -ne 0 ]; then
-    alert "automated_forward_review_failed" "$review_code"
-    code="$review_code"
+ENABLED_STRATEGIES="$($PYTHON -c '
+import sys, yaml
+cfg = yaml.safe_load(open(sys.argv[1], encoding="utf-8")) or {}
+for item in cfg.get("strategies") or []:
+    if item.get("enabled", True) and str(item.get("run_state", "")).upper() != "DISABLED":
+        print(f"{item[\"strategy_id\"]}\t{item[\"version\"]}")
+' "$CONFIG")"
+
+EVIDENCE_IDENTITY="$($PYTHON -c '
+import json, sys
+raw = json.load(open(sys.argv[1], encoding="utf-8"))
+print(f"{raw.get(\"strategy_id\", \"\")}\t{raw.get(\"strategy_version\", \"\")}")
+' "$EVIDENCE_SET" 2>/dev/null || true)"
+
+while IFS=$'\t' read -r sid ver; do
+  [ -z "$sid" ] && continue
+  REVIEW_ID="personal_forward_review_${sid}_${ver}_$(date +%F)_${ETF_ADMISSION_RELEASE_SHA256:0:12}"
+  if [ ! -d "$REVIEW_ROOT/$REVIEW_ID" ]; then
+    ev_args=()
+    if [ "${sid}	${ver}" = "$EVIDENCE_IDENTITY" ]; then
+      ev_args+=(--technical-evidence-set "$EVIDENCE_SET")
+    fi
+    set +e
+    "$CLI" forward-periodic-review \
+      --book-root "$STATE_ROOT/paper" \
+      --job-root "$STATE_ROOT/jobs" \
+      --strategy-id "$sid" --version "$ver" \
+      --output-root "$REVIEW_ROOT" --run-id "$REVIEW_ID" \
+      "${ev_args[@]}"
+    review_code=$?
+    set -e
+    if [ "$review_code" -ne 0 ]; then
+      alert "automated_forward_review_failed:${sid}/${ver}" "$review_code"
+      code="$review_code"
+    fi
+  fi
+done <<< "$ENABLED_STRATEGIES"
+
+PORTFOLIO_ID="$($PYTHON -c '
+import pathlib, sys, yaml
+cfg_path = pathlib.Path(sys.argv[1])
+cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+pp = cfg.get("portfolio_policy")
+if pp:
+    pp_path = pathlib.Path(str(pp))
+    if not pp_path.is_absolute():
+        cand = (cfg_path.parent / pp_path).resolve()
+        pp_path = cand if cand.is_file() else (cfg_path.parent.parent / pp_path).resolve()
+    if pp_path.is_file():
+        pol = yaml.safe_load(pp_path.read_text(encoding="utf-8")) or {}
+        print(pol.get("portfolio_id", ""))
+' "$CONFIG" 2>/dev/null || true)"
+
+if [ -n "$PORTFOLIO_ID" ] && [ -d "$STATE_ROOT/portfolio/strategy_id=$PORTFOLIO_ID" ]; then
+  P_REVIEW_ID="portfolio_forward_review_${PORTFOLIO_ID}_$(date +%F)_${ETF_ADMISSION_RELEASE_SHA256:0:12}"
+  if [ ! -d "$REVIEW_ROOT/$P_REVIEW_ID" ]; then
+    set +e
+    "$CLI" forward-periodic-review \
+      --book-type portfolio \
+      --book-root "$STATE_ROOT/portfolio" \
+      --job-root "$STATE_ROOT/jobs" \
+      --strategy-id "$PORTFOLIO_ID" --version "portfolio_v1" \
+      --output-root "$REVIEW_ROOT" --run-id "$P_REVIEW_ID" \
+      --technical-evidence-set "$EVIDENCE_SET"
+    p_review_code=$?
+    set -e
+    if [ "$p_review_code" -ne 0 ]; then
+      alert "automated_portfolio_review_failed:${PORTFOLIO_ID}" "$p_review_code"
+      code="$p_review_code"
+    fi
   fi
 fi
+
+STAGE="notify_and_heartbeat"
 if [ "$source_update_failed" -eq 1 ]; then
   alert "data_source_update_failed" "$fetch_code"
 elif [ "$code" -ne 0 ]; then
   alert "daily_personal_forward_failed" "$code"
+else
+  CAL_WARNING="$($PYTHON -c '
+import datetime, pathlib, sys, yaml
+p = pathlib.Path(sys.argv[1])
+if p.is_file():
+    raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    end_s = raw.get("coverage_end")
+    if end_s:
+        end_d = datetime.date.fromisoformat(str(end_s))
+        days_left = (end_d - datetime.date.today()).days
+        if days_left < 60:
+            print(f"[WARNING] XSHG 日历覆写将在 {days_left} 天后到期 ({end_s})")
+' "$ETF_XSHG_CALENDAR_OVERRIDES" 2>/dev/null || true)"
+  LATEST_JOB_MANIFEST="$($PYTHON -c '
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+manifests = list(root.glob("job_id=*/manifest.json"))
+if manifests:
+    print(max(manifests, key=lambda p: p.stat().st_mtime))
+' "$STATE_ROOT/jobs")"
+  if [ -n "$LATEST_JOB_MANIFEST" ] && [ -f "$LATEST_JOB_MANIFEST" ]; then
+    JOB_STATUS="$($PYTHON -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("status", ""))' "$LATEST_JOB_MANIFEST" 2>/dev/null || true)"
+    if [ "$JOB_STATUS" != "NO_NEW_SESSION" ] || [ "${ETF_ADMISSION_NOTIFY_HOLIDAY:-0}" = "1" ]; then
+      warn_args=()
+      [ -n "$CAL_WARNING" ] && warn_args+=(--calendar-warning "$CAL_WARNING")
+      notify_webhook --level info --job-manifest "$LATEST_JOB_MANIFEST" "${warn_args[@]}"
+    fi
+  fi
+  ping_heartbeat "ok"
 fi
 exit "$code"

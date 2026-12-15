@@ -35,6 +35,7 @@ from .forward import (
 )
 from .intent.validation import validate_intents
 from .models import DecisionContext, ExecutionScenario, PortfolioStateView, PositionSnapshot
+from .portfolio import PortfolioAllocator, load_portfolio_policy
 from .profiles import load_profile
 from .registry import StrategyRegistry
 from .runner import _evaluate_strategy, _should_rebalance
@@ -80,6 +81,7 @@ class DailyPaperConfig:
     universe_memberships: Path | None = None
     strategy_timeout_seconds: int = 180
     forward_start_after: str = ""
+    portfolio_policy: Path | None = None
 
 
 def _trading_date(value: object, *, timezone: str) -> pd.Timestamp:
@@ -177,6 +179,7 @@ def load_daily_config(path: str | Path) -> DailyPaperConfig:
         ),
         strategy_timeout_seconds=int(raw.get("strategy_timeout_seconds", 180)),
         forward_start_after=str(raw.get("forward_start_after", "")),
+        portfolio_policy=config_relative(raw.get("portfolio_policy")),
     )
 
 
@@ -195,6 +198,7 @@ def run_daily_paper(
     data_bundle_root: Path | None = None,
     technical_evidence_set: Path | None = None,
     strategy_filter: tuple[str, ...] | None = None,
+    portfolio_policy: Path | None = None,
 ) -> dict[str, Any]:
     release_id = os.environ.get("ETF_ADMISSION_RELEASE_ID", config.release_id)
     release_sha256 = os.environ.get("ETF_ADMISSION_RELEASE_SHA256", config.release_sha256)
@@ -571,7 +575,22 @@ def run_daily_paper(
         if statuses and statuses <= {"FAILED", "BLOCKED_ACCOUNTING"}
         else ("PARTIAL" if statuses - {"PASS"} else "PASS")
     )
-    manifest = {
+    resolved_portfolio_policy = portfolio_policy or config.portfolio_policy
+    portfolio_summary: dict[str, Any] | None = None
+    if resolved_portfolio_policy is not None:
+        portfolio_summary = _run_portfolio_layer(
+            config=config,
+            policy_path=resolved_portfolio_policy,
+            strategy_results=results,
+            instruments=instruments,
+            frames=frames,
+            as_of=as_of,
+            calendar=calendar,
+            state_root=state_root,
+            bundle_hash=bundle_hash,
+            registry_hash=registry_hash,
+        )
+    manifest: dict[str, Any] = {
         "schema_version": "daily_paper_job/1.0",
         "job_id": job_id,
         "trade_date": job_date,
@@ -586,6 +605,8 @@ def run_daily_paper(
         "governance_receipt": governance_receipt,
         "strategies": results,
     }
+    if portfolio_summary is not None:
+        manifest["portfolio"] = portfolio_summary
     write_json(job_root / "manifest.json", manifest)
     return manifest
 
@@ -772,6 +793,7 @@ def _run_one(
             instruments=instruments,
             calendar=calendar,
             as_of=as_of,
+            corporate_actions=frames.get("corporate_actions"),
         )
         state = load_forward_state(book_root, allocation.strategy_id, config.initial_capital)
 
@@ -810,13 +832,46 @@ def _run_one(
         mode=config.mode,
         data_snapshot_id=bundle_hash,
     )
-    bounded = {
-        name: frame.loc[pd.to_datetime(frame["trade_date"]).le(as_of)].copy()
-        if "trade_date" in frame.columns
-        else frame.copy()
-        for name, frame in frames.items()
-    }
+    cutoff_ts = pd.Timestamp(context.known_cutoff)
+    cutoff_utc = (
+        cutoff_ts.tz_localize("Asia/Shanghai").tz_convert("UTC")
+        if cutoff_ts.tzinfo is None
+        else cutoff_ts.tz_convert("UTC")
+    )
+    bounded: dict[str, pd.DataFrame] = {}
+    for name, frame in frames.items():
+        if "trade_date" in frame.columns:
+            bounded[name] = frame.loc[pd.to_datetime(frame["trade_date"]).le(as_of)].copy()
+        elif "ex_date" in frame.columns:
+            cur = frame.loc[pd.to_datetime(frame["ex_date"], errors="coerce").le(as_of)].copy()
+            if "known_at" in cur.columns and not cur.empty:
+                pk = pd.to_datetime(cur["known_at"], errors="coerce")
+                if pk.isna().any():
+                    pk = pd.to_datetime(cur["known_at"], errors="coerce", utc=True)
+                known_utc = (
+                    pk.dt.tz_localize("Asia/Shanghai").dt.tz_convert("UTC")
+                    if pk.dt.tz is None
+                    else pk.dt.tz_convert("UTC")
+                )
+                cur = cur.loc[known_utc.le(cutoff_utc)]
+            bounded[name] = cur
+        else:
+            bounded[name] = frame.copy()
     bounded["universe_membership"] = membership
+    explicit_price_mode = (
+        str(runtime.signal_config.get("price_mode", "")).strip().lower()
+        if isinstance(runtime.signal_config, dict)
+        else ""
+    )
+    view_price_mode = (
+        explicit_price_mode
+        if explicit_price_mode in {"raw", "hfq"}
+        else (
+            "raw"
+            if card.family == "relative_value" or allocation.strategy_id == "etf_premium_discount"
+            else "hfq"
+        )
+    )
     view = StrategyDataView(
         bounded["etf_market_daily"],
         instruments,
@@ -824,6 +879,7 @@ def _run_one(
         pd.Timestamp(context.known_cutoff),
         _dataset_frames=bounded,
         universe_id=universe_id,
+        price_mode=view_price_mode,
     )
     scheduled = _should_rebalance_forward(
         runtime, as_of, state.last_rebalance_date, calendar=calendar
@@ -864,22 +920,42 @@ def _run_one(
             if float(sh) > 0
         }
         est_nav = float(state.cash) + sum(mv_by_code.values())
-        peak_nav = max(float(state.nav), est_nav, config.initial_capital)
-        pos_views = {
-            code: PositionSnapshot(
+        peak_nav = max(
+            float(state.peak_nav or 0.0),
+            float(state.nav),
+            est_nav,
+            config.initial_capital,
+        )
+        pos_views: dict[str, PositionSnapshot] = {}
+        for code, sh in state.holdings.items():
+            if float(sh) <= 0:
+                continue
+            px = _safe_px(code)
+            raw_avg = state.avg_costs.get(code, px)
+            avg_cost = (
+                float(raw_avg)
+                if raw_avg is not None and math.isfinite(float(raw_avg)) and float(raw_avg) > 0
+                else px
+            )
+            raw_peak = state.peak_prices.get(code, px)
+            peak_val = (
+                float(raw_peak)
+                if raw_peak is not None and math.isfinite(float(raw_peak)) and float(raw_peak) > 0
+                else px
+            )
+            peak_px = max(peak_val, px)
+            unrealized = (px / avg_cost - 1.0) if avg_cost > 0 and px > 0 else 0.0
+            pos_views[code] = PositionSnapshot(
                 code=code,
                 shares=float(sh),
-                avg_cost=_safe_px(code),
+                avg_cost=avg_cost,
                 market_value=mv_by_code.get(code, 0.0),
                 weight=mv_by_code.get(code, 0.0) / est_nav if est_nav > 0 else 0.0,
-                holding_sessions=0,
-                peak_price_since_entry=_safe_px(code),
-                unrealized_return=0.0,
+                holding_sessions=int(state.holding_sessions.get(code, 0)),
+                peak_price_since_entry=peak_px,
+                unrealized_return=unrealized,
                 locked_shares=0.0,
             )
-            for code, sh in state.holdings.items()
-            if float(sh) > 0
-        }
         p_state = PortfolioStateView(
             as_of_date=as_of.date(),
             nav=est_nav,
@@ -910,13 +986,17 @@ def _run_one(
             blocks.extend(f"intent_rejected:{rule_id}" for rule_id in rule_ids)
         if (
             allocation.strategy_id == "etf_momentum_r2"
+            and allocation.profile_id == "jk2bt_v1"
             and not validation.valid.empty
             and (
                 pd.to_numeric(validation.valid["target_weight"], errors="coerce") > 0.5 + 1e-12
             ).any()
         ):
             blocks.append("R2_WEIGHT_ABOVE_0_5_JK2BT_V1")
-        if not blocks and not validation.valid.empty:
+        if not blocks and result.status == "NO_REBALANCE":
+            action = "HOLD_LAST_TARGET" if state.last_target_snapshot else "NO_POSITION"
+            plan_status = "NO_REBALANCE_HOLD"
+        elif not blocks and not validation.valid.empty:
             valid = validation.valid
             action = "REBALANCE"
             plan_status = "READY"
@@ -1226,6 +1306,7 @@ def _settle_pending_and_recover_gaps(
     instruments: pd.DataFrame,
     calendar: pd.DatetimeIndex,
     as_of: pd.Timestamp,
+    corporate_actions: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
     """Settle pending plans in order and materialize missed dates as HOLD sessions."""
     metrics: dict[str, Any] = {}
@@ -1251,6 +1332,7 @@ def _settle_pending_and_recover_gaps(
                 settlement_date=expected,
                 prices=prices,
                 instruments=instruments,
+                corporate_actions=corporate_actions,
             )
             current = load_forward_state(root, allocation.strategy_id, config.initial_capital)
         if expected >= as_of:
@@ -1312,6 +1394,7 @@ def _settle_one_v4(
     settlement_date: pd.Timestamp,
     prices: pd.DataFrame,
     instruments: pd.DataFrame,
+    corporate_actions: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
     plan = json.loads((plan_session / "plan_manifest.json").read_text(encoding="utf-8"))
     planned_date = pd.Timestamp(plan["plan_date"])
@@ -1350,27 +1433,41 @@ def _settle_one_v4(
         holdings=dict(state.holdings),
         previous_nav=state.nav,
     )
-    pretrade_nav_open = float(state.cash) + sum(
-        shares * float(open_prices[code]) for code, shares in state.holdings.items()
+    account.on_session_start()
+    account.apply_corporate_actions(settlement_date, corporate_actions)
+    pretrade_nav_open = float(account.cash or 0.0) + sum(
+        shares * float(open_prices[code]) for code, shares in account.holdings.items()
     )
-    result = execute_rebalance(
-        run_id=f"forward_{settlement_date.date().isoformat()}",
-        strategy_id=allocation.strategy_id,
-        strategy_version=allocation.version,
-        intent_id=str(plan.get("intent_id") or plan.get("carried_intent_id") or plan["session_id"]),
-        trade_date=settlement_date,
-        current_prices=open_prices,
-        execution_bars=execution_bars,
-        target_weights=target,
-        current_holdings=account.holdings,
-        cash=float(account.cash or 0.0),
-        scenario=config.scenario,
-        nav=pretrade_nav_open,
-        instrument_master=instruments,
-    )
-    account.apply_execution(result.records, result.cash_after, result.holdings_after)
+    if plan.get("plan_status") == "NO_REBALANCE_HOLD":
+        exec_records = pd.DataFrame()
+        total_fees = 0.0
+        filled_notional = 0.0
+    else:
+        result = execute_rebalance(
+            run_id=f"forward_{settlement_date.date().isoformat()}",
+            strategy_id=allocation.strategy_id,
+            strategy_version=allocation.version,
+            intent_id=str(
+                plan.get("intent_id") or plan.get("carried_intent_id") or plan["session_id"]
+            ),
+            trade_date=settlement_date,
+            current_prices=open_prices,
+            execution_bars=execution_bars,
+            target_weights=target,
+            current_holdings=account.holdings,
+            cash=float(account.cash or 0.0),
+            scenario=config.scenario,
+            nav=pretrade_nav_open,
+            instrument_master=instruments,
+        )
+        account.apply_execution(
+            result.records, result.cash_after, result.holdings_after, instrument_master=instruments
+        )
+        exec_records = result.records
+        total_fees = float(result.total_fees)
+        filled_notional = float(result.total_filled_notional)
     row = account.close_day(
-        settlement_date, close_prices, target, result.records, result.total_fees
+        settlement_date, close_prices, target, exec_records, total_fees
     )
     daily = account.daily_pnl()
     settle_forward_plan_v4(
@@ -1378,7 +1475,7 @@ def _settle_one_v4(
         planned_date=planned_date.date().isoformat(),
         settlement_date=settlement_date.date().isoformat(),
         strategy_id=allocation.strategy_id,
-        execution=result.records,
+        execution=exec_records,
         holdings=account.holdings_frame(),
         cash=account.cash_frame(),
         daily_pnl=daily,
@@ -1392,11 +1489,11 @@ def _settle_one_v4(
         "daily_pnl": nav_value - nav_open_value,
         "pretrade_nav_open": pretrade_nav_open,
         "cash": float(account.cash or 0.0),
-        "fees": float(result.total_fees),
-        "slippage": float(result.records["slippage_cost"].sum())
-        if not result.records.empty
+        "fees": total_fees,
+        "slippage": float(exec_records["slippage_cost"].sum())
+        if not exec_records.empty and "slippage_cost" in exec_records.columns
         else 0.0,
-        "filled_notional": float(result.total_filled_notional),
+        "filled_notional": filled_notional,
         "fill_ratio": float(str(row["fill_ratio"])),
         "target_drift": float(str(row["actual_target_drift"])),
         "settlement_artifact_path": str(plan_session),
@@ -1413,6 +1510,7 @@ def _catalog_specs() -> tuple[DatasetSpec, ...]:
             "regime_daily",
             "industry_membership",
             "cross_border_calendar",
+            "corporate_actions",
         )
     )
 
@@ -1525,3 +1623,321 @@ def _materialize_initial_forward_recovery(
         evidence_class="engineering",
         blocks=["MISSED_FORWARD_SESSION"],
     )
+
+
+def _run_portfolio_layer(
+    *,
+    config: DailyPaperConfig,
+    policy_path: Path,
+    strategy_results: list[dict[str, Any]],
+    instruments: pd.DataFrame,
+    frames: dict[str, pd.DataFrame],
+    as_of: pd.Timestamp,
+    calendar: pd.DatetimeIndex,
+    state_root: Path,
+    bundle_hash: str,
+    registry_hash: str,
+) -> dict[str, Any]:
+    """Aggregate strategy intents via PortfolioAllocator and maintain net portfolio book (WP3)."""
+    policy = load_portfolio_policy(policy_path)
+    enabled_pairs = {
+        (s.strategy_id, s.version) for s in config.strategies if s.enabled
+    }
+    missing_policy_strategies = [
+        f"{spec.strategy_id}/{spec.version}"
+        for spec in policy.strategy_weights
+        if (spec.strategy_id, spec.version) not in enabled_pairs
+    ]
+    if missing_policy_strategies:
+        raise ValueError(
+            "portfolio_policy references strategies missing or disabled in DailyPaperConfig: "
+            f"{missing_policy_strategies}"
+        )
+    allocator = PortfolioAllocator(policy)
+    portfolio_book_root = state_root / "portfolio"
+    portfolio_book_root.mkdir(parents=True, exist_ok=True)
+    portfolio_id = policy.portfolio_id
+    policy_sha = sha256_file(policy_path)
+    pbc_path = portfolio_book_root / "portfolio_book_config.json"
+    if not pbc_path.exists():
+        write_json(
+            pbc_path,
+            {
+                "schema_version": "portfolio_book_config/3.0",
+                "portfolio_id": portfolio_id,
+                "portfolio_policy_sha256": policy_sha,
+                "allocation_mode": policy.allocation_mode,
+                "breach_policy": policy.breach_policy,
+            },
+        )
+    trade_date_str = as_of.date().isoformat()
+    prices = frames["etf_market_daily"].copy()
+    prices["trade_date"] = pd.to_datetime(prices["trade_date"])
+
+    state = load_forward_state(portfolio_book_root, portfolio_id, config.initial_capital)
+    portfolio_alloc = StrategyAllocation(
+        strategy_id=portfolio_id,
+        version="portfolio_v1",
+        allocation=1.0,
+        profile_id=policy.allocation_mode,
+        required=True,
+    )
+    settlement: dict[str, Any] = {}
+    if state.last_plan_date:
+        settlement = _settle_pending_and_recover_gaps(
+            config,
+            portfolio_alloc,
+            portfolio_book_root,
+            state,
+            prices=prices,
+            instruments=instruments,
+            calendar=calendar,
+            as_of=as_of,
+            corporate_actions=frames.get("corporate_actions"),
+        )
+        state = load_forward_state(portfolio_book_root, portfolio_id, config.initial_capital)
+
+    policy_pairs = {(spec.strategy_id, spec.version) for spec in policy.strategy_weights}
+    strategy_targets: dict[tuple[str, str], dict[str, float]] = {}
+    failed_sub_strategies: list[str] = []
+    bad_statuses = {"FAILED", "BLOCKED_DATA", "BLOCKED_ACCOUNTING", "TIMED_OUT"}
+    for row in strategy_results:
+        sid = str(row.get("strategy_id", ""))
+        ver = str(row.get("version", ""))
+        if (sid, ver) not in policy_pairs:
+            continue
+        status_str = str(row.get("status", "")).upper()
+        artifact_raw = row.get("artifact_path")
+        if status_str in bad_statuses or not artifact_raw:
+            failed_sub_strategies.append(f"SUBSTRATEGY_FAILED:{sid}/{ver}")
+            continue
+        session_dir = Path(str(artifact_raw))
+        if not (
+            (session_dir / "target_portfolio_intent.parquet").exists()
+            or (session_dir / "carried_target_portfolio_intent.parquet").exists()
+        ):
+            failed_sub_strategies.append(f"SUBSTRATEGY_FAILED:{sid}/{ver}")
+            continue
+        target_df = read_forward_target(session_dir)
+        if target_df.empty:
+            continue
+        weights: dict[str, float] = {}
+        for item in target_df.itertuples():
+            code = str(item.security_code)
+            w = float(item.target_weight) * float(getattr(item, "exposure_multiplier", 1.0))
+            if w > 0:
+                weights[code] = weights.get(code, 0.0) + w
+        strategy_targets[(sid, ver)] = weights
+
+    if failed_sub_strategies:
+        # ADR-018 Fail-Closed: any policy sub-strategy failure freezes the portfolio at its
+        # last recorded target (HOLD_LAST_TARGET) or NO_POSITION, never silently liquidating.
+        prev_target_weights: dict[str, float] = {}
+        fallback_date = state.last_rebalance_date or state.last_plan_date
+        if fallback_date:
+            prev_session = session_path(portfolio_book_root, portfolio_id, fallback_date)
+            if (prev_session / "plan_manifest.json").exists():
+                prev_df = read_forward_target(prev_session)
+                for item in prev_df.itertuples():
+                    code = str(item.security_code)
+                    w = float(item.target_weight) * float(
+                        getattr(item, "exposure_multiplier", 1.0)
+                    )
+                    if w > 0:
+                        prev_target_weights[code] = prev_target_weights.get(code, 0.0) + w
+        from .portfolio.aggregator import PortfolioAggregationResult
+
+        aggregation = PortfolioAggregationResult(
+            portfolio_id=portfolio_id,
+            status="BLOCKED_SUBSTRATEGY",
+            raw_weights=dict(prev_target_weights),
+            target_weights=dict(prev_target_weights),
+            cash_weight=max(0.0, 1.0 - sum(prev_target_weights.values())),
+            attribution_by_code={},
+            breaches=(),
+            post_cap_attribution_by_code={},
+        )
+    else:
+        aggregation = allocator.aggregate(strategy_targets, instrument_master=instruments)
+    effective_target_weights = dict(aggregation.target_weights)
+    if aggregation.status == "REJECTED":
+        fallback_date = state.last_rebalance_date or state.last_plan_date
+        if fallback_date:
+            prev_session = session_path(portfolio_book_root, portfolio_id, fallback_date)
+            if (prev_session / "plan_manifest.json").exists():
+                prev_df = read_forward_target(prev_session)
+                prev_weights: dict[str, float] = {}
+                for item in prev_df.itertuples():
+                    code = str(item.security_code)
+                    w = float(item.target_weight) * float(
+                        getattr(item, "exposure_multiplier", 1.0)
+                    )
+                    if w > 0:
+                        prev_weights[code] = prev_weights.get(code, 0.0) + w
+                effective_target_weights = prev_weights
+    next_exec = _next_session(calendar, as_of)
+    target_rows = [
+        {
+            "trade_date": as_of,
+            "security_code": code,
+            "target_weight": float(weight),
+            "exposure_multiplier": 1.0,
+            "strategy_id": portfolio_id,
+            "strategy_version": "portfolio_v1",
+            "intent_id": f"{portfolio_id}_{trade_date_str}",
+        }
+        for code, weight in sorted(effective_target_weights.items())
+    ]
+    target_frame = (
+        pd.DataFrame(target_rows)
+        if target_rows
+        else pd.DataFrame(
+            columns=[
+                "trade_date",
+                "security_code",
+                "target_weight",
+                "exposure_multiplier",
+                "strategy_id",
+                "strategy_version",
+                "intent_id",
+            ]
+        )
+    )
+    if aggregation.status == "BLOCKED_SUBSTRATEGY":
+        action = "HOLD_LAST_TARGET" if target_rows else "NO_POSITION"
+    elif aggregation.status == "REJECTED":
+        action = "HOLD_LAST_TARGET" if target_rows else "NO_POSITION"
+    elif aggregation.status in {"READY", "CAPPED"}:
+        action = "REBALANCE" if (target_rows or state.holdings) else "NO_POSITION"
+    else:
+        action = "HOLD_LAST_TARGET" if state.last_target_snapshot else "NO_POSITION"
+    plan_blocks = (
+        list(failed_sub_strategies)
+        if failed_sub_strategies
+        else (["PORTFOLIO_RISK_REJECTED"] if aggregation.status == "REJECTED" else [])
+    )
+    effective_plan_status = (
+        "REJECTED_RISK_LIMIT" if aggregation.status == "REJECTED" else aggregation.status
+    )
+    existing_plan = session_path(portfolio_book_root, portfolio_id, trade_date_str)
+    if not (existing_plan / "plan_manifest.json").exists():
+        known_at = _known_at(frames, as_of)
+        effective_next = (
+            next_exec
+            if next_exec is not None
+            else pd.Timestamp(as_of) + pd.tseries.offsets.BDay(1)
+        )
+        decision_at = _decision_timestamp(
+            as_of,
+            effective_next,
+            known_at=known_at,
+            timing_version=config.decision_timing_version,
+        )
+        planned_orders = _build_simulated_target_orders(
+            target_frame,
+            prices=prices,
+            as_of=as_of,
+            state=state,
+            scenario=config.scenario,
+        )
+        exec_date_str = effective_next.date().isoformat()
+        exec_window = _execution_window_start(effective_next).isoformat()
+        write_forward_plan_v4(
+            portfolio_book_root,
+            trade_date=trade_date_str,
+            expected_execution_date=exec_date_str,
+            strategy_id=portfolio_id,
+            strategy_version="portfolio_v1",
+            action=action,
+            plan_status=effective_plan_status,
+            intent=target_frame,
+            carried_target=target_frame,
+            planned_orders=planned_orders,
+            config_sha256=sha256_file(policy_path),
+            data_bundle_sha256=bundle_hash,
+            data_policy_id="portfolio_policy/1.0",
+            evidence_set_id=config.evidence_set_id or registry_hash[:12],
+            freeze_id=portfolio_id,
+            release_sha256=config.release_sha256,
+            known_at=known_at.isoformat(),
+            decision_at=decision_at.isoformat(),
+            decision_timing_version=config.decision_timing_version,
+            execution_window_start=exec_window,
+            previous_settlement_sha256=state.last_settlement_sha256,
+            evidence_class=config.evidence_mode,
+            blocks=plan_blocks,
+        )
+
+    breaches_payload = [
+        {
+            "rule_id": b.rule_id,
+            "scope": b.scope,
+            "observed_weight": round(b.observed_weight, 6),
+            "limit_weight": round(b.limit_weight, 6),
+            "action": b.action,
+        }
+        for b in aggregation.breaches
+    ]
+    portfolio_target_path = existing_plan / "portfolio_target.json"
+    if not portfolio_target_path.exists():
+        write_json(
+            portfolio_target_path,
+            {
+                "portfolio_id": portfolio_id,
+                "trade_date": trade_date_str,
+                "status": effective_plan_status,
+                "policy_sha256": policy_sha,
+                "raw_weights": dict(aggregation.raw_weights),
+                "target_weights": dict(aggregation.target_weights),
+                "cash_weight": aggregation.cash_weight,
+                "attribution_by_code": {
+                    code: dict(contrib) for code, contrib in aggregation.attribution_by_code.items()
+                },
+                "post_cap_attribution_by_code": {
+                    code: dict(contrib)
+                    for code, contrib in aggregation.post_cap_attribution_by_code.items()
+                },
+                "breaches": breaches_payload,
+                "blocks": plan_blocks,
+            },
+        )
+    risk_breaches_path = existing_plan / "risk_breaches.json"
+    if not risk_breaches_path.exists():
+        write_json(
+            risk_breaches_path,
+            {
+                "schema_version": "portfolio_risk_breaches/1.0",
+                "portfolio_id": portfolio_id,
+                "trade_date": trade_date_str,
+                "breach_policy": policy.breach_policy,
+                "status": effective_plan_status,
+                "breaches": breaches_payload,
+            },
+        )
+    return {
+        "portfolio_id": portfolio_id,
+        "status": effective_plan_status,
+        "action": action,
+        "nav": settlement.get("nav", state.nav),
+        "daily_pnl": settlement.get("daily_pnl"),
+        "cash": settlement.get("cash", state.cash),
+        "fees": settlement.get("fees", 0.0),
+        "slippage": settlement.get("slippage", 0.0),
+        "filled_notional": settlement.get("filled_notional", 0.0),
+        "fill_ratio": settlement.get("fill_ratio"),
+        "target_drift": settlement.get("target_drift"),
+        "settlement_date": settlement.get("settlement_date"),
+        "settlement_artifact_path": settlement.get("settlement_artifact_path"),
+        "target_weights": dict(aggregation.target_weights),
+        "cash_weight": aggregation.cash_weight,
+        "breaches": breaches_payload,
+        "blocks": plan_blocks,
+        "attribution_by_code": {
+            code: dict(contrib) for code, contrib in aggregation.attribution_by_code.items()
+        },
+        "post_cap_attribution_by_code": {
+            code: dict(contrib)
+            for code, contrib in aggregation.post_cap_attribution_by_code.items()
+        },
+        "artifact_path": str(existing_plan),
+    }

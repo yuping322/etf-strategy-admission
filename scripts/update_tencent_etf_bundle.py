@@ -20,18 +20,22 @@ import hashlib
 import json
 import os
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 from fetch_tencent_etf_bundle import (
+    DEFAULT_EASTMONEY_KLINE_ENDPOINT,
     NAV_SOURCE_VERSION,
     REGIME_RULE_VERSION,
     SYMBOLS,
     TRACKING_INDEXES,
+    _canonical_index_code,
+    _short_index_code,
     fetch_daily,
     fetch_nav,
-    resolve_target_symbols,
+    resolve_target_catalog,
 )
 
 from etf_strategy_admission.data.bundle import (
@@ -39,10 +43,22 @@ from etf_strategy_admission.data.bundle import (
     verify_bundle_manifest,
     write_bundle_manifest,
 )
+from etf_strategy_admission.data.fetchers import (
+    EastmoneyKlineFetcher,
+    FailoverMarketDataFetcher,
+    TencentFqklineFetcher,
+    check_unexplained_adj_factor_jumps,
+    derive_corporate_actions_from_adj_factor,
+    fetch_corporate_actions,
+    fetch_dual_basis_daily,
+    resolve_universe_symbols,
+    to_tencent_symbol,
+)
 from etf_strategy_admission.data.source_adapters import source_catalog
 from etf_strategy_admission.data.trading_calendar import sessions
 
-EXPORTER_RELEASE = "update_tencent_etf_bundle@20260904"
+_DEFAULT_FETCH_DAILY = fetch_daily
+EXPORTER_RELEASE = "update_tencent_etf_bundle@20261214"
 KNOWN_AT_POLICY = "operational_capture_preserve_unchanged/v2"
 MARKET_VALUE_COLUMNS = ("open", "close", "amount")
 DATASET_SCHEMAS = {
@@ -53,6 +69,7 @@ DATASET_SCHEMAS = {
     "tracking_benchmark_returns": "tracking_benchmark_returns/1.0",
     "index_market_daily": "index_market_daily/1.0",
     "regime_daily": "regime_daily/1.0",
+    "corporate_actions": "corporate_actions/1.0",
 }
 READINESS_SPECS: dict[str, dict[str, Any]] = {
     "etf_market_daily": {
@@ -92,6 +109,29 @@ def _exporter_sha256() -> str:
     return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 
+def _detect_price_basis(
+    receipt: dict[str, Any],
+    old_market: pd.DataFrame,
+    explicit_basis: str | None,
+) -> str:
+    from_manifest = str(receipt.get("price_basis", "") or "").strip()
+    inferred = (
+        from_manifest
+        if from_manifest in {"raw_with_adj_factor", "qfq_legacy"}
+        else ("raw_with_adj_factor" if "adj_factor" in old_market.columns else "qfq_legacy")
+    )
+    if explicit_basis:
+        if explicit_basis not in {"raw_with_adj_factor", "qfq_legacy"}:
+            raise ValueError(f"unsupported price_basis: {explicit_basis}")
+        if explicit_basis != inferred:
+            raise ValueError(
+                f"cannot mix price_basis in incremental update: predecessor is {inferred}, "
+                f"requested {explicit_basis}; build a fresh bundle instead"
+            )
+        return explicit_basis
+    return inferred
+
+
 def update_bundle(
     previous: Path,
     output_root: Path,
@@ -100,6 +140,11 @@ def update_bundle(
     source_config: Path | None = None,
     universe_config: Path | None = None,
     universes: list[str] | None = None,
+    catalog_config: Path | None = None,
+    price_basis: str | None = None,
+    failover_fetcher: FailoverMarketDataFetcher | None = None,
+    backfill_start: str | None = None,
+    corporate_actions_fetcher: Callable[[str, str, str], pd.DataFrame] | None = None,
 ) -> Path:
     receipt = verify_bundle_manifest(previous)
     if receipt["status"] != "PASS":
@@ -114,6 +159,7 @@ def update_bundle(
         _write_pointer(pointer, previous)
         return previous
 
+    resolved_basis = _detect_price_basis(receipt, old_market, price_basis)
     destination = output_root / f"bundle_date={target.date().isoformat()}"
     if destination.exists():
         existing = verify_bundle_manifest(destination)
@@ -132,41 +178,132 @@ def update_bundle(
         "tencent_fqkline": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get",
         "eastmoney_nav": "https://api.fund.eastmoney.com/f10/lsjz",
     }
+    eastmoney_kline_endpoint = DEFAULT_EASTMONEY_KLINE_ENDPOINT
     if source_config is not None:
         configured = source_catalog(source_config)
         for source_id in endpoints:
             if source_id not in configured:
                 raise ValueError(f"source config missing required adapter: {source_id}")
             endpoints[source_id] = str(configured[source_id]["endpoint"])
-    # Keep the PIT column compatible with the immutable bundle schema.  Older
-    # bundles use an Asia/Shanghai tz-aware timestamp; assigning an ISO string
-    # creates an object column and makes PyArrow reject the mixed datetime/string
-    # frame during the first incremental publish.
+        if "eastmoney_kline" in configured:
+            eastmoney_kline_endpoint = str(configured["eastmoney_kline"]["endpoint"])
+
+    # Use FailoverMarketDataFetcher in production; retain compatibility when legacy
+    # unit tests monkeypatch module-level fetch_daily directly.
+    use_failover = failover_fetcher is not None or fetch_daily is _DEFAULT_FETCH_DAILY
+    if failover_fetcher is not None:
+        failover = failover_fetcher
+    else:
+        failover = FailoverMarketDataFetcher(
+            [
+                TencentFqklineFetcher(endpoint=endpoints["tencent_fqkline"]),
+                EastmoneyKlineFetcher(endpoint=eastmoney_kline_endpoint),
+            ]
+        )
+
     known_at = pd.Timestamp.now(tz="Asia/Shanghai")
     old_market = _ensure_operational_known_at(old_market, known_at)
     try:
         market_updates: list[pd.DataFrame] = []
         nav_updates: list[pd.DataFrame] = []
         nav_errors: dict[str, str] = {}
-        target_symbols = (
-            dict(SYMBOLS)
-            if universe_config is None
-            else resolve_target_symbols(universe_config=universe_config, universes=universes)[0]
+        fetch_audit: dict[str, dict[str, object]] = {}
+
+        if universe_config is not None:
+            catalog_entries, target_symbols, tracking_indexes, _, _ = resolve_target_catalog(
+                universe_config=universe_config,
+                universes=universes,
+                catalog_config=catalog_config,
+            )
+            signal_only_codes = resolve_universe_symbols(
+                universe_config, universes
+            ).signal_only_codes
+        else:
+            catalog_entries = {code: None for code in SYMBOLS}
+            target_symbols = dict(SYMBOLS)
+            tracking_indexes = dict(TRACKING_INDEXES)
+            signal_only_codes = ()
+
+        old_inst_path = previous / "instrument_master.parquet"
+        existing_codes = (
+            set(pd.read_parquet(old_inst_path)["security_code"].astype(str))
+            if old_inst_path.exists()
+            else set(old_market["security_code"].astype(str))
         )
+        default_backfill = (
+            backfill_start
+            or pd.Timestamp(pd.to_datetime(old_market["trade_date"]).min()).date().isoformat()
+        )
+        fetch_start_by_code: dict[str, str] = {}
         for security_code, (symbol, _, _) in target_symbols.items():
-            frame = fetch_daily(symbol, overlap, end, endpoint=endpoints["tencent_fqkline"])
+            prev_rows = old_market.loc[old_market["security_code"].eq(security_code)].copy()
+            fetch_start = overlap if security_code in existing_codes else default_backfill
+            fetch_start_by_code[security_code] = fetch_start
+            prev_close: float | None = None
+            if not prev_rows.empty:
+                prev_rows["trade_date"] = pd.to_datetime(prev_rows["trade_date"])
+                prior = prev_rows.loc[
+                    prev_rows["trade_date"].lt(pd.Timestamp(fetch_start))
+                ].sort_values("trade_date")
+                if not prior.empty:
+                    last_row = prior.iloc[-1]
+                    raw_c = float(last_row["close"])
+                    if resolved_basis == "raw_with_adj_factor" and "adj_factor" in prior.columns:
+                        raw_f = float(last_row["adj_factor"])
+                        if raw_f > 0:
+                            prev_close = raw_c * raw_f
+                    else:
+                        prev_close = raw_c
+            if use_failover:
+                if resolved_basis == "raw_with_adj_factor":
+                    fetched = fetch_dual_basis_daily(
+                        failover,
+                        security_code,
+                        fetch_start,
+                        end,
+                        prev_close=prev_close,
+                        prev_frame=prev_rows if not prev_rows.empty else None,
+                    )
+                else:
+                    fetched = failover.fetch_daily(
+                        security_code,
+                        fetch_start,
+                        end,
+                        prev_close=prev_close,
+                        adjust="qfq",
+                    )
+                frame = fetched.frame.copy()
+                fetch_audit[security_code] = {
+                    "source_id": fetched.source_id,
+                    "failover_used": fetched.failover_used,
+                    "retries": fetched.retries,
+                    "warnings": list(fetched.warnings),
+                }
+            else:
+                frame = fetch_daily(symbol, fetch_start, end, endpoint=endpoints["tencent_fqkline"])
+                fetch_audit[security_code] = {
+                    "source_id": "tencent_fqkline",
+                    "failover_used": False,
+                    "retries": 0,
+                    "warnings": [],
+                }
             frame.insert(1, "security_code", security_code)
             frame["known_at"] = known_at
             market_updates.append(frame)
             try:
                 nav_updates.append(
-                    fetch_nav(security_code, overlap, end, endpoint=endpoints["eastmoney_nav"])
+                    fetch_nav(security_code, fetch_start, end, endpoint=endpoints["eastmoney_nav"])
                 )
             except Exception as exc:
                 nav_errors[security_code] = _exception_summary(exc)
+
+        failover_codes = {
+            code for code, meta in fetch_audit.items() if bool(meta.get("failover_used"))
+        }
         market = _merge_market_rows_preserving_known_at(
             old_market,
             _normalize_known_at(pd.concat(market_updates, ignore_index=True)),
+            failover_codes=failover_codes,
         )
         market_missing = _missing_target_entities(
             market,
@@ -176,7 +313,7 @@ def update_bundle(
         )
         if market_missing:
             raise RuntimeError(
-                "Tencent market data is not updated to target session for: "
+                "Market data is not updated to target session for: "
                 + ",".join(market_missing)
             )
         nav = _merge_optional_updates(
@@ -188,16 +325,25 @@ def update_bundle(
         index_updates: list[pd.DataFrame] = []
         tracking_updates: list[pd.DataFrame] = []
         tracking_errors: dict[str, str] = {}
+        index_errors: dict[str, str] = {}
         csi300: pd.DataFrame | None = None
-        for security_code, (symbol, index_code, index_id) in TRACKING_INDEXES.items():
+        for security_code, (symbol, index_code, index_id) in tracking_indexes.items():
             try:
-                index = fetch_daily(
-                    symbol,
-                    overlap,
-                    end,
-                    include_ohlc=True,
-                    endpoint=endpoints["tencent_fqkline"],
-                )
+                if use_failover:
+                    idx_res = failover.fetch_daily(
+                        index_code, overlap, end, include_ohlc=True, adjust="none"
+                    )
+                    index = idx_res.frame
+                    idx_source = f"{idx_res.source_id}:{symbol}"
+                else:
+                    index = fetch_daily(
+                        symbol,
+                        overlap,
+                        end,
+                        include_ohlc=True,
+                        endpoint=endpoints["tencent_fqkline"],
+                    )
+                    idx_source = f"tencent_fqkline:{symbol}"
             except Exception as exc:
                 tracking_errors[security_code] = _exception_summary(exc)
                 continue
@@ -210,7 +356,7 @@ def update_bundle(
                         "security_code": security_code,
                         "benchmark_id": index_code,
                         "benchmark_return": ordered["benchmark_return"],
-                        "benchmark_source": f"tencent_fqkline:{symbol}",
+                        "benchmark_source": idx_source,
                         "tracking_index_id": index_id,
                     }
                 ).iloc[1:]
@@ -222,13 +368,110 @@ def update_bundle(
                         security_code="000300.XSHG"
                     )
                 )
+        csi300_error: str | None = tracking_errors.get("510300.SH")
+        if csi300 is None and "510300.SH" not in tracking_indexes:
+            try:
+                if use_failover:
+                    idx_res = failover.fetch_daily(
+                        "000300.SH", overlap, end, include_ohlc=True, adjust="none"
+                    )
+                    csi300 = idx_res.frame.sort_values("trade_date").copy()
+                else:
+                    csi300 = (
+                        fetch_daily(
+                            "sh000300",
+                            overlap,
+                            end,
+                            include_ohlc=True,
+                            endpoint=endpoints["tencent_fqkline"],
+                        )
+                        .sort_values("trade_date")
+                        .copy()
+                    )
+                index_updates.append(
+                    csi300[["trade_date", "high", "low", "close"]].assign(
+                        security_code="000300.XSHG"
+                    )
+                )
+            except Exception as exc:
+                csi300_error = _exception_summary(exc)
+
+        prev_index_path = previous / "index_market_daily.parquet"
+        prev_index = (
+            pd.read_parquet(prev_index_path)
+            if prev_index_path.is_file()
+            else pd.DataFrame(columns=["trade_date", "high", "low", "close", "security_code"])
+        )
+        existing_index_codes = (
+            set(prev_index["security_code"].astype(str))
+            if not prev_index.empty and "security_code" in prev_index.columns
+            else set()
+        )
+        extra_index_targets: dict[str, str] = {}
+        for entry in catalog_entries.values():
+            if entry is not None and entry.tracking_index is not None:
+                if entry.tracking_index.include_in_index_market_daily:
+                    canonical = entry.tracking_index.index_market_code or _canonical_index_code(
+                        entry.tracking_index.code
+                    )
+                    if canonical != "000300.XSHG":
+                        extra_index_targets[canonical] = _short_index_code(
+                            entry.tracking_index.code
+                        )
+        for sig_code in signal_only_codes:
+            canonical = _canonical_index_code(sig_code)
+            if canonical != "000300.XSHG":
+                extra_index_targets[canonical] = _short_index_code(sig_code)
+        for canonical_code, fetch_code in sorted(extra_index_targets.items()):
+            idx_start = overlap if canonical_code in existing_index_codes else default_backfill
+            try:
+                if use_failover:
+                    extra_res = failover.fetch_daily(
+                        fetch_code, idx_start, end, include_ohlc=True, adjust="none"
+                    )
+                    extra_df = extra_res.frame.sort_values("trade_date").copy()
+                else:
+                    extra_df = (
+                        fetch_daily(
+                            to_tencent_symbol(fetch_code),
+                            idx_start,
+                            end,
+                            include_ohlc=True,
+                            endpoint=endpoints["tencent_fqkline"],
+                        )
+                        .sort_values("trade_date")
+                        .copy()
+                    )
+                index_updates.append(
+                    extra_df[["trade_date", "high", "low", "close"]].assign(
+                        security_code=canonical_code
+                    )
+                )
+            except Exception as exc:
+                index_errors[canonical_code] = _exception_summary(exc)
+
         index_daily = _merge_optional_updates(
-            pd.read_parquet(previous / "index_market_daily.parquet"),
+            prev_index,
             index_updates,
             ["trade_date", "security_code"],
         )
+        prev_tracking_path = previous / "tracking_benchmark_returns.parquet"
+        prev_tracking = (
+            pd.read_parquet(prev_tracking_path)
+            if prev_tracking_path.is_file()
+            else pd.DataFrame(
+                columns=[
+                    "trade_date",
+                    "security_code",
+                    "benchmark_id",
+                    "benchmark_return",
+                    "benchmark_source",
+                    "tracking_index_id",
+                ]
+            )
+        )
         tracking = _merge_optional_updates(
-            pd.read_parquet(previous / "tracking_benchmark_returns.parquet"),
+            prev_tracking,
             tracking_updates,
             ["trade_date", "security_code"],
         )
@@ -263,7 +506,7 @@ def update_bundle(
         )
         regime = csi_close[["trade_date", "regime_id"]]
 
-        csi300_error = tracking_errors.get("510300.SH")
+        expected_index_entities = sorted({"000300.XSHG", *extra_index_targets.keys()})
         readiness = _build_dataset_readiness(
             target=target,
             captured_at=known_at,
@@ -278,17 +521,18 @@ def update_bundle(
             expected_entities={
                 "etf_market_daily": sorted(target_symbols),
                 "nav_iopv": sorted(target_symbols),
-                "tracking_benchmark_returns": sorted(TRACKING_INDEXES),
-                "index_market_daily": ["000300.XSHG"],
+                "tracking_benchmark_returns": sorted(tracking_indexes),
+                "index_market_daily": expected_index_entities,
                 "benchmark_returns": ["etf_composite_benchmark_v1"],
                 "regime_daily": ["market_regime"],
             },
             fetch_errors={
                 "nav_iopv": nav_errors,
                 "tracking_benchmark_returns": tracking_errors,
-                "index_market_daily": (
-                    {"000300.XSHG": csi300_error} if csi300_error is not None else {}
-                ),
+                "index_market_daily": {
+                    **index_errors,
+                    **({"000300.XSHG": csi300_error} if csi300_error is not None else {}),
+                },
                 "benchmark_returns": (
                     {"etf_composite_benchmark_v1": csi300_error}
                     if csi300_error is not None
@@ -299,29 +543,70 @@ def update_bundle(
                 ),
             },
         )
-
-        shutil.copy2(previous / "instrument_master.parquet", staging / "instrument_master.parquet")
+        readiness["fetch_audit"] = fetch_audit
+        if isinstance(readiness.get("datasets"), dict) and isinstance(
+            readiness["datasets"].get("etf_market_daily"), dict
+        ):
+            readiness["datasets"]["etf_market_daily"]["source_by_entity"] = fetch_audit
+        # Keep instrument_master synchronized when catalog adds new symbols or settlement_cycle.
+        old_instruments = pd.read_parquet(previous / "instrument_master.parquet")
+        updated_instruments = _sync_instrument_master(
+            old_instruments, target_symbols, catalog_entries, market
+        )
+        updated_instruments.to_parquet(staging / "instrument_master.parquet", index=False)
         market.to_parquet(staging / "etf_market_daily.parquet", index=False)
         nav.to_parquet(staging / "nav_iopv.parquet", index=False)
         benchmark.to_parquet(staging / "benchmark_returns.parquet", index=False)
         tracking.to_parquet(staging / "tracking_benchmark_returns.parquet", index=False)
         index_daily.to_parquet(staging / "index_market_daily.parquet", index=False)
         regime.to_parquet(staging / "regime_daily.parquet", index=False)
+
+        active_schemas = dict(DATASET_SCHEMAS)
+        if resolved_basis == "raw_with_adj_factor":
+            ca_df = _build_corporate_actions_frame(
+                market=market,
+                previous_dir=previous,
+                target_codes=sorted(target_symbols),
+                start=overlap,
+                end=target.date().isoformat(),
+                start_by_code=fetch_start_by_code,
+                corporate_actions_fetcher=(
+                    corporate_actions_fetcher
+                    if corporate_actions_fetcher is not None
+                    else (fetch_corporate_actions if failover_fetcher is None else None)
+                ),
+            )
+            ca_df.to_parquet(staging / "corporate_actions.parquet", index=False)
+            ca_warnings = check_unexplained_adj_factor_jumps(market, ca_df)
+            if ca_warnings:
+                readiness["corporate_action_warnings"] = ca_warnings
+        else:
+            active_schemas.pop("corporate_actions", None)
+
         write_bundle_manifest(
             staging,
-            source_provider="tencent_fqkline+eastmoney_nav",
+            source_provider=(
+                "tencent_fqkline+eastmoney_kline+eastmoney_nav"
+                if any(bool(m.get("failover_used")) for m in fetch_audit.values())
+                else "tencent_fqkline+eastmoney_nav"
+            ),
             source_version=(
-                f"{target.date().isoformat()}/qfq-day+{REGIME_RULE_VERSION}+"
+                f"{target.date().isoformat()}/{resolved_basis}+{REGIME_RULE_VERSION}+"
                 f"{NAV_SOURCE_VERSION}+tracking-index-v1+index-csi300-ohlc-v1"
             ),
             bundle_id=f"etf_daily_tencent_{target.date().isoformat()}",
             exporter_release=EXPORTER_RELEASE,
             exporter_sha256=_exporter_sha256(),
-            dataset_schemas=DATASET_SCHEMAS,
-            adjustment_policy="Tencent qfq OHLC; Eastmoney published unit NAV",
+            dataset_schemas=active_schemas,
+            adjustment_policy=(
+                "Raw OHLCV + adj_factor + corporate_actions; Eastmoney published unit NAV"
+                if resolved_basis == "raw_with_adj_factor"
+                else "Tencent qfq OHLC; Eastmoney published unit NAV"
+            ),
             known_at_policy=KNOWN_AT_POLICY,
             pit_policy="no rows after target session",
             dataset_readiness=readiness,
+            price_basis=resolved_basis,
         )
         published = verify_bundle_manifest(staging)
         if published["status"] != "PASS":
@@ -334,6 +619,156 @@ def update_bundle(
         if staging.exists():
             shutil.rmtree(staging)
         raise
+
+
+
+def _build_corporate_actions_frame(
+    *,
+    market: pd.DataFrame,
+    previous_dir: Path,
+    target_codes: list[str],
+    start: str,
+    end: str,
+    start_by_code: dict[str, str] | None = None,
+    corporate_actions_fetcher: Callable[[str, str, str], pd.DataFrame] | None,
+) -> pd.DataFrame:
+    cols = [
+        "ex_date",
+        "security_code",
+        "action_type",
+        "cash_per_share",
+        "split_ratio",
+        "source",
+        "known_at",
+    ]
+    prev_path = previous_dir / "corporate_actions.parquet"
+    prev_ca = pd.read_parquet(prev_path) if prev_path.exists() else pd.DataFrame(columns=cols)
+    if corporate_actions_fetcher is None:
+        return derive_corporate_actions_from_adj_factor(market)
+    fetched_frames: list[pd.DataFrame] = []
+    any_succeeded = False
+    for code in target_codes:
+        code_start = (start_by_code or {}).get(code, start)
+        try:
+            part = corporate_actions_fetcher(code, code_start, end)
+            any_succeeded = True
+            if part is not None and not part.empty:
+                fetched_frames.append(part)
+        except Exception:
+            continue
+    if not any_succeeded:
+        return derive_corporate_actions_from_adj_factor(market)
+    parts = [df for df in [prev_ca, *fetched_frames] if not df.empty]
+    if not parts:
+        return pd.DataFrame(columns=cols)
+    combined = pd.concat(parts, ignore_index=True)
+    combined["ex_date"] = pd.to_datetime(combined["ex_date"]).dt.normalize()
+    combined = combined.drop_duplicates(
+        subset=["ex_date", "security_code", "action_type"], keep="first"
+    ).sort_values(["ex_date", "security_code", "action_type"]).reset_index(drop=True)
+    return combined
+
+def _sync_instrument_master(
+    old_instruments: pd.DataFrame,
+    target_symbols: dict[str, tuple[str, str, str]],
+    catalog_entries: dict[str, Any],
+    market: pd.DataFrame,
+) -> pd.DataFrame:
+    existing_codes = set(old_instruments["security_code"].astype(str))
+    new_rows: list[dict[str, object]] = []
+    for code, (_, sleeve, tracking_index_id) in target_symbols.items():
+        if code in existing_codes:
+            continue
+        code_market = market.loc[market["security_code"].astype(str).eq(code)]
+        inferred_listing = (
+            str(pd.to_datetime(code_market["trade_date"]).min().date())
+            if not code_market.empty
+            else "2018-01-02"
+        )
+        entry = catalog_entries.get(code)
+        if entry is not None:
+            new_rows.append(
+                {
+                    "security_code": code,
+                    "listing_date": entry.listing_date or inferred_listing,
+                    "delisting_date": entry.delisting_date,
+                    "asset_type": entry.asset_type,
+                    "product_type": entry.product_type,
+                    "currency": entry.currency,
+                    "sleeve": entry.sleeve,
+                    "sector": entry.effective_sector,
+                    "underlying_market_id": entry.effective_underlying_market_id,
+                    "tracking_index_id": entry.tracking_index_id,
+                    "tracking_index_code": entry.tracking_index_code,
+                    "tracking_index_status": entry.tracking_index_status,
+                    "clone_group_id": entry.clone_group_id,
+                    "settlement_cycle": entry.settlement_cycle,
+                    "cross_border": entry.cross_border,
+                    "cash_equivalent": entry.cash_equivalent,
+                }
+            )
+        else:
+            new_rows.append(
+                {
+                    "security_code": code,
+                    "listing_date": inferred_listing,
+                    "delisting_date": None,
+                    "asset_type": "etf",
+                    "product_type": "commodity" if sleeve == "commodity" else "domestic_equity",
+                    "currency": "CNY",
+                    "sleeve": sleeve,
+                    "sector": sleeve,
+                    "underlying_market_id": tracking_index_id,
+                    "tracking_index_id": tracking_index_id,
+                    "tracking_index_code": None,
+                    "tracking_index_status": "not_applicable",
+                    "clone_group_id": code,
+                    "settlement_cycle": "T+0" if sleeve == "commodity" else "T+1",
+                    "cross_border": False,
+                    "cash_equivalent": False,
+                }
+            )
+    result = (
+        old_instruments.copy()
+        if not new_rows
+        else pd.concat([old_instruments, pd.DataFrame(new_rows)], ignore_index=True)
+    )
+    has_catalog = any(entry is not None for entry in catalog_entries.values())
+    if has_catalog:
+        for col in (
+            "product_type",
+            "currency",
+            "sector",
+            "underlying_market_id",
+            "settlement_cycle",
+        ):
+            if col not in result.columns:
+                result[col] = None
+        for idx, row in result.iterrows():
+            code_str = str(row["security_code"])
+            entry = catalog_entries.get(code_str)
+            if entry is not None:
+                cur_cycle = row.get("settlement_cycle")
+                if pd.isna(cur_cycle) or not str(cur_cycle).strip():
+                    result.at[idx, "settlement_cycle"] = entry.settlement_cycle
+                if pd.isna(row.get("product_type")) or not str(row.get("product_type")).strip():
+                    result.at[idx, "product_type"] = entry.product_type
+                if pd.isna(row.get("currency")) or not str(row.get("currency")).strip():
+                    result.at[idx, "currency"] = entry.currency
+                if pd.isna(row.get("sector")) or not str(row.get("sector")).strip():
+                    result.at[idx, "sector"] = entry.effective_sector
+                if pd.isna(row.get("underlying_market_id")) or not str(
+                    row.get("underlying_market_id")
+                ).strip():
+                    result.at[idx, "underlying_market_id"] = entry.effective_underlying_market_id
+    elif "settlement_cycle" in result.columns:
+        for idx, row in result.iterrows():
+            if pd.isna(row["settlement_cycle"]) or not str(row["settlement_cycle"]).strip():
+                sleeve_val = str(row.get("sleeve", ""))
+                result.at[idx, "settlement_cycle"] = (
+                    "T+0" if sleeve_val == "commodity" else "T+1"
+                )
+    return result
 
 
 def _replace_rows(old: pd.DataFrame, new: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
@@ -429,8 +864,16 @@ def _exception_summary(exc: Exception) -> str:
 def _merge_market_rows_preserving_known_at(
     old: pd.DataFrame,
     new: pd.DataFrame,
+    *,
+    failover_codes: set[str] | None = None,
 ) -> pd.DataFrame:
-    """Keep the first capture timestamp unless provider values actually changed."""
+    """Keep the first capture timestamp unless provider values actually changed.
+
+    For symbols fetched via a failover backup provider, overlap rows whose open/close
+    (and adj_factor if present) match within 1e-6 keep the existing row (including old
+    amount and old known_at) so cross-provider amount estimation differences never
+    rewrite historical PIT timestamps.
+    """
     keys = ["trade_date", "security_code"]
     required = {*keys, *MARKET_VALUE_COLUMNS, "known_at"}
     for label, frame in (("old", old), ("new", new)):
@@ -442,6 +885,7 @@ def _merge_market_rows_preserving_known_at(
         if frame["known_at"].isna().any():
             raise ValueError(f"{label} market frame contains missing known_at")
 
+    failover_set = set(failover_codes or set())
     old_lookup = old.set_index(keys)
     updates = new.copy()
     update_index = pd.MultiIndex.from_frame(updates[keys])
@@ -449,17 +893,42 @@ def _merge_market_rows_preserving_known_at(
     if matched.any():
         matched_index = update_index[matched]
         previous = old_lookup.loc[matched_index]
-        current = updates.loc[matched, list(MARKET_VALUE_COLUMNS)].reset_index(drop=True)
-        previous_values = previous.loc[:, list(MARKET_VALUE_COLUMNS)].reset_index(drop=True)
-        unchanged = pd.Series(True, index=current.index)
-        for column in MARKET_VALUE_COLUMNS:
-            unchanged &= current[column].eq(previous_values[column]) | (
+        compare_cols = list(MARKET_VALUE_COLUMNS)
+        price_only_cols = ["open", "close"]
+        if "adj_factor" in old.columns and "adj_factor" in updates.columns:
+            compare_cols.append("adj_factor")
+            price_only_cols.append("adj_factor")
+        current = updates.loc[matched, compare_cols].reset_index(drop=True)
+        previous_values = previous.loc[:, compare_cols].reset_index(drop=True)
+        codes_matched = updates.loc[matched, "security_code"].astype(str).reset_index(drop=True)
+        is_failover = codes_matched.isin(failover_set)
+
+        unchanged_same_src = pd.Series(True, index=current.index)
+        for column in compare_cols:
+            unchanged_same_src &= current[column].eq(previous_values[column]) | (
                 current[column].isna() & previous_values[column].isna()
             )
+        unchanged_failover = pd.Series(True, index=current.index)
+        for column in price_only_cols:
+            diff = (
+                pd.to_numeric(current[column], errors="coerce")
+                - pd.to_numeric(previous_values[column], errors="coerce")
+            ).abs()
+            unchanged_failover &= diff.le(1e-6) | (
+                current[column].isna() & previous_values[column].isna()
+            )
+
+        unchanged = unchanged_same_src.where(~is_failover, unchanged_failover)
         matched_positions = updates.index[matched]
         unchanged_positions = matched_positions[unchanged.to_numpy()]
         previous_known_at = previous.loc[unchanged.to_numpy(), "known_at"].to_numpy()
         updates.loc[unchanged_positions, "known_at"] = previous_known_at
+        failover_unchanged_mask = (is_failover & unchanged).to_numpy()
+        if failover_unchanged_mask.any():
+            fo_positions = matched_positions[failover_unchanged_mask]
+            updates.loc[fo_positions, "amount"] = previous.loc[
+                failover_unchanged_mask, "amount"
+            ].to_numpy()
     return _replace_rows(old, updates, keys)
 
 
@@ -502,7 +971,16 @@ def main() -> None:
     parser.add_argument("--pointer", type=Path, required=True)
     parser.add_argument("--source-config", type=Path, default=None)
     parser.add_argument("--universe-config", type=Path, default=None)
+    parser.add_argument(
+        "--catalog-config", "--catalog", dest="catalog_config", type=Path, default=None
+    )
     parser.add_argument("--universes", nargs="+", default=None)
+    parser.add_argument(
+        "--price-basis",
+        choices=["raw_with_adj_factor", "qfq_legacy"],
+        default=None,
+    )
+    parser.add_argument("--backfill-start", default=None)
     args = parser.parse_args()
     print(
         update_bundle(
@@ -513,6 +991,9 @@ def main() -> None:
             args.source_config,
             universe_config=args.universe_config,
             universes=args.universes,
+            catalog_config=args.catalog_config,
+            price_basis=args.price_basis,
+            backfill_start=args.backfill_start,
         )
     )
 

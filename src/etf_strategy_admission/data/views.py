@@ -24,6 +24,7 @@ class StrategyDataView:
     _dataset_frames: Mapping[str, pd.DataFrame] | None = None
     _allowed_fields: Mapping[str, tuple[str, ...]] | None = None
     universe_id: str | None = None
+    price_mode: str = "hfq"
 
     def __post_init__(self) -> None:
         prices = self._price_frame.copy()
@@ -70,8 +71,24 @@ class StrategyDataView:
         object.__setattr__(self, "as_of", as_of)
         object.__setattr__(self, "known_cutoff", pd.Timestamp(self.known_cutoff))
 
-    def prices(self) -> pd.DataFrame:
-        return self.dataset("etf_market_daily")
+    def prices(self, *, price_mode: str | None = None) -> pd.DataFrame:
+        frame = self.dataset("etf_market_daily")
+        mode = (price_mode or self.price_mode or "hfq").strip().lower()
+        if mode not in {"hfq", "raw"}:
+            raise ValueError(f"unsupported price_mode: {mode}")
+        if mode == "hfq" and "adj_factor" in frame.columns:
+            factor = pd.to_numeric(frame["adj_factor"], errors="coerce")
+            finite = factor.map(lambda v: v == v and abs(v) != float("inf"))
+            if factor.isna().any() or (factor <= 0).any() or (~finite).any():
+                raise ValueError("etf_market_daily contains invalid adj_factor")
+            adjusted = frame.copy()
+            if "close" in adjusted.columns and "raw_close" not in adjusted.columns:
+                adjusted["raw_close"] = pd.to_numeric(adjusted["close"], errors="coerce")
+            for col in ("open", "high", "low", "close"):
+                if col in adjusted.columns:
+                    adjusted[col] = pd.to_numeric(adjusted[col], errors="coerce") * factor
+            return adjusted
+        return frame
 
     def universe(self) -> pd.DataFrame:
         """Return only approved, as-of valid members for this strategy."""
@@ -106,9 +123,10 @@ class StrategyDataView:
         *,
         fields: list[str] | tuple[str, ...] | None = None,
         sessions: int | None = None,
+        price_mode: str | None = None,
     ) -> pd.DataFrame:
         """Return bounded, deterministically sorted historical price rows."""
-        frame = self.prices()
+        frame = self.prices(price_mode=price_mode)
         if security_codes is not None:
             codes = {str(code) for code in security_codes}
             frame = frame.loc[frame["security_code"].astype(str).isin(codes)]
@@ -181,6 +199,7 @@ class StrategyDataView:
                     "security_code",
                     "listing_date",
                     "delisting_date",
+                    "adj_factor",
                 )
                 if column in frame.columns
             }

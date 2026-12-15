@@ -65,3 +65,10 @@ datasets:
     uri: cross_border_calendar.parquet
     optional: true
     required_columns: [trade_date, market_open]
+  - logical_name: corporate_actions
+    schema_version: corporate_actions/1.0
+    known_at_rule: ex_date_open
+    producer: eastmoney_corporate_actions
+    uri: corporate_actions.parquet
+    optional: true
+    required_columns: [ex_date, security_code, action_type]

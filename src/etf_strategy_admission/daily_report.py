@@ -112,6 +112,99 @@ def render_daily_report(job_manifest: Path, report_root: Path) -> Path:
         if settlement_session is not None and settlement_session != session:
             report_artifacts.extend(_artifact_hashes(settlement_session))
 
+    portfolio_html = ""
+    portfolio = manifest.get("portfolio")
+    if isinstance(portfolio, dict) and portfolio:
+        p_id = str(portfolio.get("portfolio_id", "portfolio"))
+        p_status = str(portfolio.get("status", "UNKNOWN"))
+        p_page_name = f"portfolio_id={p_id}.html"
+        p_page = target / p_page_name
+        p_metrics = {
+            "Portfolio ID": p_id,
+            "Status": p_status,
+            "Action": portfolio.get("action", ""),
+            "NAV": portfolio.get("nav"),
+            "Daily PnL": portfolio.get("daily_pnl"),
+            "Cash": portfolio.get("cash"),
+            "Cash Weight": portfolio.get("cash_weight"),
+            "Fees": portfolio.get("fees"),
+            "Risk Breaches": len(portfolio.get("breaches") or []),
+        }
+        target_weights = portfolio.get("target_weights") or {}
+        attr_map = (
+            portfolio.get("post_cap_attribution_by_code")
+            or portfolio.get("attribution_by_code")
+            or {}
+        )
+        tw_rows = "".join(
+            f"<tr><td>{html.escape(str(code))}</td><td>{float(weight):.4f}</td>"
+            f"<td>{html.escape(json.dumps(attr_map.get(code, {}), ensure_ascii=False))}"
+            "</td></tr>"
+            for code, weight in sorted(target_weights.items())
+        )
+        tw_table = (
+            "<table><thead><tr><th>Security</th><th>Net Target Weight</th>"
+            f"<th>Strategy Attribution</th></tr></thead><tbody>{tw_rows}</tbody></table>"
+            if tw_rows
+            else "<p>No target positions (100% cash).</p>"
+        )
+        breaches = portfolio.get("breaches") or []
+        breach_html = (
+            f"<h3>Risk Breaches ({len(breaches)})</h3><pre>{_escape_json(breaches)}</pre>"
+            if breaches
+            else ""
+        )
+        portfolio_html = (
+            f"<h2>Portfolio Summary</h2>"
+            f'<p><a href="{html.escape(p_page_name)}">'
+            f"Open Portfolio Detail ({html.escape(p_id)})</a></p>"
+            f"{_kv_table(p_metrics)}"
+            f"<h3>Net Target Weights</h3>{tw_table}{breach_html}"
+        )
+        p_frames = [
+            pd.read_parquet(fp)
+            for fp in sorted(
+                (state_root / "portfolio" / f"strategy_id={p_id}").glob(
+                    "trade_date=*/daily_portfolio_pnl.parquet"
+                )
+            )
+        ]
+        p_history = (
+            pd.concat(p_frames, ignore_index=True).sort_values("trade_date")
+            if p_frames
+            else pd.DataFrame()
+        )
+        p_session = (
+            Path(str(portfolio["artifact_path"])) if portfolio.get("artifact_path") else None
+        )
+        p_artifacts = _load_session(p_session)
+        p_settlement_session = (
+            Path(str(portfolio["settlement_artifact_path"]))
+            if portfolio.get("settlement_artifact_path")
+            else None
+        )
+        if p_settlement_session is not None and p_settlement_session != p_session:
+            p_settled = _load_session(p_settlement_session)
+            for key in ("settlement", "execution", "holdings", "cash", "daily_pnl"):
+                p_artifacts[key] = p_settled.get(key, p_artifacts.get(key))
+        if p_session is not None and p_session.exists():
+            report_artifacts.extend(_artifact_hashes(p_session))
+        if p_settlement_session is not None and p_settlement_session != p_session:
+            if p_settlement_session.exists():
+                report_artifacts.extend(_artifact_hashes(p_settlement_session))
+        p_body = (
+            f'<p><a href="index.html">Back to {html.escape(date)}</a></p>'
+            f"<h1>Portfolio {html.escape(p_id)} · {html.escape(date)}</h1>"
+            f"<p>{_status_badge(p_status)}</p>"
+            f"<h2>Portfolio Summary</h2>{_kv_table(p_metrics)}"
+            f"<h2>NAV / Drawdown</h2>{_nav_svg(p_history)}"
+            f"<h2>Net Target Weights &amp; Attribution</h2>{tw_table}{breach_html}"
+            f"<h2>Net Execution</h2>{_frame_table(p_artifacts.get('execution'))}"
+            f"<h2>Portfolio Holdings</h2>{_frame_table(p_artifacts.get('holdings'))}"
+            f"<h2>Portfolio Cash</h2>{_frame_table(p_artifacts.get('cash'))}"
+        )
+        p_page.write_text(_page(f"ETF Portfolio · {p_id} · {date}", p_body), encoding="utf-8")
+
     body = (
         "<h1>ETF Daily Paper Trading</h1>"
         f"<p>Date: <b>{html.escape(date)}</b> · Overall: "
@@ -121,7 +214,9 @@ def render_daily_report(job_manifest: Path, report_root: Path) -> Path:
         f"Bundle: <code>{html.escape(str(manifest.get('bundle_sha256', '')))}</code></p>"
         f"<p>Release: <code>{html.escape(str(manifest.get('release_id', '')))}</code> · "
         f"<code>{html.escape(str(manifest.get('release_sha256', '')))}</code></p>"
-        "<table><thead><tr><th>Strategy</th><th>Version</th><th>Status</th><th>NAV</th>"
+        + portfolio_html
+        + "<h2>Strategies</h2><table><thead><tr><th>Strategy</th><th>Version</th>"
+        "<th>Status</th><th>NAV</th>"
         f"<th>Daily PnL</th><th>Blocks</th></tr></thead>"
         f"<tbody>{''.join(summary_rows)}</tbody></table>"
         "<p>Job artifact: "

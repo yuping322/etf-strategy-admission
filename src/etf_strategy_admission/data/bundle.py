@@ -24,6 +24,7 @@ from .contracts import (
 
 SCHEMA_VERSION = "etf_data_bundle_manifest/1.0"
 DATASET_READINESS_POLICY = "core_forward_optional_review_lag/v1"
+PRICE_BASIS_VALUES = frozenset({"qfq_legacy", "raw_with_adj_factor"})
 CORE_TABLES = ("instrument_master", "etf_market_daily")
 OPTIONAL_TABLES = (
     "nav_iopv",
@@ -53,6 +54,7 @@ def write_bundle_manifest(
     known_at_policy: str = "",
     pit_policy: str = "",
     dataset_readiness: dict[str, Any] | None = None,
+    price_basis: str = "",
 ) -> Path:
     bundle_root = Path(root)
     payload = build_bundle_manifest(
@@ -67,6 +69,7 @@ def write_bundle_manifest(
         known_at_policy=known_at_policy,
         pit_policy=pit_policy,
         dataset_readiness=dataset_readiness,
+        price_basis=price_basis,
     )
     destination = Path(output) if output is not None else bundle_root / "bundle_manifest.yaml"
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -94,6 +97,7 @@ def build_bundle_manifest(
     known_at_policy: str = "",
     pit_policy: str = "",
     dataset_readiness: dict[str, Any] | None = None,
+    price_basis: str = "",
 ) -> dict[str, Any]:
     tables: list[dict[str, Any]] = []
     for stem in (*CORE_TABLES, *OPTIONAL_TABLES):
@@ -128,6 +132,7 @@ def build_bundle_manifest(
         "known_at_policy": known_at_policy,
         "pit_policy": pit_policy,
         "dataset_readiness": dataset_readiness or {},
+        "price_basis": price_basis,
     }
     payload.update({key: value for key, value in optional_metadata.items() if value})
     return payload
@@ -171,12 +176,14 @@ def verify_bundle_manifest(
             {"logical_name": logical_name, "status": "PASS" if not mismatches else "BLOCK"}
         )
     issues.extend(_verify_dataset_readiness(bundle_root, raw, entries))
+    issues.extend(_verify_price_basis(bundle_root, raw, entries))
     return {
         "schema_version": raw.get("schema_version"),
         "bundle_id": raw.get("bundle_id", ""),
         "source_provider": raw.get("source_provider", ""),
         "source_version": raw.get("source_version", ""),
         "dataset_readiness": raw.get("dataset_readiness", {}),
+        "price_basis": raw.get("price_basis", ""),
         "table_count": len(checked),
         "checked": checked,
         "status": "PASS" if not issues else "BLOCK",
@@ -376,3 +383,38 @@ def _frame_sha256(frame: pd.DataFrame) -> str:
 def _manifest_digest(tables: list[dict[str, Any]]) -> str:
     payload = json.dumps(tables, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _verify_price_basis(
+    root: Path,
+    manifest: dict[str, Any],
+    entries: dict[str, dict[str, Any]],
+) -> list[str]:
+    """Verify price_basis contract and prevent dividend double-counting (WP2)."""
+    basis = str(manifest.get("price_basis", "") or "").strip()
+    if not basis:
+        adj_policy = str(manifest.get("adjustment_policy", "") or "").lower()
+        if "qfq" in adj_policy and "corporate_actions" in entries:
+            ca_entry = entries["corporate_actions"]
+            if int(ca_entry.get("row_count", 0) or 0) > 0:
+                return ["qfq_legacy_conflicts_with_corporate_actions"]
+        return []
+    if basis not in PRICE_BASIS_VALUES:
+        return [f"unsupported_price_basis:{basis}"]
+    issues: list[str] = []
+    if basis == "qfq_legacy" and "corporate_actions" in entries:
+        ca_entry = entries["corporate_actions"]
+        if int(ca_entry.get("row_count", 0) or 0) > 0:
+            issues.append("qfq_legacy_conflicts_with_corporate_actions")
+    elif basis == "raw_with_adj_factor" and "etf_market_daily" in entries:
+        rel = entries["etf_market_daily"].get("relative_path")
+        if rel:
+            market = _read_table(root / str(rel))
+            if "adj_factor" not in market.columns:
+                issues.append("raw_with_adj_factor_missing_adj_factor_column")
+            else:
+                factors = pd.to_numeric(market["adj_factor"], errors="coerce")
+                finite = factors.map(lambda v: v == v and abs(v) != float("inf"))
+                if factors.isna().any() or (factors <= 0).any() or (~finite).any():
+                    issues.append("raw_with_adj_factor_invalid_adj_factor")
+    return issues

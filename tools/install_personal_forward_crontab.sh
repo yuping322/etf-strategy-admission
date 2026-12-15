@@ -11,7 +11,7 @@ if [ ! -x "$WRAPPER" ]; then
   echo "personal release cron wrapper is missing or not executable: $WRAPPER" >&2
   exit 2
 fi
-LINE="30 20 * * 1-5 ETF_ADMISSION_ENV=/Users/yuping/.etf-strategy-admission/cron.env /bin/bash ${WRAPPER} >> /Users/yuping/.etf-strategy-admission/personal-state-v4/logs/cron.log 2>&1"
+LINE="30 20 * * 1-5 ETF_ADMISSION_ENV=/Users/yuping/.etf-strategy-admission/cron.env ETF_ADMISSION_CRON_LOG=/Users/yuping/.etf-strategy-admission/personal-state-v4/logs/cron.log /bin/bash ${WRAPPER} >> /Users/yuping/.etf-strategy-admission/personal-state-v4/logs/cron.log 2>&1"
 CURRENT="$(mktemp)"
 UPDATED="$(mktemp)"
 trap 'rm -f "$CURRENT" "$UPDATED"' EXIT

@@ -1,6 +1,19 @@
 schema_version: etf_strategy_registry_lock/1.0
 project: etf-strategy-admission
 strategies:
+- strategy_id: etf_all_weather_es
+  version: v1
+  distribution: etf-strategy-all-weather-es
+  distribution_version: 0.1.0
+  bundle: strategies/etf_all_weather_es
+  strategy_entrypoint: etf_all_weather_es:generate_intent
+  strategy_module_sha256: 36c5f3d4786ea389709fe2b3007c57750ca21a128fa96d1864ee2be2e1d7479f
+  card_sha256: ad91d1ddb6af7b1b39e88363a54078e80ffccc32414987f77a986912ee0b207b
+  profile_sha256:
+    es4_monthly_cap60_v1: f0b26971af6c0a2e89bf6230817396570e24f86f7e627f2b82a49decb58a4974
+    es4_monthly_uncap_v1: dc768036010608565dfcd22aebe457a363cbf2cfede5bc6281c447f60d1330cf
+    fixture_v1: 54d03992d3bf522d4a2b4e46ee8e53329b5c761ece420a26922837383e2247bf
+  data_requirements_sha256: 336c31672924185888db5970b6ce7900fa1be2d2b15a78b8b597eacdd43bc931
 - strategy_id: etf_bbi_broad
   version: v1
   distribution: etf-strategy-bbi-broad
@@ -13,18 +26,44 @@ strategies:
     fixture_v1: 5c339069b7a40f0109e3ff0a5cb98620ca4d87885e01cc972f2a0fe1795814a8
     jk2bt_v1: fd828aa66056dd7f44d7ae4b77d413469781db26d44ddf0b249ba8630b3cbeb7
   data_requirements_sha256: d679cc752ed6728c2234606f366b65ac091d8c0f878ef98fe638bc8e4a96cb33
+- strategy_id: etf_contrarian_fear_greed
+  version: v1
+  distribution: etf-strategy-contrarian-fear-greed
+  distribution_version: 0.1.0
+  bundle: strategies/etf_contrarian_fear_greed
+  strategy_entrypoint: etf_contrarian_fear_greed:generate_intent
+  strategy_module_sha256: 47286e448f14373f464345032c17c5d2ad8fc816c87b4d56efe9b6e90907d9fd
+  card_sha256: fbc725d5d947fb9c71300fbc6810774f36a34319a1ab6a2ad6f845494a9eb8ac
+  profile_sha256:
+    fear_greed_daily_v1: 9cd6f57da6521c0a3150df7c9b7d409aef68264d3f53f9780ed96c51f1c8468c
+    fixture_v1: f4d3198b44bd593ecf1fac642d1b9ac7675291c5e70e263881031cf5ba1e5a45
+  data_requirements_sha256: 88765bde3a144563d45059604be4070fab55fdbcfb2cc2946caebe77f7d78d6d
 - strategy_id: etf_epo_lowcorr
   version: v1
   distribution: etf-strategy-epo-lowcorr
   distribution_version: 0.1.0
   bundle: strategies/etf_epo_lowcorr
   strategy_entrypoint: etf_epo_lowcorr:generate_intent
-  strategy_module_sha256: b5971558f4f53c7715428c6be7629a2c301f9e06f2274a1ea9e148bf7d8b5efe
+  strategy_module_sha256: 7db42bb912f2246dfabf1278f50bb616f10a05587c0a996ff6fc0f5ad4c7850b
   card_sha256: d9c3b3e4af7353bf973c42c314dedda2c0ab3745d65758874dd59a0fcd472881
   profile_sha256:
+    epo_250d_pure: 882756554fc08e529de7d641d5b56ec0024e7456fda86b230c62d48770fad799
     fixture_v1: 24c764b66aae321fdf85bacd2cb37816ed77d8fb719062fc9fc2073c7c4015cf
     jk2bt_v1: 910321caaf9c0250e7a8f842f8cf785a391275bb448cff2ea798e259d560155a
   data_requirements_sha256: 4fb87c3fd7050d1006fb8eccb656f2e8fa9e10944fca0858183691a26f8fd7dd
+- strategy_id: etf_fixed_income_plus
+  version: v1
+  distribution: etf-strategy-fixed-income-plus
+  distribution_version: 0.1.0
+  bundle: strategies/etf_fixed_income_plus
+  strategy_entrypoint: etf_fixed_income_plus:generate_intent
+  strategy_module_sha256: fc850ed7893458551a66c6b6b524466c2a4c4d52b3c7e4b2a67a2c6e1aaec3b8
+  card_sha256: 29751c67a872fac1cafa4d7f5af516176aed32b757904603c8b4c03d1488815f
+  profile_sha256:
+    fixed_income_static_v1: 11a8e5759c8b3b5fe365a7131206d0a1b15fbfd534fb3dd3dc704b6828fdb3f8
+    fixture_v1: a6420248c0dfa79c28a02a9a6766af933ad8c1efafcc19354b2afb6be408a56c
+    vol_balance_etf_v1: b653428a6a606a79d00e995a6c9d018f7e43b8d51863a2b34a046079794f937b
+  data_requirements_sha256: 58c2c3be459b34f160db0029d03990ffe12549153c134dd921b2946923f94193
 - strategy_id: etf_industry_rotation
   version: v1
   distribution: etf-strategy-industry-rotation
@@ -55,9 +94,10 @@ strategies:
   distribution_version: 0.1.0
   bundle: strategies/etf_momentum_r2
   strategy_entrypoint: etf_momentum_r2:generate_intent
-  strategy_module_sha256: 89f8941c2dcfb98f4f0938241a461f30db93f254da080a83ed0d36a44cff1937
+  strategy_module_sha256: 495aeedb41cba0e86aaccddad4d31756b56ac09551b6b750b8ad09e5d3f26c0e
   card_sha256: 3a1eb0c4eae6f4e270308ce5c1ce95ff96acc1a3ac0a3d525bcb0cfb0141e51b
   profile_sha256:
+    core4_wls_v1: 8ebc1010f91f85ed53472a9362cc45b068ef861b4834c572946485360078cff6
     fixture_v1: 95334468ec8c6f39b6828f4efcf185892c91c2f5634dc427a4c90789b04453d0
     jk2bt_v1: 826a46b1f9f6c420ec5307bec457d68db8de954f0cdfc9690cc9c18adf969d78
   data_requirements_sha256: c2ab6b73def4d17795f6dc8bc39629c8d835bb7209915e34645ab2bf922a92c3
@@ -87,6 +127,18 @@ strategies:
     fixture_v1: b5495f9eaac1aac922e8acbf51306035baf51fc564bf8df4b7b84132f5e95b97
     jk2bt_v1: baeba575b07203507523f70918cf32e91a02b0af3927830b1af6e5136d797f47
   data_requirements_sha256: 82cc5cd11917fd2664b2501242ce70890ce76a1ac11eb01bec06e1f53c453adf
+- strategy_id: etf_multi_sleeve_macd
+  version: v1
+  distribution: etf-strategy-multi-sleeve-macd
+  distribution_version: 0.1.0
+  bundle: strategies/etf_multi_sleeve_macd
+  strategy_entrypoint: etf_multi_sleeve_macd:generate_intent
+  strategy_module_sha256: 9f856c7aa2da388c9d08c25590db9d72a2e5c103a735a9426182e8b9eb04d802
+  card_sha256: 948c3666d5fd1e3526d6365260e54fb6ca7e9a12dbc95a54c128106e9bd94d95
+  profile_sha256:
+    fixture_v1: 8eee2e0535a5d60e239ac45751ac23301c2e2c228e988143c14db7cbc636c7b2
+    macd_monthly_v1: aefdfc5fac8f0fc4d0e081474c5233056eddf328d2f7e16d830085c82a740826
+  data_requirements_sha256: bfa37ba2eee3bd283f24208a8fca6273600b706b4d48d325c19a6c8c7725da29
 - strategy_id: etf_premium_discount
   version: v1
   distribution: etf-strategy-premium-discount

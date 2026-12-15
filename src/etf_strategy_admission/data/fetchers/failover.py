@@ -1,8 +1,11 @@
-"""Primary/secondary ETF market data fetchers with exponential-backoff failover (F-03)."""
+"""Primary/secondary ETF market data fetchers with exponential-backoff failover (F-03 / WP2)."""
 
 from __future__ import annotations
 
+import inspect
 import json
+import math
+import re
 import time
 import urllib.parse
 import urllib.request
@@ -12,6 +15,7 @@ from pathlib import Path
 import pandas as pd
 
 from .base import (
+    AdjustMode,
     FetchResult,
     MarketDataFetcher,
     to_eastmoney_secid,
@@ -21,6 +25,8 @@ from .base import (
 
 DEFAULT_TENCENT_ENDPOINT = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
 DEFAULT_EASTMONEY_KLINE_ENDPOINT = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
+
+_EASTMONEY_FQT = {"none": 0, "qfq": 1, "hfq": 2}
 
 
 class TencentFqklineFetcher:
@@ -44,19 +50,30 @@ class TencentFqklineFetcher:
         end: str,
         *,
         include_ohlc: bool = False,
+        adjust: AdjustMode = "qfq",
     ) -> pd.DataFrame:
+        if adjust not in {"none", "qfq", "hfq"}:
+            raise ValueError(f"unsupported adjust mode: {adjust}")
         symbol = to_tencent_symbol(security_code)
         rows: list[list[object]] = []
         cursor = pd.Timestamp(end)
         first = pd.Timestamp(start)
         while cursor >= first:
-            param = f"{symbol},day,{first.date()},{cursor.date()},500,qfq"
+            if adjust == "none":
+                param = f"{symbol},day,{first.date()},{cursor.date()},500"
+            else:
+                param = f"{symbol},day,{first.date()},{cursor.date()},500,{adjust}"
             url = self.endpoint + "?" + urllib.parse.urlencode({"param": param})
             request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 payload = json.load(response)
             data = payload.get("data", {}).get(symbol, {})
-            page = data.get("qfqday") or data.get("day") or []
+            if adjust == "none":
+                page = data.get("day") or []
+            elif adjust == "hfq":
+                page = data.get("hfqday") or data.get("day") or []
+            else:
+                page = data.get("qfqday") or data.get("day") or []
             if not page:
                 break
             page = [row[:6] for row in page if isinstance(row, (list, tuple)) and len(row) >= 6]
@@ -113,7 +130,10 @@ class EastmoneyKlineFetcher:
         end: str,
         *,
         include_ohlc: bool = False,
+        adjust: AdjustMode = "qfq",
     ) -> pd.DataFrame:
+        if adjust not in _EASTMONEY_FQT:
+            raise ValueError(f"unsupported adjust mode: {adjust}")
         secid = to_eastmoney_secid(security_code)
         beg = pd.Timestamp(start).strftime("%Y%m%d")
         end_str = pd.Timestamp(end).strftime("%Y%m%d")
@@ -121,7 +141,7 @@ class EastmoneyKlineFetcher:
             {
                 "secid": secid,
                 "klt": 101,
-                "fqt": 1,
+                "fqt": _EASTMONEY_FQT[adjust],
                 "beg": beg,
                 "end": end_str,
                 "fields1": "f1,f2,f3,f4,f5,f6",
@@ -175,6 +195,7 @@ class PurchasedExportFetcher:
         end: str,
         *,
         include_ohlc: bool = False,
+        adjust: AdjustMode = "qfq",
     ) -> pd.DataFrame:
         parquet_path = self.bundle_root / "etf_market_daily.parquet"
         if not parquet_path.is_file():
@@ -187,14 +208,32 @@ class PurchasedExportFetcher:
         ].copy()
         if subset.empty:
             raise RuntimeError(f"purchased export has no rows for {security_code}")
+        if adjust == "hfq" and "adj_factor" in subset.columns:
+            factor = pd.to_numeric(subset["adj_factor"], errors="coerce").fillna(1.0)
+            for col in ("open", "close", "high", "low"):
+                if col in subset.columns:
+                    subset[col] = pd.to_numeric(subset[col], errors="coerce") * factor
         columns = (
             [
                 col
-                for col in ["trade_date", "open", "close", "high", "low", "volume", "amount"]
+                for col in [
+                    "trade_date",
+                    "open",
+                    "close",
+                    "high",
+                    "low",
+                    "volume",
+                    "amount",
+                    "adj_factor",
+                ]
                 if col in subset.columns
             ]
             if include_ohlc
-            else ["trade_date", "open", "close", "amount"]
+            else [
+                col
+                for col in ["trade_date", "open", "close", "amount", "adj_factor"]
+                if col in subset.columns
+            ]
         )
         return (
             subset[columns]
@@ -202,6 +241,23 @@ class PurchasedExportFetcher:
             .sort_values("trade_date")
             .reset_index(drop=True)
         )
+
+
+def _call_fetcher_daily(
+    fetcher: MarketDataFetcher,
+    security_code: str,
+    start: str,
+    end: str,
+    *,
+    include_ohlc: bool,
+    adjust: AdjustMode,
+) -> pd.DataFrame:
+    sig = inspect.signature(fetcher.fetch_daily)
+    if "adjust" in sig.parameters:
+        return fetcher.fetch_daily(
+            security_code, start, end, include_ohlc=include_ohlc, adjust=adjust
+        )
+    return fetcher.fetch_daily(security_code, start, end, include_ohlc=include_ohlc)
 
 
 class FailoverMarketDataFetcher:
@@ -232,14 +288,20 @@ class FailoverMarketDataFetcher:
         *,
         include_ohlc: bool = False,
         prev_close: float | None = None,
+        adjust: AdjustMode = "qfq",
     ) -> FetchResult:
         errors: list[str] = []
         total_retries = 0
         for idx, fetcher in enumerate(self.fetchers):
             for attempt in range(self.max_retries):
                 try:
-                    frame = fetcher.fetch_daily(
-                        security_code, start, end, include_ohlc=include_ohlc
+                    frame = _call_fetcher_daily(
+                        fetcher,
+                        security_code,
+                        start,
+                        end,
+                        include_ohlc=include_ohlc,
+                        adjust=adjust,
                     )
                     if frame.empty:
                         raise RuntimeError(f"{fetcher.source_id} returned empty frame")
@@ -264,3 +326,407 @@ class FailoverMarketDataFetcher:
         raise RuntimeError(
             f"all market data sources failed for {security_code}: " + "; ".join(errors)
         )
+
+
+def anchor_adj_factor(
+    prev_frame: pd.DataFrame | None,
+    new_frame: pd.DataFrame,
+) -> pd.DataFrame:
+    """Align new_frame adj_factor onto prev_frame scale via earliest overlap date."""
+    if (
+        prev_frame is None
+        or prev_frame.empty
+        or new_frame.empty
+        or "adj_factor" not in prev_frame.columns
+        or "adj_factor" not in new_frame.columns
+        or "trade_date" not in prev_frame.columns
+        or "trade_date" not in new_frame.columns
+    ):
+        return new_frame
+    prev_dates = pd.to_datetime(prev_frame["trade_date"])
+    new_dates = pd.to_datetime(new_frame["trade_date"])
+    prev_map = dict(
+        zip(
+            prev_dates,
+            pd.to_numeric(prev_frame["adj_factor"], errors="coerce"),
+            strict=False,
+        )
+    )
+    new_map = dict(
+        zip(
+            new_dates,
+            pd.to_numeric(new_frame["adj_factor"], errors="coerce"),
+            strict=False,
+        )
+    )
+    common = sorted(
+        d
+        for d in set(prev_map).intersection(new_map)
+        if pd.notna(prev_map[d])
+        and pd.notna(new_map[d])
+        and float(prev_map[d]) > 0
+        and float(new_map[d]) > 0
+    )
+    if not common:
+        return new_frame
+    anchor_date = common[0]
+    scale = float(prev_map[anchor_date]) / float(new_map[anchor_date])
+    if abs(scale - 1.0) <= 1e-12:
+        return new_frame
+    aligned = new_frame.copy()
+    aligned["adj_factor"] = (
+        pd.to_numeric(aligned["adj_factor"], errors="coerce") * scale
+    ).round(10)
+    return aligned
+
+
+def fetch_dual_basis_daily(
+    failover: FailoverMarketDataFetcher,
+    security_code: str,
+    start: str,
+    end: str,
+    *,
+    include_ohlc: bool = False,
+    prev_close: float | None = None,
+    prev_frame: pd.DataFrame | None = None,
+) -> FetchResult:
+    """Fetch raw unadjusted OHLCV plus back-adjusted factor from the SAME source atomically.
+
+    Fetching raw and hfq from the same provider prevents cross-provider base-factor
+    mismatches from fabricating spurious dividend/split events.
+    """
+    errors: list[str] = []
+    total_retries = 0
+    for idx, fetcher in enumerate(failover.fetchers):
+        for attempt in range(failover.max_retries):
+            try:
+                raw_df = _call_fetcher_daily(
+                    fetcher,
+                    security_code,
+                    start,
+                    end,
+                    include_ohlc=include_ohlc,
+                    adjust="none",
+                )
+                if raw_df.empty:
+                    raise RuntimeError(f"{fetcher.source_id} returned empty raw frame")
+                hfq_df = _call_fetcher_daily(
+                    fetcher,
+                    security_code,
+                    start,
+                    end,
+                    include_ohlc=False,
+                    adjust="hfq",
+                )
+                if hfq_df.empty:
+                    raise RuntimeError(f"{fetcher.source_id} returned empty hfq frame")
+                raw_part = raw_df.copy()
+                raw_part["trade_date"] = pd.to_datetime(raw_part["trade_date"]).dt.normalize()
+                hfq_part = hfq_df[["trade_date", "close"]].copy()
+                hfq_part["trade_date"] = pd.to_datetime(hfq_part["trade_date"]).dt.normalize()
+                hfq_part = hfq_part.drop_duplicates(subset=["trade_date"], keep="last").rename(
+                    columns={"close": "_close_hfq"}
+                )
+                merged = raw_part.merge(hfq_part, on="trade_date", how="left")
+                close_raw = pd.to_numeric(merged["close"], errors="coerce")
+                close_hfq = pd.to_numeric(merged["_close_hfq"], errors="coerce")
+                finite_raw = close_raw.map(lambda v: v == v and abs(v) != float("inf"))
+                finite_hfq = close_hfq.map(lambda v: v == v and abs(v) != float("inf"))
+                valid = close_raw.gt(0) & close_hfq.gt(0) & finite_raw & finite_hfq
+                if not valid.all():
+                    raise RuntimeError(
+                        f"{fetcher.source_id} failed to align positive raw/hfq closes "
+                        f"for {security_code}"
+                    )
+                merged["adj_factor"] = (close_hfq / close_raw).round(10)
+                merged = merged.drop(columns=["_close_hfq"])
+                if prev_frame is not None and not prev_frame.empty:
+                    merged = anchor_adj_factor(prev_frame, merged)
+                warnings = validate_price_continuity(
+                    prev_close, merged, max_jump_pct=failover.max_jump_pct
+                )
+                return FetchResult(
+                    security_code=security_code,
+                    frame=merged,
+                    source_id=fetcher.source_id,
+                    retries=total_retries,
+                    failover_used=idx > 0,
+                    warnings=tuple(warnings),
+                )
+            except Exception as exc:
+                errors.append(f"{fetcher.source_id}[try={attempt + 1}]: {exc}")
+                if attempt + 1 < failover.max_retries:
+                    total_retries += 1
+                    delay = failover.backoff_base * (2**attempt)
+                    if delay > 0:
+                        failover.sleep_fn(delay)
+    raise RuntimeError(
+        f"all dual-basis market data sources failed for {security_code}: " + "; ".join(errors)
+    )
+
+
+def derive_corporate_actions_from_adj_factor(
+    market_frame: pd.DataFrame,
+    *,
+    tol: float = 1e-4,
+) -> pd.DataFrame:
+    """Derive deterministic corporate_actions rows from step changes in adj_factor.
+
+    On an ex-date t where ``ratio = adj_factor[t] / adj_factor[t-1]`` deviates from 1.0:
+    - Large discrete jumps (ratio >= 1.5 or ratio <= 0.67, or near-integer/tenth split ratio
+      above 1.2) are classified as ``split`` / ``reverse_split``.
+    - Moderate positive jumps are classified as ``cash_dividend`` with
+      ``cash_per_share = prev_close_raw * (1 - 1 / ratio)``.
+    """
+    columns = ["ex_date", "security_code", "action_type", "cash_per_share", "split_ratio"]
+    if market_frame.empty or "adj_factor" not in market_frame.columns:
+        return pd.DataFrame(columns=columns)
+    ordered = market_frame.copy()
+    ordered["trade_date"] = pd.to_datetime(ordered["trade_date"])
+    ordered = ordered.sort_values(["security_code", "trade_date"]).reset_index(drop=True)
+    rows: list[dict[str, object]] = []
+    for code, grp in ordered.groupby("security_code", sort=True):
+        factors = pd.to_numeric(grp["adj_factor"], errors="coerce").to_list()
+        closes = pd.to_numeric(grp["close"], errors="coerce").to_list()
+        dates = grp["trade_date"].to_list()
+        for idx in range(1, len(dates)):
+            prev_f = factors[idx - 1]
+            curr_f = factors[idx]
+            prev_c = closes[idx - 1]
+            if (
+                not math.isfinite(prev_f)
+                or not math.isfinite(curr_f)
+                or prev_f <= 0
+                or curr_f <= 0
+            ):
+                continue
+            ratio = curr_f / prev_f
+            if abs(ratio - 1.0) <= tol:
+                continue
+            ex_date = pd.Timestamp(dates[idx]).normalize()
+            if ratio <= 0.67:
+                rows.append(
+                    {
+                        "ex_date": ex_date,
+                        "security_code": str(code),
+                        "action_type": "reverse_split",
+                        "cash_per_share": 0.0,
+                        "split_ratio": round(ratio, 6),
+                    }
+                )
+            elif ratio >= 1.5 or (ratio > 1.2 and abs(ratio - round(ratio, 1)) < 0.02):
+                rows.append(
+                    {
+                        "ex_date": ex_date,
+                        "security_code": str(code),
+                        "action_type": "split",
+                        "cash_per_share": 0.0,
+                        "split_ratio": round(ratio, 6),
+                    }
+                )
+            elif ratio > 1.0 and math.isfinite(prev_c) and prev_c > 0:
+                cash_per_share = prev_c * (1.0 - 1.0 / ratio)
+                if cash_per_share > 0:
+                    rows.append(
+                        {
+                            "ex_date": ex_date,
+                            "security_code": str(code),
+                            "action_type": "cash_dividend",
+                            "cash_per_share": round(cash_per_share, 6),
+                            "split_ratio": 1.0,
+                        }
+                    )
+    if not rows:
+        return pd.DataFrame(columns=columns)
+    return pd.DataFrame(rows, columns=columns)
+
+
+DEFAULT_EASTMONEY_CORP_ACTIONS_ENDPOINT = "https://fundf10.eastmoney.com/fhsp_{code}.html"
+CORPORATE_ACTION_COLUMNS = [
+    "ex_date",
+    "security_code",
+    "action_type",
+    "cash_per_share",
+    "split_ratio",
+    "source",
+    "known_at",
+]
+
+
+def parse_eastmoney_corporate_actions_html(
+    html: str,
+    security_code: str,
+    start: str,
+    end: str,
+    *,
+    known_at: str | None = None,
+) -> pd.DataFrame:
+    """Parse Eastmoney fund dividend & split HTML tables into corporate_actions/1.0."""
+    start_ts = pd.Timestamp(start)
+    end_ts = pd.Timestamp(end)
+    capture_ts = known_at or pd.Timestamp.now(tz="Asia/Shanghai").isoformat()
+    rows: list[dict[str, object]] = []
+
+    tables = re.findall(r"<table[^>]*>.*?</table>", html, flags=re.IGNORECASE | re.DOTALL)
+    for table in tables:
+        tr_list = re.findall(r"<tr[^>]*>(.*?)</tr>", table, flags=re.IGNORECASE | re.DOTALL)
+        if not tr_list:
+            continue
+        headers = [
+            re.sub(r"<[^>]+>", "", cell).strip()
+            for cell in re.findall(
+                r"<t[hd][^>]*>(.*?)</t[hd]>", tr_list[0], flags=re.IGNORECASE | re.DOTALL
+            )
+        ]
+        header_text = " ".join(headers)
+        is_dividend = ("除息日" in header_text) and (
+            "每份分红" in header_text or "分红" in header_text
+        )
+        is_split = ("拆分折算日" in header_text or "拆分日" in header_text) and (
+            "拆分折算比例" in header_text or "拆分比例" in header_text
+        )
+        if not (is_dividend or is_split):
+            continue
+        for tr in tr_list[1:]:
+            cells = [
+                re.sub(r"<[^>]+>", "", cell).strip()
+                for cell in re.findall(
+                    r"<td[^>]*>(.*?)</td>", tr, flags=re.IGNORECASE | re.DOTALL
+                )
+            ]
+            if len(cells) < 3:
+                continue
+            if is_dividend:
+                ex_date_idx = next((i for i, h in enumerate(headers) if "除息日" in h), 2)
+                amt_idx = next((i for i, h in enumerate(headers) if "分红" in h), 3)
+                if ex_date_idx >= len(cells) or amt_idx >= len(cells):
+                    continue
+                ex_dt = pd.to_datetime(cells[ex_date_idx], errors="coerce")
+                m_amt = re.search(r"([0-9]+(?:\.[0-9]+)?)", cells[amt_idx])
+                if pd.isna(ex_dt) or not m_amt:
+                    continue
+                cash_val = float(m_amt.group(1))
+                if cash_val <= 0 or ex_dt < start_ts or ex_dt > end_ts:
+                    continue
+                rows.append(
+                    {
+                        "ex_date": pd.Timestamp(ex_dt).normalize(),
+                        "security_code": security_code,
+                        "action_type": "cash_dividend",
+                        "cash_per_share": round(cash_val, 6),
+                        "split_ratio": 1.0,
+                        "source": "eastmoney_corporate_actions",
+                        "known_at": capture_ts,
+                    }
+                )
+            elif is_split:
+                ex_date_idx = next(
+                    (i for i, h in enumerate(headers) if "拆分" in h and "日" in h), 1
+                )
+                ratio_idx = next((i for i, h in enumerate(headers) if "比例" in h), 3)
+                if ex_date_idx >= len(cells) or ratio_idx >= len(cells):
+                    continue
+                ex_dt = pd.to_datetime(cells[ex_date_idx], errors="coerce")
+                ratio_cell = cells[ratio_idx]
+                m_colon = re.search(r"1\s*[:：]\s*([0-9]+(?:\.[0-9]+)?)", ratio_cell)
+                m_num = re.search(r"([0-9]+(?:\.[0-9]+)?)", ratio_cell)
+                m_ratio = m_colon or m_num
+                if pd.isna(ex_dt) or m_ratio is None:
+                    continue
+                ratio_val = float(m_ratio.group(1))
+                if ratio_val <= 0 or abs(ratio_val - 1.0) <= 1e-6:
+                    continue
+                if ex_dt < start_ts or ex_dt > end_ts:
+                    continue
+                rows.append(
+                    {
+                        "ex_date": pd.Timestamp(ex_dt).normalize(),
+                        "security_code": security_code,
+                        "action_type": "split" if ratio_val > 1.0 else "reverse_split",
+                        "cash_per_share": 0.0,
+                        "split_ratio": round(ratio_val, 6),
+                        "source": "eastmoney_corporate_actions",
+                        "known_at": capture_ts,
+                    }
+                )
+
+    if not rows:
+        return pd.DataFrame(columns=CORPORATE_ACTION_COLUMNS)
+    frame = pd.DataFrame(rows, columns=CORPORATE_ACTION_COLUMNS)
+    return frame.drop_duplicates(
+        subset=["ex_date", "security_code", "action_type"], keep="last"
+    ).sort_values(["security_code", "ex_date"]).reset_index(drop=True)
+
+
+def fetch_corporate_actions(
+    security_code: str,
+    start: str,
+    end: str,
+    *,
+    endpoint: str = DEFAULT_EASTMONEY_CORP_ACTIONS_ENDPOINT,
+    timeout: float = 20.0,
+    known_at: str | None = None,
+) -> pd.DataFrame:
+    """Fetch authoritative dividend and split records from Eastmoney (zero-credential HTTPS)."""
+    bare_code = security_code.strip().upper().split(".")[0]
+    url = endpoint.format(code=bare_code)
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0",
+            "Referer": "https://fundf10.eastmoney.com/",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        html = resp.read().decode("utf-8", errors="ignore")
+    return parse_eastmoney_corporate_actions_html(
+        html, security_code.strip().upper(), start, end, known_at=known_at
+    )
+
+
+def check_unexplained_adj_factor_jumps(
+    market_frame: pd.DataFrame,
+    corporate_actions_frame: pd.DataFrame | None,
+    *,
+    tol: float = 1e-4,
+) -> list[str]:
+    """Return warning strings whenever adj_factor jumps without a matching corporate_actions row."""
+    if market_frame.empty or "adj_factor" not in market_frame.columns:
+        return []
+    known_events: set[tuple[str, str]] = set()
+    if (
+        corporate_actions_frame is not None
+        and not corporate_actions_frame.empty
+        and {"security_code", "ex_date"}.issubset(corporate_actions_frame.columns)
+    ):
+        for row in corporate_actions_frame.itertuples(index=False):
+            ex_dt = pd.Timestamp(getattr(row, "ex_date")).date().isoformat()
+            known_events.add((str(getattr(row, "security_code")).strip().upper(), ex_dt))
+
+    ordered = market_frame.copy()
+    ordered["trade_date"] = pd.to_datetime(ordered["trade_date"])
+    ordered = ordered.sort_values(["security_code", "trade_date"]).reset_index(drop=True)
+    warnings: list[str] = []
+    for code, grp in ordered.groupby("security_code", sort=True):
+        code_norm = str(code).strip().upper()
+        factors = pd.to_numeric(grp["adj_factor"], errors="coerce").to_list()
+        dates = grp["trade_date"].to_list()
+        for idx in range(1, len(dates)):
+            prev_f = factors[idx - 1]
+            curr_f = factors[idx]
+            if (
+                not math.isfinite(prev_f)
+                or not math.isfinite(curr_f)
+                or prev_f <= 0
+                or curr_f <= 0
+            ):
+                continue
+            ratio = curr_f / prev_f
+            if abs(ratio - 1.0) <= tol:
+                continue
+            ex_str = pd.Timestamp(dates[idx]).date().isoformat()
+            if (code_norm, ex_str) not in known_events:
+                warnings.append(
+                    f"corporate_action_unexplained_adj_jump:{code_norm}@{ex_str}:ratio={ratio:.6f}"
+                )
+    return warnings

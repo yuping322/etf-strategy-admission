@@ -378,6 +378,7 @@ def evaluate_config(
                     allocation=allocation,
                     runtime=runtime,
                     strategy=registered.strategy,
+                    strategy_family=card.family,
                     provider=provider,
                     instruments=instruments,
                     prices=prices,
@@ -718,6 +719,7 @@ def _run_strategy_scenario(
     allocation: StrategyAllocation,
     runtime: RuntimeSpec,
     strategy: object,
+    strategy_family: str = "",
     provider: ETFDataProvider,
     instruments: pd.DataFrame,
     prices: pd.DataFrame,
@@ -741,6 +743,20 @@ def _run_strategy_scenario(
     current_target: dict[str, float] = {}
     current_intent_id = f"{runtime.strategy_id}_{calendar[0].date().isoformat()}"
     last_scheduled_rebalance: pd.Timestamp | None = None
+    explicit_price_mode = (
+        str(runtime.signal_config.get("price_mode", "")).strip().lower()
+        if isinstance(runtime.signal_config, dict)
+        else ""
+    )
+    view_price_mode = (
+        explicit_price_mode
+        if explicit_price_mode in {"raw", "hfq"}
+        else (
+            "raw"
+            if strategy_family == "relative_value" or runtime.strategy_id == "etf_premium_discount"
+            else "hfq"
+        )
+    )
     known_cutoffs = _historical_known_cutoffs(
         data_frames,
         calendar,
@@ -757,11 +773,31 @@ def _run_strategy_scenario(
         )
         bounded_prices = prices[prices["trade_date"].le(pd.Timestamp(context.as_of_date))]
         bounded_frames: dict[str, pd.DataFrame] = {}
+        cutoff_ts = pd.Timestamp(context.known_cutoff)
+        cutoff_utc = (
+            cutoff_ts.tz_localize("Asia/Shanghai").tz_convert("UTC")
+            if cutoff_ts.tzinfo is None
+            else cutoff_ts.tz_convert("UTC")
+        )
+        as_of_ts = pd.Timestamp(context.as_of_date)
         for name, frame in data_frames.items():
             current = frame.copy()
             if "trade_date" in current.columns:
                 current["trade_date"] = pd.to_datetime(current["trade_date"])
-                current = current.loc[current["trade_date"].le(pd.Timestamp(context.as_of_date))]
+                current = current.loc[current["trade_date"].le(as_of_ts)]
+            elif "ex_date" in current.columns:
+                ex_dt = pd.to_datetime(current["ex_date"], errors="coerce")
+                current = current.loc[ex_dt.le(as_of_ts)]
+                if "known_at" in current.columns and not current.empty:
+                    pk = pd.to_datetime(current["known_at"], errors="coerce")
+                    if pk.isna().any():
+                        pk = pd.to_datetime(current["known_at"], errors="coerce", utc=True)
+                    known_utc = (
+                        pk.dt.tz_localize("Asia/Shanghai").dt.tz_convert("UTC")
+                        if pk.dt.tz is None
+                        else pk.dt.tz_convert("UTC")
+                    )
+                    current = current.loc[known_utc.le(cutoff_utc)]
             bounded_frames[name] = current
         data_view = StrategyDataView(
             bounded_prices,
@@ -770,6 +806,7 @@ def _run_strategy_scenario(
             pd.Timestamp(context.known_cutoff),
             _dataset_frames=bounded_frames,
             _allowed_fields=allowed_fields,
+            price_mode=view_price_mode,
         )
         scheduled = _should_rebalance(
             runtime,
@@ -917,32 +954,41 @@ def _run_strategy_scenario(
                         ratio = float(getattr(ca_row, "split_ratio", 1.0) or 1.0)
                         if ratio == ratio and ratio > 0:
                             current_close[ca_code] = base_px / ratio
-        current_nav = float(account.cash or 0.0) + sum(
-            shares * account.effective_price(code, current_close)
-            for code, shares in account.holdings.items()
-        )
-        execution = execute_rebalance(
-            run_id=config.run_id,
-            strategy_id=runtime.strategy_id,
-            strategy_version=runtime.strategy_version,
-            intent_id=intent_id,
-            trade_date=pd.Timestamp(effective),
-            current_prices=current_close,
-            execution_bars=next_bars,
-            target_weights=target,
-            current_holdings=account.holdings,
-            cash=float(account.cash or 0.0),
-            scenario=scenario,
-            nav=current_nav,
-            instrument_master=instruments,
-            locked_shares=account.locked_shares,
-        )
-        account.apply_execution(
-            execution.records,
-            execution.cash_after,
-            execution.holdings_after,
-            instrument_master=instruments,
-        )
+        should_execute = scheduled and result is not None and result.status == "READY"
+        if should_execute:
+            current_nav = float(account.cash or 0.0) + sum(
+                shares * account.effective_price(code, current_close)
+                for code, shares in account.holdings.items()
+            )
+            execution = execute_rebalance(
+                run_id=config.run_id,
+                strategy_id=runtime.strategy_id,
+                strategy_version=runtime.strategy_version,
+                intent_id=intent_id,
+                trade_date=pd.Timestamp(effective),
+                current_prices=current_close,
+                execution_bars=next_bars,
+                target_weights=target,
+                current_holdings=account.holdings,
+                cash=float(account.cash or 0.0),
+                scenario=scenario,
+                nav=current_nav,
+                instrument_master=instruments,
+                locked_shares=account.locked_shares,
+            )
+            account.apply_execution(
+                execution.records,
+                execution.cash_after,
+                execution.holdings_after,
+                instrument_master=instruments,
+            )
+            exec_records = execution.records
+            total_fees = execution.total_fees
+            total_filled_notional = execution.total_filled_notional
+        else:
+            exec_records = pd.DataFrame()
+            total_fees = 0.0
+            total_filled_notional = 0.0
         close_prices = (
             prices[prices["trade_date"].eq(effective)].set_index("security_code")["close"].to_dict()
         )
@@ -950,17 +996,17 @@ def _run_strategy_scenario(
             pd.Timestamp(effective),
             close_prices,
             target,
-            execution.records,
-            execution.total_fees,
+            exec_records,
+            total_fees,
         )
-        execution_frames.append(execution.records)
+        execution_frames.append(exec_records)
         rebalance_rows.append(
             {
                 "trade_date": pd.Timestamp(effective),
                 "intent_id": intent_id,
                 "target_weight_sum": float(sum(target.values())),
-                "filled_notional": execution.total_filled_notional,
-                "total_fees": execution.total_fees,
+                "filled_notional": total_filled_notional,
+                "total_fees": total_fees,
                 "scenario_id": scenario.scenario_id,
             }
         )
@@ -1223,9 +1269,20 @@ def _write_portfolio_review_outputs(
     # NAV/IOPV and index returns are optional datasets; absence is explicit evidence.
     prices_with_returns = prices.copy()
     if "return" not in prices_with_returns:
-        prices_with_returns["return"] = prices_with_returns.groupby("security_code")[
-            "close"
-        ].pct_change(fill_method=None)
+        prices_with_returns = prices_with_returns.sort_values(["security_code", "trade_date"])
+        if "adj_factor" in prices_with_returns.columns:
+            adj = pd.to_numeric(prices_with_returns["adj_factor"], errors="coerce").fillna(1.0)
+            prices_with_returns["_eff_close"] = (
+                pd.to_numeric(prices_with_returns["close"], errors="coerce") * adj
+            )
+            prices_with_returns["return"] = prices_with_returns.groupby("security_code")[
+                "_eff_close"
+            ].pct_change(fill_method=None)
+            prices_with_returns = prices_with_returns.drop(columns=["_eff_close"])
+        else:
+            prices_with_returns["return"] = prices_with_returns.groupby("security_code")[
+                "close"
+            ].pct_change(fill_method=None)
     tracking_loader = getattr(provider, "tracking_benchmark_returns", None)
     tracking_benchmarks = (
         tracking_loader(config.start, config.end)

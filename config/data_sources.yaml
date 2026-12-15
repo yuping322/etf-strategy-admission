@@ -32,3 +32,10 @@ sources:
     data_role: licensed_or_purchased_market_data
     adjustment_policy: vendor_declared
     point_in_time: vendor_manifest_required
+  - source_id: eastmoney_corporate_actions
+    adapter: eastmoney_corporate_actions
+    provider: Eastmoney
+    endpoint: https://fundf10.eastmoney.com/fhsp_{code}.html
+    data_role: etf_corporate_actions
+    adjustment_policy: authoritative_dividend_split
+    point_in_time: ex_date_publication

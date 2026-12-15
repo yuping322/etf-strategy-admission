@@ -1,0 +1,17 @@
+schema_version: etf_strategy_profile/1.0
+strategy_id: etf_fixed_income_plus
+strategy_version: v1
+profile_id: fixed_income_static_v1
+required_history_sessions: {etf_market_daily: 1}
+universe: fixed_income_plus_4etf_pool
+signal:
+  implementation: static_drift_band_v1
+  relative_drift_threshold: 0.15
+  target_weights:
+    511010.SH: 0.70
+    518880.SH: 0.14
+    510880.SH: 0.08
+    513100.SH: 0.08
+rebalance: {frequency: daily}
+risk_budget: {max_single_etf_weight: 0.85, max_total_exposure: 1.0}
+execution_policy: {policy_id: etf_execution_policy, policy_version: "1.0"}

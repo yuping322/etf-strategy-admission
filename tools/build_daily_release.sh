@@ -37,6 +37,8 @@ cp "$REPO_ROOT/tools/run_daily_paper_cron.sh" "$BUILD_ROOT/source/tools/"
 cp "$REPO_ROOT/tools/run_personal_forward_cron.sh" "$BUILD_ROOT/source/tools/"
 cp "$REPO_ROOT/tools/install_personal_forward_crontab.sh" "$BUILD_ROOT/source/tools/"
 cp "$REPO_ROOT/tools/release_integrity.py" "$BUILD_ROOT/source/tools/"
+cp "$REPO_ROOT/tools/notify_webhook.py" "$BUILD_ROOT/source/tools/"
+cp "$REPO_ROOT/tools/refresh_strategy_wheels.sh" "$BUILD_ROOT/source/tools/"
 cp "$REPO_ROOT/scripts/fetch_tencent_etf_bundle.py" "$BUILD_ROOT/source/scripts/"
 cp "$REPO_ROOT/scripts/update_tencent_etf_bundle.py" "$BUILD_ROOT/source/scripts/"
 
@@ -80,8 +82,30 @@ uv pip install --python "$TARGET/venv/bin/python" "$TARGET/wheels/core"/etf_stra
 uv pip install --python "$TARGET/venv/bin/python" --no-deps "$TARGET/wheels/core"/analysis_v2-*.whl >/dev/null
 uv pip install --python "$TARGET/venv/bin/python" --no-deps "$TARGET/wheels/strategies"/*.whl >/dev/null
 
-RELEASE_SHA256="$("$TARGET/venv/bin/python" "$TARGET/source/tools/release_integrity.py" hash "$TARGET")"
-printf '{\n  "schema_version": "etf_runtime_release/2.0",\n  "release_id": "%s",\n  "release_sha256": "%s",\n  "source": "clean-workspace-copy",\n  "core_wheel_dir": "%s/wheels/core",\n  "strategy_wheel_dir": "%s/wheels/strategies",\n  "venv": "%s/venv"\n}\n' \
-  "$RELEASE_ID" "$RELEASE_SHA256" "$TARGET" "$TARGET" "$TARGET" > "$TARGET/release_manifest.json"
+"$TARGET/venv/bin/python" - "$TARGET" "$RELEASE_ID" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+target = Path(sys.argv[1]).resolve()
+release_id = sys.argv[2]
+sys.path.insert(0, str(target / "source" / "tools"))
+import release_integrity
+
+payload = {
+    "schema_version": "etf_runtime_release/2.0",
+    "release_id": release_id,
+    "release_sha256": release_integrity.release_hash(target),
+    "source": "clean-workspace-copy",
+    "core_wheel_dir": str(target / "wheels" / "core"),
+    "strategy_wheel_dir": str(target / "wheels" / "strategies"),
+    "venv": str(target / "venv"),
+}
+payload.update(release_integrity.config_digests(target))
+(target / "release_manifest.json").write_text(
+    json.dumps(payload, indent=2, sort_keys=True) + "\n",
+    encoding="utf-8",
+)
+PY
 "$TARGET/venv/bin/python" "$TARGET/source/tools/release_integrity.py" verify "$TARGET" >/dev/null
 printf '%s\n' "$TARGET"

@@ -10,6 +10,22 @@ from pathlib import Path
 
 import yaml
 
+CONFIG_SCHEMA_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("xshg_calendar_overrides.yaml", "xshg_calendar_overrides/1.0", "calendar_overrides"),
+    ("period_spec.yaml", "etf_period_spec/1.0", "period_spec"),
+    ("source_locks.yaml", "source_locks/1.0", "source_locks"),
+    ("instrument_catalog.yaml", "instrument_catalog/1.0", "instrument_catalog"),
+    ("portfolio_policy.yaml", "portfolio_policy/1.0", "portfolio_policy"),
+)
+
+
+def _config_dir(root: Path) -> Path:
+    """Resolve config directory for both built releases (source/config) and source checkouts."""
+    source_cfg = root / "source" / "config"
+    if source_cfg.is_dir():
+        return source_cfg
+    return root / "config"
+
 
 def release_hash(root: Path) -> str:
     digest = hashlib.sha256()
@@ -32,14 +48,33 @@ def release_hash(root: Path) -> str:
     return digest.hexdigest()
 
 
-def _calendar_override_digest(root: Path) -> str | None:
-    override_path = root / "config" / "xshg_calendar_overrides.yaml"
-    if not override_path.is_file():
+def _config_file_digest(cfg_dir: Path, filename: str, expected_schema: str) -> str | None:
+    path = cfg_dir / filename
+    if not path.is_file():
         return None
-    raw = yaml.safe_load(override_path.read_text(encoding="utf-8")) or {}
-    if not isinstance(raw, dict) or raw.get("schema_version") != "xshg_calendar_overrides/1.0":
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if not isinstance(raw, dict) or raw.get("schema_version") != expected_schema:
         return "INVALID_SCHEMA"
-    return hashlib.sha256(override_path.read_bytes()).hexdigest()
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _calendar_override_digest(root: Path) -> str | None:
+    return _config_file_digest(
+        _config_dir(root),
+        "xshg_calendar_overrides.yaml",
+        "xshg_calendar_overrides/1.0",
+    )
+
+
+def config_digests(root: Path) -> dict[str, str]:
+    """Return valid SHA-256 digests for all recognized config files present under root."""
+    cfg_dir = _config_dir(root)
+    out: dict[str, str] = {}
+    for filename, expected_schema, key_prefix in CONFIG_SCHEMA_SPECS:
+        digest = _config_file_digest(cfg_dir, filename, expected_schema)
+        if digest is not None and digest != "INVALID_SCHEMA":
+            out[f"{key_prefix}_sha256"] = digest
+    return out
 
 
 def verify(root: Path) -> dict[str, object]:
@@ -50,52 +85,42 @@ def verify(root: Path) -> dict[str, object]:
     actual = release_hash(root)
     expected = str(raw.get("release_sha256", ""))
     issues: list[str] = [] if actual == expected else ["release_sha256_mismatch"]
-    cal_digest = _calendar_override_digest(root)
-    if cal_digest == "INVALID_SCHEMA":
-        issues.append("calendar_overrides_invalid_schema")
-    expected_cal = raw.get("calendar_overrides_sha256")
-    if expected_cal and cal_digest != str(expected_cal):
-        issues.append("calendar_overrides_sha256_mismatch")
+    cfg_dir = _config_dir(root)
     result: dict[str, object] = {
         "status": "PASS" if not issues else "BLOCK",
         "release_id": raw.get("release_id", ""),
         "expected_sha256": expected,
         "actual_sha256": actual,
+        "config_dir": cfg_dir.relative_to(root).as_posix() if cfg_dir.is_dir() else "config",
         "issues": issues,
     }
-    if cal_digest is not None:
-        result["calendar_overrides_sha256"] = cal_digest
-    period_spec = root / "config" / "period_spec.yaml"
-    if period_spec.is_file():
-        ps_raw = yaml.safe_load(period_spec.read_text(encoding="utf-8")) or {}
-        if not isinstance(ps_raw, dict) or ps_raw.get("schema_version") != "etf_period_spec/1.0":
-            issues.append("period_spec_invalid_schema")
-        ps_digest = hashlib.sha256(period_spec.read_bytes()).hexdigest()
-        result["period_spec_sha256"] = ps_digest
-        if raw.get("period_spec_sha256") and str(raw["period_spec_sha256"]) != ps_digest:
-            issues.append("period_spec_sha256_mismatch")
-    source_locks = root / "config" / "source_locks.yaml"
-    if source_locks.is_file():
-        sl_raw = yaml.safe_load(source_locks.read_text(encoding="utf-8")) or {}
-        if not isinstance(sl_raw, dict) or sl_raw.get("schema_version") != "source_locks/1.0":
-            issues.append("source_locks_invalid_schema")
-        sl_digest = hashlib.sha256(source_locks.read_bytes()).hexdigest()
-        result["source_locks_sha256"] = sl_digest
-        if raw.get("source_locks_sha256") and str(raw["source_locks_sha256"]) != sl_digest:
-            issues.append("source_locks_sha256_mismatch")
+    for filename, expected_schema, key_prefix in CONFIG_SCHEMA_SPECS:
+        digest = _config_file_digest(cfg_dir, filename, expected_schema)
+        digest_key = f"{key_prefix}_sha256"
+        if digest == "INVALID_SCHEMA":
+            issues.append(f"{key_prefix}_invalid_schema")
+        elif digest is not None:
+            result[digest_key] = digest
+        expected_digest = raw.get(digest_key)
+        if expected_digest and digest != str(expected_digest):
+            issues.append(f"{key_prefix}_sha256_mismatch")
     result["status"] = "PASS" if not issues else "BLOCK"
     return result
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["hash", "verify"])
+    parser.add_argument("command", choices=["hash", "verify", "digests"])
     parser.add_argument("root", type=Path)
     args = parser.parse_args()
+    resolved = args.root.resolve()
     if args.command == "hash":
-        print(release_hash(args.root.resolve()))
+        print(release_hash(resolved))
         return
-    receipt = verify(args.root.resolve())
+    if args.command == "digests":
+        print(json.dumps(config_digests(resolved), indent=2, sort_keys=True))
+        return
+    receipt = verify(resolved)
     print(json.dumps(receipt, indent=2, sort_keys=True))
     raise SystemExit(0 if receipt["status"] == "PASS" else 1)
 

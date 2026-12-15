@@ -66,3 +66,8 @@ session whose market/NAV bundle is stale or future-dated writes
 The fixed release, bundle, strategy wheel registry, universe membership and
 calendar hashes are persisted in the daily job. Report HTML is a projection of
 those immutable artifacts and `latest.html` is presentation-only.
+
+## Batch 32 Portfolio Ledger Extension (`portfolio_book_config/3.0`)
+
+- Portfolio books reuse `paper_session/4.0` under `<state_root>/portfolio/strategy_id=<portfolio_id>/trade_date=YYYY-MM-DD/` alongside `portfolio_target.json`, `risk_breaches.json`, and `../portfolio_book_config.json` (`schema_version: portfolio_book_config/3.0`).
+- `cash.parquet` includes `session_start_cash` (pre-dividend) and `cash_before_execution` (`session_start_cash + dividends`).

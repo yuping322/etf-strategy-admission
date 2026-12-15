@@ -18,4 +18,6 @@ __all__ = [
     "RiskBreachRecord",
     "StrategyWeightSpec",
     "load_portfolio_policy",
+    "run_portfolio_backtest",
 ]
+from .backtest import run_portfolio_backtest

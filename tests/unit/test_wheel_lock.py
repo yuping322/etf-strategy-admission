@@ -18,4 +18,4 @@ def test_strategy_wheel_lock_matches_release_directory() -> None:
         pytest.skip("release wheel directory is not present")
     receipt = verify_wheel_lock(root / "dependency/strategy_wheels.lock.yaml", wheel_dir)
     assert receipt["status"] == "PASS"
-    assert receipt["wheel_count"] == 8
+    assert receipt["wheel_count"] == 12

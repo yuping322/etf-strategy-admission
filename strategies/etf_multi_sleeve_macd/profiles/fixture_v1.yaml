@@ -1,0 +1,23 @@
+schema_version: etf_strategy_profile/1.0
+strategy_id: etf_multi_sleeve_macd
+strategy_version: v1
+profile_id: fixture_v1
+required_datasets: [index_market_daily]
+required_history_sessions: {etf_market_daily: 40, index_market_daily: 40}
+universe: multi_sleeve_macd_6etf_pool
+signal:
+  implementation: multi_sleeve_macd_v1
+  macd_fast: 12
+  macd_slow: 26
+  macd_signal: 9
+  div_ytd_floor_pct: -6.0
+  reference_index: 000300.XSHG
+  growth_code: 159949.SZ
+  overseas_code: 513100.SH
+  dividend_code: 510880.SH
+  gold_code: 518880.SH
+  bond_code: 511010.SH
+  cash_code: 511880.SH
+rebalance: {frequency: monthly}
+risk_budget: {max_single_etf_weight: 0.50, max_total_exposure: 1.0}
+execution_policy: {policy_id: etf_execution_policy, policy_version: "1.0"}

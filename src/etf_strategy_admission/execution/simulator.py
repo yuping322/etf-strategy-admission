@@ -375,7 +375,7 @@ def _execute_one(
     if side == "buy":
         fill_notional = min(fill_notional, cash)
     shares = float(math.floor(fill_notional / price / scenario.lot_size) * scenario.lot_size)
-    if shares <= 0 and side == "sell" and target_weight <= 1e-12:
+    if side == "sell" and target_weight <= 1e-12:
         held_now = holdings.get(code, 0.0)
         locked_now = float(locked_shares.get(code, 0.0)) if locked_shares else 0.0
         sellable_now = max(0.0, held_now - locked_now)

@@ -115,6 +115,11 @@ def validate_price_panel(frame: pd.DataFrame) -> None:
         values = pd.to_numeric(frame[column], errors="coerce")
         if values.isna().any() or (values < 0).any():
             raise ValueError(f"price panel contains invalid {column}")
+    if "adj_factor" in frame.columns:
+        adj = pd.to_numeric(frame["adj_factor"], errors="coerce")
+        finite = adj.map(lambda v: v == v and abs(v) != float("inf"))
+        if adj.isna().any() or (adj <= 0).any() or (~finite).any():
+            raise ValueError("price panel contains invalid adj_factor")
 
 
 def upgrade_instrument_master(frame: pd.DataFrame) -> pd.DataFrame:

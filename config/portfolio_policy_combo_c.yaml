@@ -1,0 +1,26 @@
+schema_version: portfolio_policy/1.0
+portfolio_id: combo_c_alpha_div_v1
+allocation_mode: static_weight
+strategy_weights:
+  - strategy_id: etf_momentum_return
+    version: v2
+    weight: 0.30
+  - strategy_id: etf_momentum_r2
+    version: v1
+    weight: 0.20
+  - strategy_id: etf_fixed_income_plus
+    version: v1
+    weight: 0.20
+  - strategy_id: etf_all_weather_es
+    version: v1
+    weight: 0.15
+  - strategy_id: etf_contrarian_fear_greed
+    version: v1
+    weight: 0.15
+risk_limits:
+  max_gross_exposure: 1.00
+  max_single_instrument_weight: 0.45
+  max_sector_weight: 0.65
+  max_clone_group_weight: 0.50
+  min_cash_buffer: 0.00
+breach_policy: cap_and_park_cash

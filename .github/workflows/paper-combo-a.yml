@@ -1,0 +1,106 @@
+name: "Paper COMBO A (Core Def)"
+
+on:
+  schedule:
+    # 17:30 Asia/Shanghai (UTC+8) Monday-Friday, after A-share close & data settlement
+    - cron: "30 9 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      target_date:
+        description: "Trade date: auto (strict CST today), latest_closed, or YYYY-MM-DD"
+        required: false
+        default: "auto"
+      code_ref:
+        description: "Pinned git version tag or ref to execute"
+        required: false
+        default: "v2.1.0-paper-combos"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: paper-combo-a
+  cancel-in-progress: false
+
+env:
+  CODE_VERSION_TAG: v2.1.0-paper-combos
+  COMBO_NAME: combo_a
+  CONFIG_REL: config/daily_paper_combo_a.yaml
+  STATE_BRANCH: paper-state/combo-a
+
+jobs:
+  daily-paper-combo-a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout pinned strategy code (${{ inputs.code_ref || env.CODE_VERSION_TAG }})
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.code_ref || env.CODE_VERSION_TAG }}
+          path: app
+          fetch-depth: 0
+
+      - name: Prepare isolated state branch (${{ env.STATE_BRANCH }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p paper_state
+          git -C paper_state init -b "$STATE_BRANCH"
+          git -C paper_state config user.name "github-actions[bot]"
+          git -C paper_state config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C paper_state remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          if git -C paper_state ls-remote --exit-code --heads origin "$STATE_BRANCH" >/dev/null 2>&1; then
+            git -C paper_state fetch --depth=1 origin "$STATE_BRANCH"
+            git -C paper_state checkout -B "$STATE_BRANCH" FETCH_HEAD
+          else
+            git -C paper_state checkout --orphan "$STATE_BRANCH"
+            printf '# Paper state branch for %s\n' "$COMBO_NAME" > paper_state/README.md
+          fi
+
+      - name: Set up uv and Python environment
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: "app/uv.lock"
+
+      - name: Install frozen dependencies
+        working-directory: app
+        run: uv sync --frozen --no-dev
+
+      - name: Run COMBO A daily paper pipeline
+        id: paper
+        env:
+          ETF_ADMISSION_WEBHOOK_URL: ${{ secrets.ETF_ADMISSION_WEBHOOK_URL }}
+          ETF_ADMISSION_WEBHOOK_TYPE: ${{ secrets.ETF_ADMISSION_WEBHOOK_TYPE }}
+          ETF_ADMISSION_DINGTALK_WEBHOOK: ${{ secrets.ETF_ADMISSION_DINGTALK_WEBHOOK }}
+          ETF_ADMISSION_TENCENT_ENDPOINT: ${{ vars.ETF_ADMISSION_TENCENT_ENDPOINT || 'https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get' }}
+        run: |
+          bash app/tools/run_gha_combo_paper.sh \
+            --combo "$COMBO_NAME" \
+            --config "app/$CONFIG_REL" \
+            --work-root "$PWD/paper_state" \
+            --target-date "${{ inputs.target_date || 'auto' }}" \
+            --version-tag "${{ inputs.code_ref || env.CODE_VERSION_TAG }}"
+
+      - name: Persist immutable state & reports to ${{ env.STATE_BRANCH }}
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd paper_state
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "paper(${COMBO_NAME}): $(TZ=Asia/Shanghai date +%F) [${{ inputs.code_ref || env.CODE_VERSION_TAG }}]"
+            git push origin "HEAD:${STATE_BRANCH}"
+          else
+            echo "No state changes to commit."
+          fi
+
+      - name: Upload daily HTML report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: report-${{ env.COMBO_NAME }}-${{ github.run_number }}
+          path: paper_state/reports
+          retention-days: 30
+          if-no-files-found: ignore

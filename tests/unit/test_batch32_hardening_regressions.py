@@ -672,3 +672,138 @@ limits:
     assert "510300.SH" not in set(holdings["security_code"].astype(str))
     # Subsequent NO_REBALANCE days (after initial T+1 execution) must hold positions
     assert (daily_pnl.iloc[1:]["capital_usage"] > 0.9).all()
+    # NO_REBALANCE days must NOT trigger daily drift rebalancing executions
+    exec_df = pd.read_parquet(run_dir / "execution.parquet")
+    assert exec_df["trade_date"].nunique() == 1
+
+
+def test_tencent_fetcher_uses_bfq_param_for_raw_adjust(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tencent fqkline/newfqkline requires explicit ',bfq' 6th field to return unadjusted rows."""
+    import io
+
+    from etf_strategy_admission.data.fetchers.failover import TencentFqklineFetcher
+
+    seen_urls: list[str] = []
+
+    class _FakeResp(io.BytesIO):
+        def __enter__(self) -> _FakeResp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            self.close()
+
+    def _fake_urlopen(req: object, timeout: float = 30.0) -> _FakeResp:
+        url = getattr(req, "full_url", str(req))
+        seen_urls.append(url)
+        payload = {
+            "data": {
+                "sh510300": {
+                    "day": [
+                        ["2026-08-03", "4.000", "4.050", "4.060", "3.990", "100000"],
+                    ]
+                }
+            }
+        }
+        return _FakeResp(json.dumps(payload).encode("utf-8"))
+
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+    fetcher = TencentFqklineFetcher(pause=0.0)
+    df = fetcher.fetch_daily("510300.SH", "2026-08-01", "2026-08-05", adjust="none")
+    assert len(df) == 1
+    assert seen_urls and "%2Cbfq" in seen_urls[0]
+
+
+def test_parse_eastmoney_per_10_shares_dividend_and_align_split_ex_date() -> None:
+    """Per-10-shares dividend text divides by 10; split record date T aligns to ex-date T+1."""
+    from etf_strategy_admission.data.fetchers.failover import (
+        align_corporate_actions_ex_dates,
+        parse_eastmoney_corporate_actions_html,
+    )
+
+    html = """
+    <table>
+      <tr><th>年份</th><th>权益登记日</th><th>除息日</th><th>每10份分红</th><th>分红发放日</th></tr>
+      <tr><td>2026年</td><td>2026-01-16</td><td>2026-01-19</td><td>每10份派现金1.2300元</td><td>2026-01-27</td></tr>
+      <tr><td>2025年</td><td>2025-01-16</td><td>2025-01-17</td><td>每份派现金0.0550元</td><td>2025-01-23</td></tr>
+      <tr><td>2024年</td><td>2024-01-17</td><td>2024-01-18</td><td>0.6900</td><td>2024-01-23</td></tr>
+    </table>
+    <table>
+      <tr><th>年份</th><th>拆分折算日</th><th>拆分类型</th><th>拆分折算比例</th></tr>
+      <tr><td>2022年</td><td>2022-08-26</td><td>份额分拆</td><td>1:1.1454</td></tr>
+    </table>
+    """
+    ca = parse_eastmoney_corporate_actions_html(html, "510500.SH", "2022-01-01", "2026-12-31")
+    divs = ca.loc[ca["action_type"] == "cash_dividend"].set_index("ex_date")["cash_per_share"]
+    assert float(divs.loc[pd.Timestamp("2026-01-19")]) == pytest.approx(0.123, abs=1e-6)
+    assert float(divs.loc[pd.Timestamp("2025-01-17")]) == pytest.approx(0.055, abs=1e-6)
+    assert float(divs.loc[pd.Timestamp("2024-01-18")]) == pytest.approx(0.069, abs=1e-6)
+
+    # Market shows 510500 traded pre-split on 2022-08-26 and ex-split on 2022-08-29
+    mkt_rows = [
+        ("2022-08-25", 7.236, 0.2803),
+        ("2022-08-26", 7.220, 0.2803),
+        ("2022-08-29", 6.300, 0.3211),
+        ("2026-01-16", 4.859, 0.4287),
+        ("2026-01-19", 4.738, 0.4398),
+    ]
+    mkt = pd.DataFrame(
+        [
+            {
+                "trade_date": pd.Timestamp(dt),
+                "security_code": "510500.SH",
+                "close": px,
+                "adj_factor": adj,
+            }
+            for dt, px, adj in mkt_rows
+        ]
+    )
+    aligned = align_corporate_actions_ex_dates(ca, mkt)
+    split_row = aligned.loc[aligned["action_type"] == "split"].iloc[0]
+    assert pd.Timestamp(split_row["ex_date"]) == pd.Timestamp("2022-08-29")
+    # Already-aligned dividend ex-date remains 2026-01-19
+    div_dates = set(aligned.loc[aligned["action_type"] == "cash_dividend", "ex_date"])
+    assert pd.Timestamp("2026-01-19") in div_dates
+
+
+def test_portfolio_backtest_supports_versioned_profile_map_key(tmp_path: Path) -> None:
+    """profile_map accepts 'strategy_id/version' keys for multi-version strategies."""
+    dates = pd.bdate_range("2026-06-01", periods=35)
+    bundle = _make_synthetic_bundle(
+        tmp_path / "bundle_v2",
+        codes=["510300.SH", "510500.SH", "518880.SH", "511010.SH"],
+        dates=dates,
+        price_map={
+            "510300.SH": [4.0 + 0.02 * i for i in range(len(dates))],
+            "510500.SH": [6.0 + 0.01 * i for i in range(len(dates))],
+            "518880.SH": [5.0 + 0.015 * i for i in range(len(dates))],
+            "511010.SH": [110.0 + 0.01 * i for i in range(len(dates))],
+        },
+    )
+    policy_path = tmp_path / "pf_v2.yaml"
+    policy_path.write_text(
+        """schema_version: portfolio_policy/1.0
+portfolio_id: pf_v2_key
+allocation_mode: fixed_weight
+breach_policy: cap_and_park_cash
+strategy_weights:
+  - {strategy_id: etf_momentum_return, version: v2, weight: 1.0}
+limits:
+  max_total_exposure: 1.0
+  max_single_etf_weight: 1.0
+  max_clone_group_weight: 1.0
+  max_sleeve_weight: 1.0
+""",
+        encoding="utf-8",
+    )
+    res = run_portfolio_backtest(
+        policy_path=policy_path,
+        provider=ParquetETFProvider(bundle, require_manifest=True),
+        registry=discover_strategy_registry(REPO_ROOT, pd.DataFrame()),
+        output_root=tmp_path / "pf_v2_runs",
+        run_id="pf_v2_run",
+        start_date=dates[0].date().isoformat(),
+        end_date=dates[-1].date().isoformat(),
+        profile_map={"etf_momentum_return/v2": "analysis_v2_v2"},
+    )
+    assert res["status"] == "PASS"
+

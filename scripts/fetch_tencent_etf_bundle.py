@@ -24,6 +24,7 @@ from etf_strategy_admission.data.fetchers import (
     FailoverMarketDataFetcher,
     InstrumentCatalogEntry,
     TencentFqklineFetcher,
+    align_corporate_actions_ex_dates,
     derive_corporate_actions_from_adj_factor,
     fetch_corporate_actions,
     fetch_dual_basis_daily,
@@ -75,7 +76,7 @@ def fetch_daily(
     first = pd.Timestamp(start)
     while cursor >= first:
         if adjust == "none":
-            param = f"{symbol},day,{first.date()},{cursor.date()},500"
+            param = f"{symbol},day,{first.date()},{cursor.date()},500,bfq"
         else:
             param = f"{symbol},day,{first.date()},{cursor.date()},500,{adjust}"
         url = endpoint + "?" + urllib.parse.urlencode({"param": param})
@@ -150,8 +151,21 @@ def fetch_nav(
                 "Referer": f"https://fund.eastmoney.com/{fund_code.split('.', maxsplit=1)[0]}.html",
             },
         )
-        with urllib.request.urlopen(request, timeout=30) as response:
-            payload = json.load(response)
+        payload = None
+        last_exc: Exception | None = None
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    payload = json.load(response)
+                break
+            except Exception as exc:
+                last_exc = exc
+                if attempt < 2:
+                    time.sleep(0.5 * (attempt + 1))
+        if payload is None:
+            if last_exc is not None:
+                raise last_exc
+            raise RuntimeError(f"NAV fetch failed: {fund_code}")
         data = payload.get("Data") or {}
         page_rows = data.get("LSJZList") or []
         if not page_rows:
@@ -283,6 +297,7 @@ def write_bundle(
     failover_fetcher: FailoverMarketDataFetcher | None = None,
     write_manifest: bool = True,
     corporate_actions_fetcher: Callable[[str, str, str], pd.DataFrame] | None = None,
+    skip_nav: bool = False,
 ) -> None:
     if price_basis not in {"raw_with_adj_factor", "qfq_legacy"}:
         raise ValueError(f"unsupported price_basis: {price_basis}")
@@ -357,9 +372,13 @@ def write_bundle(
             }
         frame.insert(1, "security_code", security_code)
         market.append(frame)
-        nav_frames.append(
-            fetch_nav(security_code, start, end, endpoint=endpoints["eastmoney_nav"])
-        )
+        if not skip_nav:
+            try:
+                nav_frames.append(
+                    fetch_nav(security_code, start, end, endpoint=endpoints["eastmoney_nav"])
+                )
+            except Exception as exc:
+                source_audit[security_code]["nav_warning"] = f"{type(exc).__name__}: {exc}"[:300]
         entry = catalog_entries.get(security_code)
         if entry is not None:
             instruments.append(
@@ -425,7 +444,12 @@ def write_bundle(
     market_df = pd.concat(market, ignore_index=True)
     pd.DataFrame(instruments).to_parquet(output / "instrument_master.parquet", index=False)
     market_df.to_parquet(output / "etf_market_daily.parquet", index=False)
-    pd.concat(nav_frames, ignore_index=True).to_parquet(output / "nav_iopv.parquet", index=False)
+    nav_df = (
+        pd.concat(nav_frames, ignore_index=True)
+        if nav_frames
+        else pd.DataFrame(columns=["trade_date", "security_code", "nav", "iopv", "nav_source"])
+    )
+    nav_df.to_parquet(output / "nav_iopv.parquet", index=False)
 
     if price_basis == "raw_with_adj_factor":
         ca_fetcher = (
@@ -463,6 +487,7 @@ def write_bundle(
                     ]
                 )
             )
+            ca_df = align_corporate_actions_ex_dates(ca_df, market_df)
         else:
             ca_df = derive_corporate_actions_from_adj_factor(market_df)
         ca_df.to_parquet(output / "corporate_actions.parquet", index=False)
@@ -601,6 +626,11 @@ def main() -> None:
         default="raw_with_adj_factor",
         help="price adjustment basis (default: raw_with_adj_factor)",
     )
+    parser.add_argument(
+        "--skip-nav",
+        action="store_true",
+        help="skip optional Eastmoney NAV pagination (writes empty nav_iopv table)",
+    )
     args = parser.parse_args()
     write_bundle(
         args.output,
@@ -611,6 +641,7 @@ def main() -> None:
         universes=args.universes,
         catalog_config=args.catalog_config,
         price_basis=args.price_basis,
+        skip_nav=args.skip_nav,
     )
     print(args.output)
 

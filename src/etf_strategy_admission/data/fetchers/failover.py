@@ -60,7 +60,7 @@ class TencentFqklineFetcher:
         first = pd.Timestamp(start)
         while cursor >= first:
             if adjust == "none":
-                param = f"{symbol},day,{first.date()},{cursor.date()},500"
+                param = f"{symbol},day,{first.date()},{cursor.date()},500,bfq"
             else:
                 param = f"{symbol},day,{first.date()},{cursor.date()},500,{adjust}"
             url = self.endpoint + "?" + urllib.parse.urlencode({"param": param})
@@ -602,11 +602,29 @@ def parse_eastmoney_corporate_actions_html(
                 if ex_date_idx >= len(cells) or amt_idx >= len(cells):
                     continue
                 ex_dt = pd.to_datetime(cells[ex_date_idx], errors="coerce")
-                m_amt = re.search(r"([0-9]+(?:\.[0-9]+)?)", cells[amt_idx])
-                if pd.isna(ex_dt) or not m_amt:
-                    continue
-                cash_val = float(m_amt.group(1))
-                if cash_val <= 0 or ex_dt < start_ts or ex_dt > end_ts:
+                amt_cell = cells[amt_idx]
+                amt_header = headers[amt_idx] if amt_idx < len(headers) else ""
+                m_per_n = re.search(
+                    r"每\s*([0-9]+(?:\.[0-9]+)?)\s*份[^0-9]*([0-9]+(?:\.[0-9]+)?)",
+                    amt_cell,
+                )
+                m_per_one = re.search(
+                    r"每份[^0-9]*([0-9]+(?:\.[0-9]+)?)",
+                    amt_cell,
+                )
+                if m_per_n:
+                    unit = float(m_per_n.group(1))
+                    cash_val = float(m_per_n.group(2)) / unit if unit > 0 else 0.0
+                elif m_per_one:
+                    cash_val = float(m_per_one.group(1))
+                else:
+                    m_amt = re.search(r"([0-9]+(?:\.[0-9]+)?)", amt_cell)
+                    if not m_amt:
+                        continue
+                    m_hdr_unit = re.search(r"每\s*([0-9]+(?:\.[0-9]+)?)\s*份", amt_header)
+                    hdr_unit = float(m_hdr_unit.group(1)) if m_hdr_unit else 1.0
+                    cash_val = float(m_amt.group(1)) / hdr_unit if hdr_unit > 0 else 0.0
+                if pd.isna(ex_dt) or cash_val <= 0 or ex_dt < start_ts or ex_dt > end_ts:
                     continue
                 rows.append(
                     {
@@ -677,10 +695,116 @@ def fetch_corporate_actions(
             "Referer": "https://fundf10.eastmoney.com/",
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        html = resp.read().decode("utf-8", errors="ignore")
+    html: str | None = None
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                html = resp.read().decode("utf-8", errors="ignore")
+            break
+        except Exception as exc:
+            last_exc = exc
+            if attempt < 2:
+                time.sleep(0.5 * (attempt + 1))
+    if html is None:
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError(f"corporate actions fetch failed: {security_code}")
     return parse_eastmoney_corporate_actions_html(
         html, security_code.strip().upper(), start, end, known_at=known_at
+    )
+
+
+def align_corporate_actions_ex_dates(
+    corporate_actions_frame: pd.DataFrame,
+    market_frame: pd.DataFrame,
+    *,
+    max_forward_trading_days: int = 5,
+    split_rel_tol: float = 0.05,
+    dividend_min_jump: float = 0.001,
+) -> pd.DataFrame:
+    """Align record/conversion dates (e.g. Eastmoney 拆分折算日 or MMF dividend record date)
+    to the exact exchange trading day when raw prices and adj_factor jump.
+
+    China ETF split announcements report the conversion record date (T), while the
+    exchange re-prices shares on the next active trading day (T+1, after any split
+    suspension). Applying shares *= split_ratio on T while valuing at pre-split close
+    creates a 1-day phantom NAV spike; aligning ex_date to the observed adj_factor jump
+    eliminates that mismatch while preserving authoritative cash/ratio values.
+    """
+    if (
+        corporate_actions_frame.empty
+        or market_frame.empty
+        or "adj_factor" not in market_frame.columns
+        or not {"ex_date", "security_code", "action_type"}.issubset(
+            corporate_actions_frame.columns
+        )
+    ):
+        return corporate_actions_frame
+
+    ordered_mkt = market_frame.copy()
+    ordered_mkt["trade_date"] = pd.to_datetime(ordered_mkt["trade_date"]).dt.normalize()
+    ordered_mkt = ordered_mkt.sort_values(["security_code", "trade_date"]).reset_index(drop=True)
+
+    code_jumps: dict[str, list[tuple[pd.Timestamp, float]]] = {}
+    for code, grp in ordered_mkt.groupby("security_code", sort=False):
+        dates = grp["trade_date"].to_list()
+        factors = pd.to_numeric(grp["adj_factor"], errors="coerce").to_list()
+        ratios: list[tuple[pd.Timestamp, float]] = []
+        for idx in range(1, len(dates)):
+            prev_f = factors[idx - 1]
+            curr_f = factors[idx]
+            if (
+                math.isfinite(prev_f)
+                and math.isfinite(curr_f)
+                and prev_f > 0
+                and curr_f > 0
+            ):
+                ratios.append((pd.Timestamp(dates[idx]).normalize(), curr_f / prev_f))
+        code_jumps[str(code).strip().upper()] = ratios
+
+    aligned = corporate_actions_frame.copy()
+    aligned["ex_date"] = pd.to_datetime(aligned["ex_date"]).dt.normalize()
+
+    def _matches(action_type: str, split_ratio: float, jump_ratio: float) -> bool:
+        if action_type in {"split", "reverse_split"}:
+            return abs(jump_ratio - split_ratio) / max(split_ratio, 1e-6) <= split_rel_tol
+        if action_type == "cash_dividend":
+            return jump_ratio >= 1.0 + dividend_min_jump
+        return False
+
+    new_dates: list[pd.Timestamp] = []
+    for row in aligned.itertuples(index=False):
+        ex_dt = pd.Timestamp(getattr(row, "ex_date")).normalize()
+        code = str(getattr(row, "security_code")).strip().upper()
+        action_type = str(getattr(row, "action_type"))
+        split_ratio = float(getattr(row, "split_ratio", 1.0) or 1.0)
+        series = code_jumps.get(code, [])
+        if not series:
+            new_dates.append(ex_dt)
+            continue
+        # Check if ex_dt itself already matches the observed adj_factor jump.
+        exact_match = any(
+            d == ex_dt and _matches(action_type, split_ratio, r) for d, r in series
+        )
+        if exact_match:
+            new_dates.append(ex_dt)
+            continue
+        # Otherwise check the next few trading days strictly after ex_dt.
+        after = [(d, r) for d, r in series if d > ex_dt][:max_forward_trading_days]
+        matched_dt = next(
+            (d for d, r in after if _matches(action_type, split_ratio, r)),
+            ex_dt,
+        )
+        new_dates.append(matched_dt)
+
+    aligned["ex_date"] = new_dates
+    return (
+        aligned.drop_duplicates(
+            subset=["ex_date", "security_code", "action_type"], keep="last"
+        )
+        .sort_values(["ex_date", "security_code", "action_type"])
+        .reset_index(drop=True)
     )
 
 

@@ -47,6 +47,7 @@ from etf_strategy_admission.data.fetchers import (
     EastmoneyKlineFetcher,
     FailoverMarketDataFetcher,
     TencentFqklineFetcher,
+    align_corporate_actions_ex_dates,
     check_unexplained_adj_factor_jumps,
     derive_corporate_actions_from_adj_factor,
     fetch_corporate_actions,
@@ -666,7 +667,7 @@ def _build_corporate_actions_frame(
     combined = combined.drop_duplicates(
         subset=["ex_date", "security_code", "action_type"], keep="first"
     ).sort_values(["ex_date", "security_code", "action_type"]).reset_index(drop=True)
-    return combined
+    return align_corporate_actions_ex_dates(combined, market)
 
 def _sync_instrument_master(
     old_instruments: pd.DataFrame,

@@ -288,6 +288,12 @@ def update_bundle(
                     "retries": 0,
                     "warnings": [],
                 }
+            frame["trade_date"] = pd.to_datetime(frame["trade_date"]).dt.normalize()
+            frame = (
+                frame.drop_duplicates(subset=["trade_date"], keep="last")
+                .sort_values("trade_date")
+                .reset_index(drop=True)
+            )
             frame.insert(1, "security_code", security_code)
             frame["known_at"] = known_at
             market_updates.append(frame)
@@ -317,8 +323,14 @@ def update_bundle(
                 "Market data is not updated to target session for: "
                 + ",".join(market_missing)
             )
+        prev_nav_path = previous / "nav_iopv.parquet"
+        prev_nav = (
+            pd.read_parquet(prev_nav_path)
+            if prev_nav_path.is_file()
+            else pd.DataFrame(columns=["trade_date", "security_code", "nav", "iopv", "nav_source"])
+        )
         nav = _merge_optional_updates(
-            pd.read_parquet(previous / "nav_iopv.parquet"),
+            prev_nav,
             nav_updates,
             ["trade_date", "security_code"],
         )
@@ -348,7 +360,13 @@ def update_bundle(
             except Exception as exc:
                 tracking_errors[security_code] = _exception_summary(exc)
                 continue
-            ordered = index.sort_values("trade_date").copy()
+            ordered = index.copy()
+            ordered["trade_date"] = pd.to_datetime(ordered["trade_date"]).dt.normalize()
+            ordered = (
+                ordered.drop_duplicates(subset=["trade_date"], keep="last")
+                .sort_values("trade_date")
+                .reset_index(drop=True)
+            )
             ordered["benchmark_return"] = ordered["close"].pct_change(fill_method=None)
             tracking_updates.append(
                 pd.DataFrame(
@@ -488,24 +506,42 @@ def update_bundle(
                     ["trade_date", "benchmark_id", "benchmark_return"]
                 ]
             )
+        prev_bench_path = previous / "benchmark_returns.parquet"
+        prev_bench = (
+            pd.read_parquet(prev_bench_path)
+            if prev_bench_path.is_file()
+            else pd.DataFrame(columns=["trade_date", "benchmark_id", "benchmark_return"])
+        )
         benchmark = _merge_optional_updates(
-            pd.read_parquet(previous / "benchmark_returns.parquet"),
+            prev_bench,
             benchmark_updates,
             ["trade_date", "benchmark_id"],
         )
-        csi_close = index_daily.loc[
-            index_daily["security_code"].eq("000300.XSHG"), ["trade_date", "close"]
-        ].sort_values("trade_date")
-        csi_close["sma_200"] = csi_close["close"].rolling(200, min_periods=200).mean()
-        csi_close["regime_id"] = csi_close.apply(
-            lambda row: (
-                "warmup"
-                if pd.isna(row["sma_200"])
-                else ("risk_on" if float(row["close"]) >= float(row["sma_200"]) else "risk_off")
-            ),
-            axis=1,
+        csi_close = (
+            index_daily.loc[
+                index_daily["security_code"].eq("000300.XSHG"), ["trade_date", "close"]
+            ]
+            .drop_duplicates(subset=["trade_date"], keep="last")
+            .sort_values("trade_date")
+            .reset_index(drop=True)
         )
-        regime = csi_close[["trade_date", "regime_id"]]
+        if csi_close.empty:
+            regime = pd.DataFrame(columns=["trade_date", "regime_id"])
+        else:
+            csi_close["sma_200"] = csi_close["close"].rolling(200, min_periods=200).mean()
+            csi_close["regime_id"] = csi_close.apply(
+                lambda row: (
+                    "warmup"
+                    if pd.isna(row["sma_200"])
+                    else (
+                        "risk_on"
+                        if float(row["close"]) >= float(row["sma_200"])
+                        else "risk_off"
+                    )
+                ),
+                axis=1,
+            )
+            regime = csi_close[["trade_date", "regime_id"]]
 
         expected_index_entities = sorted({"000300.XSHG", *extra_index_targets.keys()})
         readiness = _build_dataset_readiness(
@@ -564,6 +600,7 @@ def update_bundle(
 
         active_schemas = dict(DATASET_SCHEMAS)
         if resolved_basis == "raw_with_adj_factor":
+            ca_errors: dict[str, str] = {}
             ca_df = _build_corporate_actions_frame(
                 market=market,
                 previous_dir=previous,
@@ -576,8 +613,12 @@ def update_bundle(
                     if corporate_actions_fetcher is not None
                     else (fetch_corporate_actions if failover_fetcher is None else None)
                 ),
+                known_at=known_at,
+                errors_out=ca_errors,
             )
             ca_df.to_parquet(staging / "corporate_actions.parquet", index=False)
+            if ca_errors:
+                readiness["corporate_action_errors"] = dict(sorted(ca_errors.items()))
             ca_warnings = check_unexplained_adj_factor_jumps(market, ca_df)
             if ca_warnings:
                 readiness["corporate_action_warnings"] = ca_warnings
@@ -632,6 +673,8 @@ def _build_corporate_actions_frame(
     end: str,
     start_by_code: dict[str, str] | None = None,
     corporate_actions_fetcher: Callable[[str, str, str], pd.DataFrame] | None,
+    known_at: pd.Timestamp | None = None,
+    errors_out: dict[str, str] | None = None,
 ) -> pd.DataFrame:
     cols = [
         "ex_date",
@@ -642,31 +685,72 @@ def _build_corporate_actions_frame(
         "source",
         "known_at",
     ]
+    capture_ts = known_at if known_at is not None else pd.Timestamp.now(tz="Asia/Shanghai")
     prev_path = previous_dir / "corporate_actions.parquet"
     prev_ca = pd.read_parquet(prev_path) if prev_path.exists() else pd.DataFrame(columns=cols)
     if corporate_actions_fetcher is None:
         return derive_corporate_actions_from_adj_factor(market)
+
     fetched_frames: list[pd.DataFrame] = []
-    any_succeeded = False
+    failed_codes: list[str] = []
     for code in target_codes:
         code_start = (start_by_code or {}).get(code, start)
         try:
             part = corporate_actions_fetcher(code, code_start, end)
-            any_succeeded = True
             if part is not None and not part.empty:
-                fetched_frames.append(part)
-        except Exception:
-            continue
-    if not any_succeeded:
-        return derive_corporate_actions_from_adj_factor(market)
-    parts = [df for df in [prev_ca, *fetched_frames] if not df.empty]
+                part_norm = part.copy()
+                if "source" not in part_norm.columns:
+                    part_norm["source"] = "eastmoney_corporate_actions"
+                if "known_at" not in part_norm.columns:
+                    part_norm["known_at"] = capture_ts
+                part_norm["_priority"] = 2
+                fetched_frames.append(part_norm)
+        except Exception as exc:
+            failed_codes.append(code)
+            if errors_out is not None:
+                errors_out[code] = _exception_summary(exc)
+
+    parts: list[pd.DataFrame] = []
+    # Priority 0: derived fallback for any code whose authoritative fetch failed.
+    if failed_codes:
+        failed_market = market.loc[market["security_code"].astype(str).isin(failed_codes)]
+        derived_failed = derive_corporate_actions_from_adj_factor(failed_market)
+        if not derived_failed.empty:
+            derived_failed = derived_failed.copy()
+            derived_failed["source"] = "derived_from_adj_factor"
+            derived_failed["known_at"] = capture_ts
+            derived_failed["_priority"] = 0
+            parts.append(derived_failed)
+
+    # Priority 0 for prior derived rows, Priority 1 for prior authoritative rows.
+    if not prev_ca.empty:
+        prev_norm = prev_ca.copy()
+        if "source" not in prev_norm.columns:
+            prev_norm["source"] = "derived_from_adj_factor"
+        if "known_at" not in prev_norm.columns:
+            prev_norm["known_at"] = capture_ts
+        src_str = prev_norm["source"].fillna("").astype(str)
+        prev_norm["_priority"] = src_str.map(
+            lambda s: 0 if s == "derived_from_adj_factor" else 1
+        )
+        parts.append(prev_norm)
+
+    # Priority 2: freshly fetched authoritative records.
+    parts.extend(fetched_frames)
+
     if not parts:
         return pd.DataFrame(columns=cols)
+
     combined = pd.concat(parts, ignore_index=True)
     combined["ex_date"] = pd.to_datetime(combined["ex_date"]).dt.normalize()
-    combined = combined.drop_duplicates(
-        subset=["ex_date", "security_code", "action_type"], keep="first"
-    ).sort_values(["ex_date", "security_code", "action_type"]).reset_index(drop=True)
+    # Sort ascending by _priority so align_corporate_actions_ex_dates (which deduplicates
+    # with keep="last") always lets freshly fetched authoritative records supersede prior
+    # or derived_from_adj_factor rows even when ex_date shifts from T to T+1.
+    combined = (
+        combined.sort_values(["_priority", "ex_date", "security_code", "action_type"])
+        .drop(columns=["_priority"])
+        .reset_index(drop=True)
+    )
     return align_corporate_actions_ex_dates(combined, market)
 
 def _sync_instrument_master(
@@ -959,7 +1043,7 @@ def _ensure_operational_known_at(
 
 def _write_pointer(pointer: Path, bundle: Path) -> None:
     pointer.parent.mkdir(parents=True, exist_ok=True)
-    temporary = pointer.with_name(f".{pointer.name}.writing")
+    temporary = pointer.with_name(f".{pointer.name}.writing.{os.getpid()}")
     temporary.write_text(str(bundle.resolve()) + "\n", encoding="utf-8")
     os.replace(temporary, pointer)
 

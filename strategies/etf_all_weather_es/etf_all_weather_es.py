@@ -1,4 +1,4 @@
-"""All-Weather Expected Shortfall (ES) inverse tail-risk ETF allocation."""
+"""All-Weather Expected Shortfall (ES) and Downside-Volatility ETF allocation."""
 
 from __future__ import annotations
 
@@ -15,11 +15,12 @@ from etf_strategy_admission.strategy_api import (
 
 
 def generate_intent(request: StrategyRequest) -> IntentBuildResult:
-    """Compute monthly inverse-ES weights on trading-day simple returns."""
+    """Compute monthly inverse tail-risk or downside-std weights on trading-day returns."""
     signal = request.runtime.signal_config
     es_window = max(5, int(signal.get("es_window", 120)))
     tail_alpha = float(signal.get("tail_alpha", 0.01))
     es_floor = max(1e-8, float(signal.get("es_floor", 1e-4)))
+    risk_metric = str(signal.get("risk_metric", "expected_shortfall")).strip().lower()
     if not 0 < tail_alpha <= 1:
         raise ValueError("tail_alpha must be in (0, 1]")
 
@@ -40,7 +41,8 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     for code in sorted(meta_by_code):
         series = (
             prices.loc[prices["security_code"].astype(str).eq(code)]
-            .sort_values("trade_date")["close"]
+            .sort_values("trade_date")
+            .drop_duplicates(subset=["trade_date"], keep="last")["close"]
             .dropna()
             .astype(float)
             .tail(es_window + 1)
@@ -52,12 +54,16 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         if len(returns) < es_window:
             continue
         returns = returns[-es_window:]
-        k = max(1, math.ceil(len(returns) * tail_alpha))
-        worst_mean = float(np.mean(np.sort(returns)[:k]))
-        es = max(-worst_mean, es_floor)
-        if math.isfinite(es) and es > 0:
-            es_raw[code] = es
-            es_inv[code] = 1.0 / es
+        if risk_metric == "downside_std":
+            neg = np.minimum(returns, 0.0)
+            risk_val = max(float(np.sqrt(np.mean(neg**2))), es_floor)
+        else:
+            k = max(1, math.ceil(len(returns) * tail_alpha))
+            worst_mean = float(np.mean(np.sort(returns)[:k]))
+            risk_val = max(-worst_mean, es_floor)
+        if math.isfinite(risk_val) and risk_val > 0:
+            es_raw[code] = risk_val
+            es_inv[code] = 1.0 / risk_val
 
     if not es_inv:
         return make_target_portfolio(
@@ -69,6 +75,8 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         )
 
     weights = cap_weights(es_inv, request.runtime.max_single_etf_weight)
+    invested = sum(weights.values())
+    cash_target = max(0.0, 1.0 - invested) if invested < 1.0 - 1e-9 else None
     rows: list[dict[str, object]] = []
     for code, weight in sorted(weights.items()):
         if weight <= 1e-12:
@@ -90,7 +98,10 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         request,
         frame,
         observations=frame,
-        rebalance_reason="all_weather_es_monthly",
+        rebalance_reason="all_weather_downside_std_monthly"
+        if risk_metric == "downside_std"
+        else "all_weather_es_monthly",
+        cash_target_weight=cash_target,
     )
 
 
@@ -105,8 +116,11 @@ def cap_weights(weights: dict[str, float], max_weight: float | None) -> dict[str
     cap = float(max_weight)
     if not 0 < cap <= 1:
         raise ValueError("max_single_etf_weight must be in (0,1]")
-    if cap >= 1.0 or len(clean) * cap < 1.0 - 1e-9:
+    if cap >= 1.0:
         return clean
+    if len(clean) * cap < 1.0 - 1e-9:
+        # Strictly enforce cap even when fewer assets exist; park remainder in cash.
+        return {key: cap for key in clean}
     for _ in range(len(clean) + 2):
         over = {key: value for key, value in clean.items() if value > cap + 1e-12}
         if not over:

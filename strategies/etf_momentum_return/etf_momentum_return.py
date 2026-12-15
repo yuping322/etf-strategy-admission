@@ -44,6 +44,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         low_vol_rank_weight=low_vol_weight,
         rank_scope=rank_scope,
     )
+    cash_target_weight: float | None = None
     if not ranked.empty:
         ranked = (
             ranked.sort_values(["score_raw", "security_code"], ascending=[False, True])
@@ -59,11 +60,15 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             ranked["target_weight"] = _cap_and_normalize(
                 raw_weights, float(signal.get("allocation_max_weight", 0.5))
             )
+            total_w = float(ranked["target_weight"].sum())
+            if total_w < 1.0 - 1e-9:
+                cash_target_weight = max(0.0, 1.0 - total_w)
     return make_target_portfolio(
         request,
         ranked,
         observations=ranked,
         rebalance_reason="analysis_v2_momentum_return_rank",
+        cash_target_weight=cash_target_weight,
     )
 
 
@@ -91,7 +96,7 @@ def rank_momentum_return(
             trade_date=pd.to_datetime(prices["trade_date"]),
             security_code=prices["security_code"].astype(str),
         )
-        .pivot(index="trade_date", columns="security_code", values="close")
+        .pivot_table(index="trade_date", columns="security_code", values="close", aggfunc="last")
         .sort_index()
     )
     allocation_returns_panel = price_panel.pct_change().tail(allocation_volatility_window)

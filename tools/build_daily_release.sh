@@ -5,7 +5,8 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RELEASE_ROOT="${ETF_ADMISSION_RELEASE_ROOT:-/Users/yuping/.etf-strategy-admission/releases}"
 RELEASE_ID="${ETF_ADMISSION_RELEASE_ID:-$(date -u +%Y%m%dT%H%M%SZ)-workspace}"
 TARGET="$RELEASE_ROOT/$RELEASE_ID"
-STRATEGY_WHEEL_SOURCE="${ETF_ADMISSION_STRATEGY_WHEEL_DIR:-$REPO_ROOT/var/evidence/strategy_wheels_release_20260801}"
+LATEST_WHEEL_DIR="$(ls -1d "$REPO_ROOT"/var/evidence/strategy_wheels_release_* 2>/dev/null | sort -r | sed -n '1p' || true)"
+STRATEGY_WHEEL_SOURCE="${ETF_ADMISSION_STRATEGY_WHEEL_DIR:-${LATEST_WHEEL_DIR:-$REPO_ROOT/var/evidence/strategy_wheels_release_20260801}}"
 RUNTIME_BASE_VENV="${ETF_ADMISSION_RUNTIME_BASE_VENV:-}"
 
 if [ -e "$TARGET" ]; then
@@ -72,7 +73,10 @@ fi
 rm -rf "$BUILD_ROOT/venv"
 
 mv "$BUILD_ROOT" "$TARGET"
-trap - EXIT
+cleanup_target() {
+  rm -rf "$TARGET"
+}
+trap cleanup_target EXIT
 if [ -n "$RUNTIME_BASE_VENV" ]; then
   cp -a "$RUNTIME_BASE_VENV" "$TARGET/venv"
 else
@@ -108,4 +112,5 @@ payload.update(release_integrity.config_digests(target))
 )
 PY
 "$TARGET/venv/bin/python" "$TARGET/source/tools/release_integrity.py" verify "$TARGET" >/dev/null
+trap - EXIT
 printf '%s\n' "$TARGET"

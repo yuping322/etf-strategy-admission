@@ -1,7 +1,4 @@
 schema_version: instrument_catalog/1.0
-# Authoritative static metadata for ETF universe expansion (v2.0-framework-frozen).
-# Adding a new ETF only requires registering it here and in config/universe_memberships.yaml;
-# no Python fetch/update scripts need to be modified.
 instruments:
   510300.SH:
     asset_type: etf
@@ -13,7 +10,7 @@ instruments:
     sector: broad_equity
     clone_group_id: CSI300
     settlement_cycle: T+1
-    listing_date: "2012-05-28"
+    listing_date: '2012-05-28'
     delisting_date: null
     underlying_market_id: CSI300
     tracking_index:
@@ -32,7 +29,7 @@ instruments:
     sector: mid_cap_equity
     clone_group_id: CSI500
     settlement_cycle: T+1
-    listing_date: "2013-03-15"
+    listing_date: '2013-03-15'
     delisting_date: null
     underlying_market_id: CSI500
     tracking_index:
@@ -49,7 +46,7 @@ instruments:
     sector: growth_equity
     clone_group_id: GEM
     settlement_cycle: T+1
-    listing_date: "2011-12-09"
+    listing_date: '2011-12-09'
     delisting_date: null
     underlying_market_id: GEM
     tracking_index:
@@ -66,7 +63,7 @@ instruments:
     sector: small_cap_equity
     clone_group_id: CSI1000
     settlement_cycle: T+1
-    listing_date: "2016-11-04"
+    listing_date: '2016-11-04'
     delisting_date: null
     underlying_market_id: CSI1000
     tracking_index:
@@ -83,7 +80,7 @@ instruments:
     sector: healthcare
     clone_group_id: CSI300_HEALTHCARE
     settlement_cycle: T+1
-    listing_date: "2013-10-28"
+    listing_date: '2013-10-28'
     delisting_date: null
     underlying_market_id: CSI300_HEALTHCARE
     tracking_index:
@@ -100,7 +97,7 @@ instruments:
     sector: financials
     clone_group_id: CSI_ALL_SECURITIES
     settlement_cycle: T+1
-    listing_date: "2016-08-08"
+    listing_date: '2016-08-08'
     delisting_date: null
     underlying_market_id: CSI_ALL_SECURITIES
     tracking_index:
@@ -117,7 +114,7 @@ instruments:
     sector: gold
     clone_group_id: GOLD
     settlement_cycle: T+0
-    listing_date: "2013-07-29"
+    listing_date: '2013-07-29'
     delisting_date: null
     underlying_market_id: GOLD
     tracking_index: null
@@ -131,7 +128,7 @@ instruments:
     sector: government_bond
     clone_group_id: TREASURY_5Y
     settlement_cycle: T+0
-    listing_date: "2013-03-25"
+    listing_date: '2013-03-25'
     delisting_date: null
     underlying_market_id: TREASURY_5Y
     tracking_index: null
@@ -145,7 +142,7 @@ instruments:
     sector: government_bond
     clone_group_id: TREASURY_10Y
     settlement_cycle: T+0
-    listing_date: "2017-08-24"
+    listing_date: '2017-08-24'
     delisting_date: null
     underlying_market_id: TREASURY_10Y
     tracking_index: null
@@ -159,7 +156,7 @@ instruments:
     sector: money_market
     clone_group_id: MONEY_MARKET
     settlement_cycle: T+0
-    listing_date: "2013-04-09"
+    listing_date: '2013-04-09'
     delisting_date: null
     underlying_market_id: MONEY_MARKET
     tracking_index: null
@@ -173,7 +170,7 @@ instruments:
     sector: us_tech
     clone_group_id: NASDAQ100
     settlement_cycle: T+0
-    listing_date: "2013-05-15"
+    listing_date: '2013-05-15'
     delisting_date: null
     underlying_market_id: NASDAQ100
     tracking_index: null
@@ -187,7 +184,7 @@ instruments:
     sector: us_equity
     clone_group_id: SP500
     settlement_cycle: T+0
-    listing_date: "2014-01-15"
+    listing_date: '2014-01-15'
     delisting_date: null
     underlying_market_id: SP500
     tracking_index: null
@@ -201,7 +198,7 @@ instruments:
     sector: dividend
     clone_group_id: SSE_DIVIDEND
     settlement_cycle: T+1
-    listing_date: "2007-01-18"
+    listing_date: '2007-01-18'
     delisting_date: null
     underlying_market_id: SSE_DIVIDEND
     tracking_index:
@@ -218,7 +215,7 @@ instruments:
     sector: broad_equity
     clone_group_id: SSE180
     settlement_cycle: T+1
-    listing_date: "2006-05-18"
+    listing_date: '2006-05-18'
     delisting_date: null
     underlying_market_id: SSE180
     tracking_index:
@@ -235,7 +232,7 @@ instruments:
     sector: growth_equity
     clone_group_id: GEM50
     settlement_cycle: T+1
-    listing_date: "2016-07-22"
+    listing_date: '2016-07-22'
     delisting_date: null
     underlying_market_id: GEM50
     tracking_index:
@@ -252,7 +249,7 @@ instruments:
     sector: consumer
     clone_group_id: CSI_CONSUMER
     settlement_cycle: T+1
-    listing_date: "2013-09-16"
+    listing_date: '2013-09-16'
     delisting_date: null
     underlying_market_id: CSI_CONSUMER
     tracking_index:
@@ -269,7 +266,7 @@ instruments:
     sector: financials
     clone_group_id: SSE180_FINANCIALS
     settlement_cycle: T+1
-    listing_date: "2011-05-18"
+    listing_date: '2011-05-18'
     delisting_date: null
     underlying_market_id: SSE180_FINANCIALS
     tracking_index:
@@ -286,7 +283,7 @@ instruments:
     sector: gold
     clone_group_id: GOLD
     settlement_cycle: T+0
-    listing_date: "2013-07-29"
+    listing_date: '2013-07-29'
     delisting_date: null
     underlying_market_id: GOLD
     tracking_index: null
@@ -300,7 +297,7 @@ instruments:
     sector: energy
     clone_group_id: CSI_ENERGY
     settlement_cycle: T+1
-    listing_date: "2013-09-16"
+    listing_date: '2013-09-16'
     delisting_date: null
     underlying_market_id: CSI_ENERGY
     tracking_index:
@@ -317,7 +314,7 @@ instruments:
     sector: europe_equity
     clone_group_id: DAX30
     settlement_cycle: T+0
-    listing_date: "2014-09-05"
+    listing_date: '2014-09-05'
     delisting_date: null
     underlying_market_id: DAX30
     tracking_index: null
@@ -331,7 +328,7 @@ instruments:
     sector: japan_equity
     clone_group_id: NIKKEI225
     settlement_cycle: T+0
-    listing_date: "2019-06-25"
+    listing_date: '2019-06-25'
     delisting_date: null
     underlying_market_id: NIKKEI225
     tracking_index: null
@@ -345,7 +342,7 @@ instruments:
     sector: agriculture
     clone_group_id: SOYBEAN_MEAL
     settlement_cycle: T+0
-    listing_date: "2019-12-05"
+    listing_date: '2019-12-05'
     delisting_date: null
     underlying_market_id: SOYBEAN_MEAL
     tracking_index: null
@@ -359,7 +356,7 @@ instruments:
     sector: metals
     clone_group_id: NONFERROUS_FUTURES
     settlement_cycle: T+0
-    listing_date: "2019-12-24"
+    listing_date: '2019-12-24'
     delisting_date: null
     underlying_market_id: NONFERROUS_FUTURES
     tracking_index: null
@@ -373,7 +370,105 @@ instruments:
     sector: energy_chem
     clone_group_id: ENERGY_CHEM_FUTURES
     settlement_cycle: T+0
-    listing_date: "2020-01-17"
+    listing_date: '2020-01-17'
     delisting_date: null
     underlying_market_id: ENERGY_CHEM_FUTURES
+    tracking_index: null
+  513520.SH:
+    asset_type: etf
+    product_type: cross_border
+    cross_border: true
+    cash_equivalent: false
+    currency: CNY
+    sleeve: diversifier
+    sector: japan_equity
+    clone_group_id: NIKKEI225
+    settlement_cycle: T+0
+    listing_date: '2019-06-25'
+    delisting_date: null
+    underlying_market_id: NIKKEI225
+    tracking_index: null
+  159920.SZ:
+    asset_type: etf
+    product_type: cross_border
+    cross_border: true
+    cash_equivalent: false
+    currency: CNY
+    sleeve: diversifier
+    sector: hk_equity
+    clone_group_id: HSI
+    settlement_cycle: T+0
+    listing_date: '2012-10-22'
+    delisting_date: null
+    underlying_market_id: HSI
+    tracking_index: null
+  510170.SH:
+    asset_type: etf
+    product_type: commodity
+    cross_border: false
+    cash_equivalent: false
+    currency: CNY
+    sleeve: commodity
+    sector: broad_commodity
+    clone_group_id: SH_COMMODITY
+    settlement_cycle: T+1
+    listing_date: '2011-01-25'
+    delisting_date: null
+    underlying_market_id: 000066.SH
+    tracking_index: null
+  513050.SH:
+    asset_type: etf
+    product_type: cross_border
+    cross_border: true
+    cash_equivalent: false
+    currency: CNY
+    sleeve: diversifier
+    sector: china_internet
+    clone_group_id: CHINA_INTERNET
+    settlement_cycle: T+0
+    listing_date: '2017-01-18'
+    delisting_date: null
+    underlying_market_id: H30533
+    tracking_index: null
+  513180.SH:
+    asset_type: etf
+    product_type: cross_border
+    cross_border: true
+    cash_equivalent: false
+    currency: CNY
+    sleeve: diversifier
+    sector: hk_tech
+    clone_group_id: HSTECH
+    settlement_cycle: T+0
+    listing_date: '2021-05-25'
+    delisting_date: null
+    underlying_market_id: HSTECH
+    tracking_index: null
+  513060.SH:
+    asset_type: etf
+    product_type: cross_border
+    cross_border: true
+    cash_equivalent: false
+    currency: CNY
+    sleeve: diversifier
+    sector: hk_healthcare
+    clone_group_id: HSHCI
+    settlement_cycle: T+0
+    listing_date: '2021-03-29'
+    delisting_date: null
+    underlying_market_id: HSHCI
+    tracking_index: null
+  513300.SH:
+    asset_type: etf
+    product_type: cross_border
+    cross_border: true
+    cash_equivalent: false
+    currency: CNY
+    sleeve: diversifier
+    sector: us_equity
+    clone_group_id: NASDAQ100
+    settlement_cycle: T+0
+    listing_date: '2020-11-05'
+    delisting_date: null
+    underlying_market_id: NDX
     tracking_index: null

@@ -1,0 +1,22 @@
+schema_version: etf_strategy_profile/1.0
+strategy_id: etf_qdii_premium_guard
+strategy_version: v1
+profile_id: fixture_v1
+required_history_sessions: {etf_market_daily: 25, etf_nav_iopv: 25}
+universe: analysis_v2_etf_pool
+signal:
+  implementation: qdii_premium_zscore_guard_v1
+  nav_lag_sessions: 2
+  nav_field: nav
+  zscore_window: 20
+  trend_ma_window: 20
+  vol_window: 10
+  z_entry_threshold: -0.5
+  max_raw_premium: 0.02
+  top_n: 2
+  max_risky_exposure: 0.75
+  vol_floor: 0.08
+  defensive_security_code: 511010.SH
+rebalance: {frequency: weekly}
+risk_budget: {max_single_etf_weight: 0.35, max_total_exposure: 1.0}
+execution_policy: {policy_id: etf_execution_policy, policy_version: "1.0"}

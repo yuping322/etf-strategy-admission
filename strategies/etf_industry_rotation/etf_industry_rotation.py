@@ -104,6 +104,8 @@ def get_intraday_group_rank(
     windows: tuple[int, ...],
     frequency: str,
 ) -> pd.DataFrame:
+    if not windows or min(windows) < 1:
+        raise ValueError("BBI windows must be positive")
     required = max(windows)
     current = frame.copy()
     if "frequency" in current.columns:
@@ -140,7 +142,7 @@ def broad_market_gate(frame: pd.DataFrame) -> dict[str, object]:
     grouped = frame.sort_values("trade_date").groupby("security_code")["close"]
     returns = grouped.last() / grouped.first() - 1.0
     best = float(returns.max()) if not returns.empty else float("nan")
-    return {"risk_on": bool(pd.notna(best) and best > 0), "market_best_return": best}
+    return {"risk_on": bool(np.isfinite(best) and best > 0), "market_best_return": best}
 
 
 def get_rank(

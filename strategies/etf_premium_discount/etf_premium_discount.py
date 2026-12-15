@@ -40,8 +40,17 @@ def _build(
     min_amount = float(signal.get("min_amount_cny", 0.0))
     universe = request.data.universe()
     codes = universe["security_code"].astype(str).tolist()
-    prices = request.data.history(codes, fields=["close", "amount"])
-    nav = request.data.dataset("etf_nav_iopv")
+    prices = request.data.history(codes, fields=["close", "amount"], price_mode="raw")
+    try:
+        nav = request.data.dataset("etf_nav_iopv")
+    except KeyError:
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=pd.DataFrame(),
+            status="DATA_BLOCKED",
+            reason_codes=("NAV_IOPV_UNAVAILABLE",),
+        )
     if nav.empty:
         return make_target_portfolio(
             request,
@@ -123,8 +132,12 @@ def rank_discount(
     for frame in (price, nav_frame):
         frame["trade_date"] = pd.to_datetime(frame["trade_date"])
         frame["security_code"] = frame["security_code"].astype(str)
-    price = price.sort_values(["security_code", "trade_date"])
-    nav_frame = nav_frame.sort_values(["security_code", "trade_date"])
+    price = price.sort_values(["security_code", "trade_date"]).drop_duplicates(
+        subset=["security_code", "trade_date"], keep="last"
+    )
+    nav_frame = nav_frame.sort_values(["security_code", "trade_date"]).drop_duplicates(
+        subset=["security_code", "trade_date"], keep="last"
+    )
     if nav_field not in nav_frame.columns:
         raise KeyError(f"NAV/IOPV dataset missing configured field: {nav_field}")
     nav_frame["known_nav"] = nav_frame.groupby("security_code")[nav_field].shift(nav_lag)

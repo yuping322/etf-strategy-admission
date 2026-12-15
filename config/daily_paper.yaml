@@ -15,6 +15,7 @@ execution:
   participation_rate: 0.02
   min_trade_notional: 10000
   lot_size: 100
+  auto_size_down_for_fees: true
 strategies:
   - {strategy_id: etf_momentum_return, version: v2, profile_id: analysis_v2_v2, required: true}
   - {strategy_id: etf_momentum_classic, version: v1, profile_id: jk2bt_v1, required: true}

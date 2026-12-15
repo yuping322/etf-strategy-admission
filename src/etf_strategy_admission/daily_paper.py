@@ -137,7 +137,7 @@ def load_daily_config(path: str | Path) -> DailyPaperConfig:
         participation_rate=float(scenario_raw.get("participation_rate", 0.02)),
         min_trade_notional=float(scenario_raw.get("min_trade_notional", 10_000.0)),
         lot_size=int(scenario_raw.get("lot_size", 100)),
-        auto_size_down_for_fees=bool(scenario_raw.get("auto_size_down_for_fees", False)),
+        auto_size_down_for_fees=bool(scenario_raw.get("auto_size_down_for_fees", True)),
         policy_id="etf_execution_policy",
         policy_version="2.0",
     )

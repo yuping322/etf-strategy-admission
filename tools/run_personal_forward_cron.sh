@@ -113,7 +113,7 @@ cleanup_and_trap() {
   fi
   [ -n "$PREP_OUTPUT" ] && rm -f "$PREP_OUTPUT"
   if [ "$LOCK_ACQUIRED" -eq 1 ]; then
-    /bin/rm -f "$LOCK_DIR/pid"
+    /bin/rm -f "$LOCK_DIR/pid" 2>/dev/null || true
     rmdir "$LOCK_DIR" 2>/dev/null || true
   fi
 }
@@ -187,6 +187,11 @@ if [ "${ETF_ADMISSION_FETCH_DAILY:-1}" = "1" ]; then
   update_extra_args=()
   [ -f "$UNIVERSE_CONFIG" ] && update_extra_args+=(--universe-config "$UNIVERSE_CONFIG")
   [ -f "$CATALOG_CONFIG" ] && update_extra_args+=(--catalog "$CATALOG_CONFIG")
+  if [ -n "${ETF_ADMISSION_UNIVERSES:-}" ]; then
+    # shellcheck disable=SC2206
+    _target_universes=(${ETF_ADMISSION_UNIVERSES})
+    update_extra_args+=(--universes "${_target_universes[@]}")
+  fi
   while [ "$attempt" -le "$update_attempts" ]; do
     set +e
     "$PYTHON" "$RELEASE_ROOT/source/scripts/update_tencent_etf_bundle.py" \
@@ -273,6 +278,23 @@ set -e
 
 STAGE="periodic_review"
 REVIEW_ROOT="$STATE_ROOT/reviews"
+SKIP_PERIODIC_REVIEW=0
+if [ "$code" -ne 0 ]; then
+  SKIP_PERIODIC_REVIEW=1
+else
+  LATEST_JOB_FOR_REVIEW="$($PYTHON -c '
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+manifests = list(root.glob("job_id=*/manifest.json"))
+if manifests:
+    latest = max(manifests, key=lambda p: p.stat().st_mtime)
+    print(json.load(open(latest, encoding="utf-8")).get("status", ""))
+' "$STATE_ROOT/jobs" 2>/dev/null || true)"
+  if [ "$LATEST_JOB_FOR_REVIEW" = "NO_NEW_SESSION" ] || [ "$LATEST_JOB_FOR_REVIEW" = "DATA_BLOCKED" ]; then
+    SKIP_PERIODIC_REVIEW=1
+  fi
+fi
+if [ "$SKIP_PERIODIC_REVIEW" -eq 0 ]; then
 ENABLED_STRATEGIES="$($PYTHON -c '
 import sys, yaml
 cfg = yaml.safe_load(open(sys.argv[1], encoding="utf-8")) or {}
@@ -344,6 +366,8 @@ if [ -n "$PORTFOLIO_ID" ] && [ -d "$STATE_ROOT/portfolio/strategy_id=$PORTFOLIO_
       code="$p_review_code"
     fi
   fi
+fi
+
 fi
 
 STAGE="notify_and_heartbeat"

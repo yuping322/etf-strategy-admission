@@ -1,0 +1,20 @@
+[project]
+name = "etf-strategy-vol-target-tsmom"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["etf-strategy-admission"]
+
+[project.entry-points."etf_strategy_admission.intent_builders"]
+etf_vol_target_tsmom_v1 = "etf_vol_target_tsmom:generate_intent"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["etf_vol_target_tsmom.py"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"strategy.yaml" = "etf_strategy_vol_target_tsmom/strategy.yaml"
+"data_requirements.yaml" = "etf_strategy_vol_target_tsmom/data_requirements.yaml"
+"profiles" = "etf_strategy_vol_target_tsmom/profiles"

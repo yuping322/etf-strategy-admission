@@ -1,4 +1,4 @@
-"""Momentum selection with inverse-volatility allocation."""
+"""Momentum selection with inverse-volatility and shrinkage EPO allocation."""
 
 from __future__ import annotations
 
@@ -47,9 +47,16 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         inverse_volatility(dict(zip(codes, risk, strict=True))),
         request.runtime.max_single_etf_weight,
     )
-    ranked["target_weight"] = ranked["security_code"].map(weights)
+    ranked["target_weight"] = ranked["security_code"].map(weights).fillna(0.0)
+    ranked = ranked.loc[ranked["target_weight"] > 0].copy()
+    total_w = float(ranked["target_weight"].sum()) if not ranked.empty else 0.0
+    cash_w = max(0.0, 1.0 - total_w) if total_w < 1.0 - 1e-9 else None
     return make_target_portfolio(
-        request, ranked, observations=candidates, rebalance_reason="signal"
+        request,
+        ranked,
+        observations=candidates,
+        rebalance_reason="signal",
+        cash_target_weight=cash_w,
     )
 
 
@@ -80,10 +87,10 @@ def generate_jk2bt_intent(request: StrategyRequest) -> IntentBuildResult:
             reason_codes=("INSUFFICIENT_POSITIVE_MOMENTUM",),
         )
     codes = ranked["security_code"].astype(str).tolist()
-    close = prices.loc[prices["security_code"].astype(str).isin(codes)].pivot(
-        index="trade_date", columns="security_code", values="close"
+    close = prices.loc[prices["security_code"].astype(str).isin(codes)].pivot_table(
+        index="trade_date", columns="security_code", values="close", aggfunc="last"
     )
-    returns = close.sort_index().tail(covariance_window).pct_change().dropna()
+    returns = close.sort_index().tail(covariance_window).pct_change(fill_method=None).dropna()
     if len(returns) < 2 or returns.shape[1] < 2:
         return make_target_portfolio(
             request,
@@ -100,11 +107,14 @@ def generate_jk2bt_intent(request: StrategyRequest) -> IntentBuildResult:
     weights = cap_weights(weights, request.runtime.max_single_etf_weight)
     ranked["target_weight"] = ranked["security_code"].map(weights).fillna(0.0)
     ranked = ranked.loc[ranked["target_weight"] > 0].copy()
+    total_w = float(ranked["target_weight"].sum()) if not ranked.empty else 0.0
+    cash_w = max(0.0, 1.0 - total_w) if total_w < 1.0 - 1e-9 else None
     return make_target_portfolio(
         request,
         ranked,
         observations=candidates,
         rebalance_reason="jk2bt_epo_anchored",
+        cash_target_weight=cash_w,
     )
 
 
@@ -145,12 +155,14 @@ def epo_anchored_weights(
 
 
 def generate_simple_epo_intent(request: StrategyRequest) -> IntentBuildResult:
-    """Pure shrinkage EPO over all eligible ETFs without momentum pre-filtering."""
+    """Pure shrinkage EPO over all eligible ETFs with pairwise covariance alignment."""
     signal = request.runtime.signal_config
     covariance_window = max(10, int(signal.get("covariance_window", 250)))
     shrinkage = float(signal.get("epo_shrinkage", 0.6))
     lambda_ = float(signal.get("epo_lambda", 10.0))
     signal_mode = str(signal.get("epo_signal", "inverse_variance")).strip().lower()
+    cov_alignment = str(signal.get("cov_alignment", "pairwise")).strip().lower()
+    momentum_window = max(10, int(signal.get("momentum_window", 120)))
     min_listing_days = max(0, int(signal.get("min_listing_days", 30)))
     min_valid_cov_days = max(10, int(signal.get("min_valid_cov_days", 60)))
 
@@ -191,7 +203,10 @@ def generate_simple_epo_intent(request: StrategyRequest) -> IntentBuildResult:
             status="NO_REBALANCE",
             reason_codes=("NO_PRICE_HISTORY",),
         )
-    close = prices.pivot(index="trade_date", columns="security_code", values="close").sort_index()
+    close = prices.pivot_table(
+        index="trade_date", columns="security_code", values="close", aggfunc="last"
+    ).sort_index()
+    mom_window_frame = close.tail(max(covariance_window, momentum_window) + 1)
     window = close.tail(covariance_window + 1)
     valid_codes = [
         str(col)
@@ -206,20 +221,48 @@ def generate_simple_epo_intent(request: StrategyRequest) -> IntentBuildResult:
             status="NO_REBALANCE",
             reason_codes=("EPO_COVARIANCE_HISTORY_INSUFFICIENT",),
         )
-    returns = window[valid_codes].pct_change().dropna(how="any")
-    if len(returns) < 10:
-        return make_target_portfolio(
-            request,
-            pd.DataFrame(),
-            observations=pd.DataFrame(),
-            status="NO_REBALANCE",
-            reason_codes=("EPO_ALIGNED_RETURNS_INSUFFICIENT",),
-        )
+    raw_returns = window[valid_codes].pct_change(fill_method=None)
+    if cov_alignment == "inner":
+        returns = raw_returns.dropna(how="any")
+        if len(returns) < 10:
+            return make_target_portfolio(
+                request,
+                pd.DataFrame(),
+                observations=pd.DataFrame(),
+                status="NO_REBALANCE",
+                reason_codes=("EPO_ALIGNED_RETURNS_INSUFFICIENT",),
+            )
+    else:
+        returns = raw_returns.dropna(how="all")
+        if len(returns) < 10:
+            return make_target_portfolio(
+                request,
+                pd.DataFrame(),
+                observations=pd.DataFrame(),
+                status="NO_REBALANCE",
+                reason_codes=("EPO_ALIGNED_RETURNS_INSUFFICIENT",),
+            )
+
+    mom_scores: dict[str, float] | None = None
+    if signal_mode == "momentum_vol":
+        mom_scores = {}
+        for c in valid_codes:
+            s = mom_window_frame[c].dropna().astype(float)
+            if len(s) >= momentum_window + 1 and float(s.iloc[-(momentum_window + 1)]) > 0:
+                mom_scores[c] = max(
+                    float(s.iloc[-1] / s.iloc[-(momentum_window + 1)] - 1.0), 0.0
+                )
+            else:
+                mom_scores[c] = 0.0
+
     weights = epo_simple_weights(
         returns,
         shrinkage=shrinkage,
         lambda_=lambda_,
         signal_mode=signal_mode,
+        pairwise=(cov_alignment != "inner"),
+        min_periods=max(10, min_valid_cov_days // 2),
+        momentum_scores=mom_scores,
     )
     weights = cap_weights(weights, request.runtime.max_single_etf_weight)
     rows: list[dict[str, object]] = []
@@ -237,12 +280,17 @@ def generate_simple_epo_intent(request: StrategyRequest) -> IntentBuildResult:
                 "target_weight": float(weight),
             }
         )
+    invested = sum(float(r["target_weight"]) for r in rows)
+    cash_target = max(0.0, 1.0 - invested) if invested < 1.0 - 1e-9 else None
     frame = pd.DataFrame(rows)
     return make_target_portfolio(
         request,
         frame,
         observations=frame,
-        rebalance_reason="epo_simple_250d",
+        rebalance_reason="epo_simple_mom_vol"
+        if signal_mode == "momentum_vol"
+        else "epo_simple_250d",
+        cash_target_weight=cash_target,
     )
 
 
@@ -252,11 +300,18 @@ def epo_simple_weights(
     shrinkage: float = 0.6,
     lambda_: float = 10.0,
     signal_mode: str = "inverse_variance",
+    pairwise: bool = True,
+    min_periods: int = 30,
+    momentum_scores: dict[str, float] | None = None,
 ) -> dict[str, float]:
-    """Simple shrinkage EPO weights with NaN correlation guard."""
+    """Simple shrinkage EPO weights with pairwise correlation and NaN guard."""
     if lambda_ <= 0 or not 0 <= shrinkage <= 1:
         raise ValueError("invalid EPO lambda or shrinkage")
-    clean = returns.astype(float).replace([np.inf, -np.inf], np.nan).dropna(how="any")
+    clean = returns.astype(float).replace([np.inf, -np.inf], np.nan)
+    if not pairwise:
+        clean = clean.dropna(how="any")
+    else:
+        clean = clean.dropna(how="all")
     cols = [str(c) for c in clean.columns]
     if not cols:
         return {}
@@ -264,15 +319,30 @@ def epo_simple_weights(
         return {cols[0]: 1.0}
     if len(clean) < 10:
         return {c: 1.0 / len(cols) for c in cols}
-    var = np.clip(clean.var(ddof=1).to_numpy(dtype=float), 1e-12, None)
+    var = np.clip(clean.var(ddof=1).fillna(1e-4).to_numpy(dtype=float), 1e-12, None)
     std = np.sqrt(var)
-    corr = np.nan_to_num(clean.corr().to_numpy(dtype=float), nan=0.0)
+    corr_df = clean.corr(min_periods=min_periods) if pairwise else clean.corr()
+    corr = np.nan_to_num(corr_df.to_numpy(dtype=float), nan=0.0)
     np.fill_diagonal(corr, 1.0)
     shrunk_corr = (1.0 - shrinkage) * corr + shrinkage * np.eye(len(cols))
+    shrunk_corr = 0.5 * (shrunk_corr + shrunk_corr.T)
+    eigvals, eigvecs = np.linalg.eigh(shrunk_corr)
+    eigvals = np.clip(eigvals, 1e-8, None)
+    shrunk_corr = (eigvecs * eigvals) @ eigvecs.T
     cov_tilde = np.outer(std, std) * shrunk_corr
     inv_cov = np.linalg.pinv(cov_tilde, rcond=1e-10)
     inv_var = (1.0 / var) / np.sum(1.0 / var)
-    sig = clean.mean().to_numpy(dtype=float) if signal_mode == "mean" else inv_var
+    if signal_mode == "mean":
+        sig = clean.mean().fillna(0.0).to_numpy(dtype=float)
+    elif signal_mode == "momentum_vol" and momentum_scores is not None:
+        mom_arr = np.array([max(float(momentum_scores.get(c, 0.0)), 0.0) for c in cols], dtype=float)
+        if float(np.sum(mom_arr)) > 1e-6:
+            sig = mom_arr / std
+            sig = sig / np.sum(sig)
+        else:
+            sig = inv_var
+    else:
+        sig = inv_var
     raw = np.clip((1.0 / lambda_) * (inv_cov @ sig), 0.0, None)
     if float(np.sum(raw)) <= 1e-12:
         raw = inv_var
@@ -289,14 +359,19 @@ def get_rank(
     histories: dict[str, pd.Series] = {}
     for _, meta in universe.iterrows():
         code = str(meta["security_code"])
-        hist = prices.loc[prices["security_code"].astype(str).eq(code)].tail(lookback)
+        hist = prices.loc[prices["security_code"].astype(str).eq(code)].copy()
+        hist["trade_date"] = pd.to_datetime(hist["trade_date"])
+        hist = (
+            hist.drop_duplicates(subset=["trade_date"], keep="last")
+            .sort_values("trade_date")
+            .tail(lookback)
+        )
         values = hist["close"].dropna()
         if len(values) < lookback or float(values.iloc[0]) <= 0:
             continue
         histories[code] = (
-            hist.assign(trade_date=pd.to_datetime(hist["trade_date"]))
-            .set_index("trade_date")["close"]
-            .pct_change()
+            hist.set_index("trade_date")["close"]
+            .pct_change(fill_method=None)
             .dropna()
         )
         rows.append(
@@ -319,7 +394,7 @@ def inverse_volatility(values: dict[str, float]) -> dict[str, float]:
 
 
 def cap_weights(weights: dict[str, float], max_weight: float | None) -> dict[str, float]:
-    clean = {key: max(float(value), 0.0) for key, value in weights.items()}
+    clean = {key: max(float(value), 0.0) for key, value in weights.items() if float(value) > 0}
     total = sum(clean.values())
     if total <= 0:
         return {}
@@ -329,6 +404,10 @@ def cap_weights(weights: dict[str, float], max_weight: float | None) -> dict[str
     cap = float(max_weight)
     if not 0 < cap <= 1:
         raise ValueError("max_single_etf_weight must be in (0,1]")
+    if cap >= 1.0:
+        return clean
+    if len(clean) * cap < 1.0 - 1e-9:
+        return {key: cap for key in clean}
     for _ in range(len(clean) + 1):
         over = {key: value for key, value in clean.items() if value > cap + 1e-12}
         if not over:

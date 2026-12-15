@@ -1,0 +1,206 @@
+"""QDII ETF lagged-NAV premium Z-score mean reversion with MA60 trend guard."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pandas as pd
+
+from etf_strategy_admission.strategy_api import (
+    IntentBuildResult,
+    StrategyRequest,
+    make_target_portfolio,
+)
+
+
+def generate_intent(request: StrategyRequest) -> IntentBuildResult:
+    """Select relatively discounted QDII ETFs in confirmed uptrends using T-2 lagged NAV."""
+    signal = request.runtime.signal_config
+    nav_lag = max(1, int(signal.get("nav_lag_sessions", 2)))
+    nav_field = str(signal.get("nav_field", "nav"))
+    z_window = max(15, int(signal.get("zscore_window", 60)))
+    trend_window = max(10, int(signal.get("trend_ma_window", 60)))
+    vol_window = max(10, int(signal.get("vol_window", 20)))
+    z_entry = float(signal.get("z_entry_threshold", -0.5))
+    max_raw_prem = float(signal.get("max_raw_premium", 0.015))
+    max_abs_prem = float(signal.get("max_abs_premium", 0.25))
+    top_n = max(1, int(signal.get("top_n", 3)))
+    max_risky_total = float(signal.get("max_risky_exposure", 0.75))
+    vol_floor = max(1e-4, float(signal.get("vol_floor", 0.08)))
+    defensive_code = str(signal.get("defensive_security_code", "511010.SH")).strip()
+    max_single = (
+        float(request.runtime.max_single_etf_weight)
+        if request.runtime.max_single_etf_weight is not None
+        else float(signal.get("max_single_weight", 0.25))
+    )
+
+    universe = request.data.universe()
+    if universe.empty:
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=pd.DataFrame(),
+            status="NO_REBALANCE",
+            reason_codes=("EMPTY_UNIVERSE",),
+        )
+
+    try:
+        nav_df = request.data.dataset("etf_nav_iopv")
+    except KeyError:
+        nav_df = pd.DataFrame()
+    if nav_df.empty or nav_field not in nav_df.columns:
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=pd.DataFrame(),
+            status="DATA_BLOCKED",
+            reason_codes=("NAV_IOPV_UNAVAILABLE",),
+        )
+
+    meta_by_code = {str(row["security_code"]): row for _, row in universe.iterrows()}
+    codes = sorted(meta_by_code)
+    raw_prices = request.data.history(codes, fields=["close", "amount"], price_mode="raw")
+    hfq_prices = request.data.history(codes, fields=["close"], price_mode="hfq")
+    if raw_prices.empty or hfq_prices.empty:
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=pd.DataFrame(),
+            status="NO_REBALANCE",
+            reason_codes=("INSUFFICIENT_PRICE_HISTORY",),
+        )
+
+    min_bars = max(z_window + nav_lag, trend_window, vol_window + 1)
+    obs_rows: list[dict[str, object]] = []
+    candidates: list[dict[str, object]] = []
+
+    nav_clean = nav_df.copy()
+    nav_clean["security_code"] = nav_clean["security_code"].astype(str)
+    nav_clean["trade_date"] = pd.to_datetime(nav_clean["trade_date"])
+
+    for code in codes:
+        if code == defensive_code:
+            continue
+        px_raw = (
+            raw_prices.loc[raw_prices["security_code"].astype(str).eq(code)]
+            .sort_values("trade_date")
+            .drop_duplicates(subset=["trade_date"], keep="last")
+            .dropna(subset=["close"])
+        )
+        px_hfq = (
+            hfq_prices.loc[hfq_prices["security_code"].astype(str).eq(code)]
+            .sort_values("trade_date")
+            .drop_duplicates(subset=["trade_date"], keep="last")
+            .dropna(subset=["close"])
+        )
+        if len(px_raw) < min_bars or len(px_hfq) < min_bars:
+            continue
+        px_raw = px_raw.copy()
+        px_raw["trade_date"] = pd.to_datetime(px_raw["trade_date"])
+
+        nav_sub = (
+            nav_clean.loc[nav_clean["security_code"].eq(code), ["trade_date", nav_field]]
+            .dropna(subset=[nav_field])
+            .sort_values("trade_date")
+            .drop_duplicates(subset=["trade_date"], keep="last")
+        )
+        if len(nav_sub) < z_window + nav_lag:
+            continue
+
+        merged = px_raw[["trade_date", "close"]].merge(nav_sub, on="trade_date", how="left")
+        merged[nav_field] = merged[nav_field].astype(float)
+        # Strict PIT NAV lag for cross-border QDII publication delay (raw close vs raw unit NAV)
+        lagged_nav = merged[nav_field].shift(nav_lag)
+        lagged_close = merged["close"].astype(float).shift(nav_lag)
+        prem = (lagged_close / lagged_nav) - 1.0
+        prem = prem.where(prem.abs() <= max_abs_prem)
+
+        prem_tail = prem.dropna().tail(z_window)
+        if len(prem_tail) < max(15, z_window // 2):
+            continue
+        latest_prem = float(prem_tail.iloc[-1])
+        mean_prem = float(prem_tail.mean())
+        std_prem = float(prem_tail.std(ddof=1))
+        if not math.isfinite(std_prem) or std_prem <= 1e-6:
+            continue
+        z_score = (latest_prem - mean_prem) / std_prem
+
+        closes = px_hfq["close"].astype(float).to_numpy()
+        if (closes <= 0).any():
+            continue
+        latest_close = float(closes[-1])
+        ma_trend = float(np.mean(closes[-trend_window:]))
+        rets = np.diff(closes[-(vol_window + 1) :]) / closes[-(vol_window + 1) : -1]
+        ann_vol = float(np.std(rets, ddof=1) * math.sqrt(243.0)) if len(rets) >= 2 else vol_floor
+        if not math.isfinite(ann_vol) or ann_vol <= 1e-6:
+            ann_vol = vol_floor
+
+        trend_ok = latest_close > ma_trend
+        cheap_ok = (z_score < z_entry) and (latest_prem < max_raw_prem)
+        meta = meta_by_code[code]
+        row = {
+            "security_code": code,
+            "sleeve": meta["sleeve"],
+            "tracking_index_id": meta["tracking_index_id"],
+            "clone_group_id": meta["clone_group_id"],
+            "premium_lagged": latest_prem,
+            "premium_zscore": float(z_score),
+            "score_raw": float(-z_score),
+            "trend_ok": bool(trend_ok),
+            "ann_vol": ann_vol,
+        }
+        obs_rows.append(row)
+        if trend_ok and cheap_ok:
+            candidates.append(row)
+
+    candidates.sort(key=lambda r: float(r["premium_zscore"]))
+    selected = candidates[:top_n]
+
+    final_weights: dict[str, float] = {}
+    if selected:
+        raw = {
+            str(r["security_code"]): min(vol_floor / max(float(r["ann_vol"]), vol_floor), max_single)
+            for r in selected
+        }
+        tot = sum(raw.values())
+        scale = min(1.0, max_risky_total / tot) if tot > max_risky_total else 1.0
+        for code, val in raw.items():
+            final_weights[code] = min(val * scale, max_single)
+        idle = max(0.0, 1.0 - sum(final_weights.values()))
+        if idle > 1e-12 and defensive_code in meta_by_code:
+            def_w = min(idle, max_single)
+            if def_w > 1e-12:
+                final_weights[defensive_code] = final_weights.get(defensive_code, 0.0) + def_w
+    elif defensive_code in meta_by_code:
+        final_weights[defensive_code] = min(1.0, max_single)
+
+    obs_by_code = {str(r["security_code"]): r for r in obs_rows}
+    target_rows: list[dict[str, object]] = []
+    for code, weight in sorted(final_weights.items()):
+        if weight <= 1e-12:
+            continue
+        meta = meta_by_code[code]
+        obs = obs_by_code.get(code, {})
+        target_rows.append(
+            {
+                "security_code": code,
+                "sleeve": meta["sleeve"],
+                "tracking_index_id": meta["tracking_index_id"],
+                "clone_group_id": meta["clone_group_id"],
+                "score_raw": float(obs.get("score_raw", 0.0)),
+                "premium_zscore": float(obs.get("premium_zscore", 0.0)),
+                "target_weight": float(weight),
+            }
+        )
+
+    invested = sum(float(r["target_weight"]) for r in target_rows)
+    cash_target = max(0.0, 1.0 - invested) if invested < 1.0 - 1e-9 else None
+    return make_target_portfolio(
+        request,
+        pd.DataFrame(target_rows),
+        observations=pd.DataFrame(obs_rows),
+        status="READY",
+        rebalance_reason="qdii_premium_zscore_trend_guard",
+        cash_target_weight=cash_target,
+    )

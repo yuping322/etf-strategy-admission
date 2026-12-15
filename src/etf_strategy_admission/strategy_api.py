@@ -109,7 +109,8 @@ def make_target_portfolio(
     gate_id = str(gate.get("gate_id", "")) if isinstance(gate, dict) else ""
     gate_version = str(gate.get("gate_version", "")) if isinstance(gate, dict) else ""
     ranked = ranked.sort_values(["score_raw", "security_code"], ascending=[False, True]).copy()
-    if "target_weight" not in ranked:
+    auto_equal_weight = "target_weight" not in ranked
+    if auto_equal_weight:
         ranked["target_weight"] = 1.0 / len(ranked)
     ranked["target_weight"] = pd.to_numeric(ranked["target_weight"], errors="coerce")
     if ranked["target_weight"].isna().any() or (ranked["target_weight"] < 0).any():
@@ -121,6 +122,15 @@ def make_target_portfolio(
     if not 0.0 <= risk_target <= 1.0:
         raise ValueError("cash_target_weight must be in [0,1]")
     ranked["target_weight"] = ranked["target_weight"] / total * risk_target
+    if (
+        auto_equal_weight
+        and request.runtime.max_single_etf_weight is not None
+        and request.runtime.max_single_etf_weight > 0
+    ):
+        cap = float(request.runtime.max_single_etf_weight)
+        if (ranked["target_weight"] > cap + 1e-12).any():
+            ranked["target_weight"] = ranked["target_weight"].clip(upper=cap)
+            cash_target_weight = max(0.0, 1.0 - float(ranked["target_weight"].sum()))
     ranked["rank_pct"] = np.linspace(1.0, 1.0 / len(ranked), len(ranked))
 
     intent_id = f"{request.runtime.strategy_id}_{request.context.as_of_date.isoformat()}"

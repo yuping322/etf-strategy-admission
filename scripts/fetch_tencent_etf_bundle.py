@@ -457,39 +457,60 @@ def write_bundle(
             if corporate_actions_fetcher is not None
             else (fetch_corporate_actions if failover_fetcher is None else None)
         )
-        ca_frames: list[pd.DataFrame] = []
-        any_ca_ok = False
-        if ca_fetcher is not None:
+        ca_cols = [
+            "ex_date",
+            "security_code",
+            "action_type",
+            "cash_per_share",
+            "split_ratio",
+            "source",
+            "known_at",
+        ]
+        if ca_fetcher is None:
+            ca_df = derive_corporate_actions_from_adj_factor(market_df)
+        else:
+            ca_frames: list[pd.DataFrame] = []
+            failed_ca_codes: list[str] = []
+            capture_ts = pd.Timestamp.now(tz="Asia/Shanghai")
             for code in sorted(target_symbols):
                 try:
                     part = ca_fetcher(code, start, end)
-                    any_ca_ok = True
                     if part is not None and not part.empty:
-                        ca_frames.append(part)
+                        part_norm = part.copy()
+                        if "source" not in part_norm.columns:
+                            part_norm["source"] = "eastmoney_corporate_actions"
+                        if "known_at" not in part_norm.columns:
+                            part_norm["known_at"] = capture_ts
+                        part_norm["_priority"] = 1
+                        ca_frames.append(part_norm)
                 except Exception:
-                    continue
-        if any_ca_ok:
-            ca_df = (
-                pd.concat(ca_frames, ignore_index=True)
-                .drop_duplicates(subset=["ex_date", "security_code", "action_type"], keep="last")
-                .sort_values(["ex_date", "security_code", "action_type"])
-                .reset_index(drop=True)
-                if ca_frames
-                else pd.DataFrame(
-                    columns=[
-                        "ex_date",
-                        "security_code",
-                        "action_type",
-                        "cash_per_share",
-                        "split_ratio",
-                        "source",
-                        "known_at",
-                    ]
+                    failed_ca_codes.append(code)
+            ca_parts: list[pd.DataFrame] = []
+            if failed_ca_codes:
+                failed_mkt = market_df.loc[
+                    market_df["security_code"].astype(str).isin(failed_ca_codes)
+                ]
+                derived_failed = derive_corporate_actions_from_adj_factor(failed_mkt)
+                if not derived_failed.empty:
+                    derived_failed = derived_failed.copy()
+                    derived_failed["source"] = "derived_from_adj_factor"
+                    derived_failed["known_at"] = capture_ts
+                    derived_failed["_priority"] = 0
+                    ca_parts.append(derived_failed)
+            ca_parts.extend(ca_frames)
+            if ca_parts:
+                combined_ca = pd.concat(ca_parts, ignore_index=True)
+                combined_ca["ex_date"] = pd.to_datetime(combined_ca["ex_date"]).dt.normalize()
+                combined_ca = (
+                    combined_ca.sort_values(
+                        ["_priority", "ex_date", "security_code", "action_type"]
+                    )
+                    .drop(columns=["_priority"])
+                    .reset_index(drop=True)
                 )
-            )
-            ca_df = align_corporate_actions_ex_dates(ca_df, market_df)
-        else:
-            ca_df = derive_corporate_actions_from_adj_factor(market_df)
+                ca_df = align_corporate_actions_ex_dates(combined_ca, market_df)
+            else:
+                ca_df = pd.DataFrame(columns=ca_cols)
         ca_df.to_parquet(output / "corporate_actions.parquet", index=False)
 
     benchmark_res = failover.fetch_daily(
@@ -539,9 +560,14 @@ def write_bundle(
 
     tracking_frames: list[pd.DataFrame] = []
     for security_code, (index_symbol, index_code, index_id) in tracking_indexes.items():
-        index_res = failover.fetch_daily(index_code, start, end, adjust="none")
+        try:
+            index_res = failover.fetch_daily(index_code, start, end, adjust="none")
+        except Exception:
+            continue
+        index = index_res.frame[["trade_date", "close"]].copy()
+        index["trade_date"] = pd.to_datetime(index["trade_date"]).dt.normalize()
         index = (
-            index_res.frame[["trade_date", "close"]]
+            index.drop_duplicates(subset=["trade_date"], keep="last")
             .sort_values("trade_date")
             .reset_index(drop=True)
         )
@@ -558,10 +584,21 @@ def write_bundle(
                 }
             )
         )
-    if tracking_frames:
-        pd.concat(tracking_frames, ignore_index=True).to_parquet(
-            output / "tracking_benchmark_returns.parquet", index=False
+    tracking_df = (
+        pd.concat(tracking_frames, ignore_index=True)
+        if tracking_frames
+        else pd.DataFrame(
+            columns=[
+                "trade_date",
+                "security_code",
+                "benchmark_id",
+                "benchmark_return",
+                "benchmark_source",
+                "tracking_index_id",
+            ]
         )
+    )
+    tracking_df.to_parquet(output / "tracking_benchmark_returns.parquet", index=False)
     benchmark["sma_200"] = benchmark["close"].rolling(200, min_periods=1).mean()
     benchmark["regime_id"] = benchmark.apply(
         lambda row: (

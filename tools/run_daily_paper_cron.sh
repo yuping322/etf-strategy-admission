@@ -40,6 +40,7 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
       exit 0
     fi
   fi
+  /bin/rm -f "$LOCK_DIR/pid" 2>/dev/null || true
   rmdir "$LOCK_DIR" 2>/dev/null || true
   if ! mkdir "$LOCK_DIR" 2>/dev/null; then
     alert "stale_or_conflicting_lock" 2
@@ -105,6 +106,11 @@ if [ "${ETF_ADMISSION_FETCH_DAILY:-1}" = "1" ]; then
     update_extra_args=()
     [ -f "$UNIVERSE_CONFIG" ] && update_extra_args+=(--universe-config "$UNIVERSE_CONFIG")
     [ -f "$INSTRUMENT_CATALOG" ] && update_extra_args+=(--catalog "$INSTRUMENT_CATALOG")
+    if [ -n "${ETF_ADMISSION_UNIVERSES:-}" ]; then
+      # shellcheck disable=SC2206
+      _target_universes=(${ETF_ADMISSION_UNIVERSES})
+      update_extra_args+=(--universes "${_target_universes[@]}")
+    fi
     "$PYTHON" "$RELEASE_ROOT/source/scripts/update_tencent_etf_bundle.py" \
       --previous "$ACTIVE_BUNDLE" --output-root "$BUNDLE_ROOT" \
       --target-date "$(date +%F)" --pointer "$BUNDLE_POINTER" "${update_extra_args[@]}"

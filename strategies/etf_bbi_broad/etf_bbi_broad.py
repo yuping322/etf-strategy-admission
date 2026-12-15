@@ -23,9 +23,21 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     ranked = get_rank(prices, universe, windows)
     if not ranked.empty:
         ranked = ranked[ranked["score_raw"] > 0].nlargest(top_n, "score_raw")
+    cash_w: float | None = None
     if not ranked.empty:
+        ranked = ranked.copy()
         ranked["gate_state"] = "RISK_ON"
-    return make_target_portfolio(request, ranked, observations=ranked, rebalance_reason="gate")
+        cap = request.runtime.max_single_etf_weight
+        if cap is not None and 1.0 / len(ranked) > float(cap) + 1e-9:
+            ranked["target_weight"] = float(cap)
+            cash_w = max(0.0, 1.0 - float(cap) * len(ranked))
+    return make_target_portfolio(
+        request,
+        ranked,
+        observations=ranked,
+        rebalance_reason="gate",
+        cash_target_weight=cash_w,
+    )
 
 
 def generate_jk2bt_intent(request: StrategyRequest) -> IntentBuildResult:

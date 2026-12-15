@@ -21,9 +21,10 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
 
 
 def generate_static_drift_band_intent(request: StrategyRequest) -> IntentBuildResult:
-    """Static sleeve weights rebalanced only when relative drift exceeds threshold."""
+    """Static sleeve weights rebalanced only when relative drift or idle cash exceeds threshold."""
     signal = request.runtime.signal_config
     threshold = float(signal.get("relative_drift_threshold", 0.15))
+    max_cash_hold = float(signal.get("max_cash_weight_for_hold", 0.02))
     raw_targets = signal.get("target_weights")
     universe = request.data.universe()
     if universe.empty:
@@ -66,7 +67,11 @@ def generate_static_drift_band_intent(request: StrategyRequest) -> IntentBuildRe
             cw = p_state.positions[code].weight if code in p_state.positions else 0.0
             rel = abs(cw - tw) / tw if tw > 0 else 0.0
             max_rel_drift = max(max_rel_drift, rel)
-        if not extra_held and max_rel_drift <= threshold:
+        target_invested = sum(weights.values())
+        expected_cash = max(0.0, 1.0 - target_invested)
+        cash_w = p_state.cash / max(p_state.nav, 1.0)
+        cash_ok = (cash_w - expected_cash) <= max_cash_hold
+        if not extra_held and max_rel_drift <= threshold and cash_ok:
             obs = _build_obs_frame(meta_by_code, weights, score_label=max_rel_drift)
             return make_target_portfolio(
                 request,
@@ -75,22 +80,26 @@ def generate_static_drift_band_intent(request: StrategyRequest) -> IntentBuildRe
                 status="NO_REBALANCE",
                 reason_codes=("DRIFT_WITHIN_BAND",),
             )
+    invested = sum(weights.values())
+    cash_target = max(0.0, 1.0 - invested) if invested < 1.0 - 1e-9 else None
     rows = _build_target_rows(meta_by_code, weights)
     return make_target_portfolio(
         request,
         rows,
         observations=rows,
         rebalance_reason="static_drift_band",
+        cash_target_weight=cash_target,
     )
 
 
 def generate_vol_balance_intent(request: StrategyRequest) -> IntentBuildResult:
-    """Winsorized log-return inverse-variance allocation with L1 drift threshold."""
+    """Winsorized log-return inverse-variance / inverse-vol allocation with L1 drift threshold."""
     signal = request.runtime.signal_config
     vol_window = max(5, int(signal.get("vol_window", 40)))
     winsor_sigma = float(signal.get("winsorize_sigma", 3.0))
     l1_threshold = float(signal.get("l1_drift_threshold", 0.05))
     max_cash_hold = float(signal.get("max_cash_weight_for_hold", 0.01))
+    risk_metric = str(signal.get("risk_metric", "inverse_variance")).strip().lower()
     budgets_raw = signal.get("risk_budgets")
     universe = request.data.universe()
     if universe.empty:
@@ -115,14 +124,15 @@ def generate_vol_balance_intent(request: StrategyRequest) -> IntentBuildResult:
     for code, budget in budgets.items():
         series = (
             prices.loc[prices["security_code"].astype(str).eq(code)]
-            .sort_values("trade_date")["close"]
+            .sort_values("trade_date")
+            .drop_duplicates(subset=["trade_date"], keep="last")["close"]
             .dropna()
             .astype(float)
-            .tail(vol_window)
+            .tail(vol_window + 1)
         )
         if len(series) < vol_window or (series <= 0).any():
             continue
-        log_ret = np.log(series / series.shift(1)).dropna()
+        log_ret = np.log(series / series.shift(1)).dropna().tail(vol_window)
         if len(log_ret) < 2:
             continue
         mu = float(log_ret.mean())
@@ -134,7 +144,8 @@ def generate_vol_balance_intent(request: StrategyRequest) -> IntentBuildResult:
         )
         var = max(float(clipped.var(ddof=1)), 1e-10)
         if np.isfinite(var) and var > 0:
-            raw_weights[code] = budget / var
+            denom = float(np.sqrt(var)) if risk_metric == "inverse_vol" else var
+            raw_weights[code] = budget / denom
     if not raw_weights:
         return make_target_portfolio(
             request,
@@ -155,8 +166,10 @@ def generate_vol_balance_intent(request: StrategyRequest) -> IntentBuildResult:
             )
             for c in all_codes
         )
+        target_invested = sum(weights.values())
+        expected_cash = max(0.0, 1.0 - target_invested)
         cash_w = p_state.cash / max(p_state.nav, 1.0)
-        if l1 <= l1_threshold and cash_w <= max_cash_hold:
+        if l1 <= l1_threshold and (cash_w - expected_cash) <= max_cash_hold:
             obs = _build_obs_frame(meta_by_code, weights, score_label=l1)
             return make_target_portfolio(
                 request,
@@ -165,12 +178,15 @@ def generate_vol_balance_intent(request: StrategyRequest) -> IntentBuildResult:
                 status="NO_REBALANCE",
                 reason_codes=("L1_DRIFT_WITHIN_BAND",),
             )
+    invested = sum(weights.values())
+    cash_target = max(0.0, 1.0 - invested) if invested < 1.0 - 1e-9 else None
     rows = _build_target_rows(meta_by_code, weights)
     return make_target_portfolio(
         request,
         rows,
         observations=rows,
         rebalance_reason="vol_balance_drift_band",
+        cash_target_weight=cash_target,
     )
 
 
@@ -229,8 +245,11 @@ def cap_weights(weights: dict[str, float], max_weight: float | None) -> dict[str
     cap = float(max_weight)
     if not 0 < cap <= 1:
         raise ValueError("max_single_etf_weight must be in (0,1]")
-    if cap >= 1.0 or len(clean) * cap < 1.0 - 1e-9:
+    if cap >= 1.0:
         return clean
+    if len(clean) * cap < 1.0 - 1e-9:
+        # Strictly enforce cap even when fewer assets exist; park remainder in cash.
+        return {key: cap for key in clean}
     for _ in range(len(clean) + 2):
         over = {key: value for key, value in clean.items() if value > cap + 1e-12}
         if not over:

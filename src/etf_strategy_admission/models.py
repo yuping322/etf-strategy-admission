@@ -87,7 +87,7 @@ class ExecutionScenario:
     max_abs_premium_discount_bps: float | None = None
     allow_stale_underlying: bool = False
     scenario_role: str = "sensitivity"
-    auto_size_down_for_fees: bool = False
+    auto_size_down_for_fees: bool = True
 
     def __post_init__(self) -> None:
         if self.scenario_role not in {"primary", "sensitivity", "stress"}:

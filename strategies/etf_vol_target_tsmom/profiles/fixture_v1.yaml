@@ -1,0 +1,18 @@
+schema_version: etf_strategy_profile/1.0
+strategy_id: etf_vol_target_tsmom
+strategy_version: v1
+profile_id: fixture_v1
+required_history_sessions: {etf_market_daily: 25}
+universe: analysis_v2_etf_pool
+signal:
+  implementation: vol_target_tsmom_v1
+  horizons: [5, 10, 20]
+  min_signal_threshold: 0.6
+  vol_window: 10
+  cov_window: 20
+  vol_floor: 0.05
+  target_portfolio_vol: 0.085
+  defensive_security_code: 511010.SH
+rebalance: {frequency: weekly}
+risk_budget: {max_single_etf_weight: 0.35, max_total_exposure: 1.0}
+execution_policy: {policy_id: etf_execution_policy, policy_version: "1.0"}

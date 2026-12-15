@@ -77,6 +77,7 @@ def build_historical_pit_bundle(source: Path, destination: Path) -> Path:
                 f"scope={USE_SCOPE}"
             ),
             pit_policy="modeled publication time; not strict capture evidence or forward input",
+            price_basis=source_manifest.get("price_basis"),
         )
         published = verify_bundle_manifest(staging)
         if published["status"] != "PASS":

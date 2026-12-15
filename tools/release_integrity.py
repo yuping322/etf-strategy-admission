@@ -81,7 +81,12 @@ def verify(root: Path) -> dict[str, object]:
     manifest_path = root / "release_manifest.json"
     if not manifest_path.exists():
         return {"status": "BLOCK", "issues": ["release_manifest_missing"]}
-    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    try:
+        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {"status": "BLOCK", "issues": ["release_manifest_invalid_json"]}
+    if not isinstance(raw, dict):
+        return {"status": "BLOCK", "issues": ["release_manifest_invalid_json"]}
     actual = release_hash(root)
     expected = str(raw.get("release_sha256", ""))
     issues: list[str] = [] if actual == expected else ["release_sha256_mismatch"]

@@ -1,0 +1,18 @@
+schema_version: etf_strategy_card/1.0
+strategy_id: etf_vol_target_tsmom
+version: v1
+display_name: ETF Multi-Horizon Volatility-Targeted TSMOM
+status: registered
+family: momentum
+hypothesis: {economic_logic: "combine 20/60/120-day time-series momentum signals across cross-asset ETFs weighted by inverse 20-day volatility and scaled to an 8.5% ex-ante portfolio volatility target with idle capital parked in government bonds", expected_edge: "deliver smooth AQR-style trend compounding with automatic de-risking during high-volatility cross-asset shocks", falsification: "correlation spikes and rapid trend reversals invalidate covariance-based volatility scaling"}
+universe: {sleeves: [broad_style, commodity, defensive, diversifier], universe_policy: liquid_etf_v1, min_listing_days: 0, min_adv_20d_cny: 0, clone_policy: best_liquidity_tracking_cost}
+signal_definition: {implementation: vol_target_tsmom_v1, horizons: [20, 60, 120], min_signal_threshold: 0.6, vol_window: 20, cov_window: 60, target_portfolio_vol: 0.085, score: multi_horizon_tsmom, selection: {type: active_trend}, allocation: {type: cov_vol_targeted}, rebalance: {type: weekly}}
+execution: {decision_time: T_close, effective_from: T_plus_1_open, primary_model: next_open, alternatives: [], max_participation: 0.02, min_trade_notional_cny: 10000, allow_renormalize_after_reject: false}
+data:
+  sources: [{logical_name: etf_market_daily, known_at: T_close}, {logical_name: etf_instrument_master, known_at: effective_interval}]
+  point_in_time_risks: [listing_history, covariance_window_history]
+evidence: {external_project: novel_4family_admission_20261214, external_code_revision: pending, source_evidence_id: novel_4family_vol_target_tsmom_v1_20261214, equivalence_status: pending, experiment_family: etf_vol_target_tsmom, final_experiment_id: pending, trial_census_status: missing, research_period: [2017-01-03, 2021-12-31], validation_period: [2022-01-04, 2023-12-31], lockbox_period: [2024-01-01, 2026-12-14]}
+expected_defects: [correlation_spike_under_stress, fast_reversal_whipsaw, low_rate_cash_drag]
+risk_budget: {max_portfolio_weight: 1.0, max_single_etf_weight: 0.25, max_sleeve_weight: 0.65, max_underlying_index_weight: 0.45, max_monthly_turnover: 1.5}
+admission: {requested_role: Core, minimum_decision: Watch, hard_blocks: [pit_failed, accounting_unbalanced, no_lockbox]}
+ownership: {owner: etf_research, created_at: 2026-12-14T22:45:00+08:00, strategy_entrypoint: etf_vol_target_tsmom:generate_intent}

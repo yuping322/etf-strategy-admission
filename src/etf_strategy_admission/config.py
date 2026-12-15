@@ -47,6 +47,7 @@ class AdmissionConfig:
     require_bundle_manifest: bool = False
     decision_timing_version: str = "historical_t_close_1600/v1"
     base_portfolio: dict[str, str] | None = None
+    universe_memberships_path: Path | None = None
 
     def __post_init__(self) -> None:
         if self.decision_rule_set != "etf_decision_rules/2.0":
@@ -139,6 +140,11 @@ def load_config(path: str | Path) -> AdmissionConfig:
             if isinstance(evaluation.get("base_portfolio"), dict)
             else None
         ),
+        universe_memberships_path=(
+            Path(str(data["universe_memberships_path"]))
+            if data.get("universe_memberships_path")
+            else None
+        ),
     )
 
 
@@ -186,7 +192,7 @@ def _scenario(raw: Any) -> ExecutionScenario:
             else None
         ),
         allow_stale_underlying=bool(raw.get("allow_stale_underlying", False)),
-        auto_size_down_for_fees=bool(raw.get("auto_size_down_for_fees", False)),
+        auto_size_down_for_fees=bool(raw.get("auto_size_down_for_fees", True)),
     )
 
 

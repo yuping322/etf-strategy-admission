@@ -12,13 +12,16 @@ if [ -e "$OUT_DIR" ] && [ -n "$(ls -A "$OUT_DIR" 2>/dev/null || true)" ]; then
   echo "output wheel directory already exists and is non-empty: $OUT_DIR" >&2
   exit 2
 fi
-mkdir -p "$OUT_DIR"
+mkdir -p "$(dirname "$OUT_DIR")"
+STAGING="${OUT_DIR}.staging.$$"
+trap 'rm -rf "$STAGING"' EXIT
+mkdir -p "$STAGING"
 
 built=0
 for pkg in "$REPO_ROOT"/strategies/*/pyproject.toml; do
   [ -f "$pkg" ] || continue
   strat_dir="$(dirname "$pkg")"
-  uv build --wheel --out-dir "$OUT_DIR" "$strat_dir" >/dev/null
+  uv build --wheel --out-dir "$STAGING" "$strat_dir" >/dev/null
   built=$((built + 1))
 done
 
@@ -26,6 +29,10 @@ if [ "$built" -eq 0 ]; then
   echo "no strategy packages found under $REPO_ROOT/strategies" >&2
   exit 2
 fi
+
+rmdir "$OUT_DIR" 2>/dev/null || true
+mv "$STAGING" "$OUT_DIR"
+trap - EXIT
 
 "$CLI" strategy-wheel-lock \
   --wheel-dir "$OUT_DIR" \

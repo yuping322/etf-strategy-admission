@@ -23,9 +23,20 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     universe = request.data.universe()
     prices = request.data.history(universe["security_code"].astype(str), fields=["close"])
     ranked = get_rank(prices, universe, lookback, min_slope, neutral_multiplier)
+    cash_w: float | None = None
     if not ranked.empty:
-        ranked = ranked[ranked["score_raw"] > 0].nlargest(top_n, "score_raw")
-    return make_target_portfolio(request, ranked, observations=ranked, rebalance_reason="gate")
+        ranked = ranked[ranked["score_raw"] > 0].nlargest(top_n, "score_raw").copy()
+        cap = request.runtime.max_single_etf_weight
+        if not ranked.empty and cap is not None and 1.0 / len(ranked) > float(cap) + 1e-9:
+            ranked["target_weight"] = float(cap)
+            cash_w = max(0.0, 1.0 - float(cap) * len(ranked))
+    return make_target_portfolio(
+        request,
+        ranked,
+        observations=ranked,
+        rebalance_reason="gate",
+        cash_target_weight=cash_w,
+    )
 
 
 def generate_jk2bt_intent(request: StrategyRequest) -> IntentBuildResult:
@@ -99,20 +110,37 @@ def rsrs_gate(
     zscore_window: int,
     threshold: float,
 ) -> dict[str, float | bool]:
-    ordered = index_frame.sort_values("trade_date")
-    if not {"high", "low", "close"}.issubset(ordered.columns):
+    if not {"high", "low", "close"}.issubset(index_frame.columns):
         raise ValueError("index_market_daily requires high, low and close for RSRS")
+    ordered = (
+        index_frame.sort_values("trade_date")
+        .drop_duplicates(subset=["trade_date"], keep="last")
+        .dropna(subset=["high", "low", "close"])
+    )
+    if len(ordered) < window:
+        return {"risk_on": False, "slope": float("nan"), "r2": 0.0, "rsrs_score": float("nan")}
     highs = ordered["high"].to_numpy(dtype=float)
     lows = ordered["low"].to_numpy(dtype=float)
     slopes: list[float] = []
     for end in range(window, len(ordered) + 1):
-        slopes.append(float(np.polyfit(lows[end - window : end], highs[end - window : end], 1)[0]))
-    latest_slopes = np.asarray(slopes[-zscore_window:], dtype=float)
+        lw = lows[end - window : end]
+        hw = highs[end - window : end]
+        if not (np.all(np.isfinite(lw)) and np.all(np.isfinite(hw))) or float(np.ptp(lw)) <= 0.0:
+            slopes.append(float("nan"))
+        else:
+            slopes.append(float(np.polyfit(lw, hw, 1)[0]))
+    latest_slopes_all = np.asarray(slopes[-zscore_window:], dtype=float)
+    latest_slopes = latest_slopes_all[np.isfinite(latest_slopes_all)]
+    if latest_slopes.size == 0 or not np.isfinite(latest_slopes_all[-1]):
+        return {"risk_on": False, "slope": float("nan"), "r2": 0.0, "rsrs_score": float("nan")}
     std = float(np.std(latest_slopes))
-    zscore = (latest_slopes[-1] - float(np.mean(latest_slopes))) / std if std > 0 else 0.0
+    zscore = (float(latest_slopes_all[-1]) - float(np.mean(latest_slopes))) / std if std > 0 else 0.0
     latest_low = lows[-window:]
     latest_high = highs[-window:]
-    _, _, r2 = ols_stats(latest_low, latest_high)
+    if float(np.ptp(latest_low)) <= 0.0:
+        r2 = 0.0
+    else:
+        _, _, r2 = ols_stats(latest_low, latest_high)
     rsrs_score = zscore * r2
     close = ordered["close"].to_numpy(dtype=float)
     ma60 = float(np.mean(close[-60:])) if len(close) >= 60 else float("nan")
@@ -149,7 +177,9 @@ def get_jk2bt_rank(
         if len(values) < bias_window + momentum_days:
             continue
         ma = values.rolling(bias_window).mean()
-        bias = (values / ma).dropna().tail(momentum_days).to_numpy()
+        bias = (values / ma).replace([np.inf, -np.inf], np.nan).dropna().tail(momentum_days).to_numpy()
+        if len(bias) < 2 or not np.isfinite(bias[0]) or bias[0] <= 0:
+            continue
         score = float(np.polyfit(np.arange(len(bias)), bias / bias[0], 1)[0])
         rows.append(
             {
@@ -178,9 +208,11 @@ def get_rank(
             .dropna()
             .tail(lookback)
         )
-        if len(values) < lookback or float(values.iloc[0]) <= 0:
+        if len(values) < lookback:
             continue
         arr = values.to_numpy(dtype=float)
+        if not np.all(np.isfinite(arr)) or (arr <= 0).any():
+            continue
         slope = float(np.polyfit(np.arange(len(arr), dtype=float), np.log(arr), 1)[0])
         r2 = linear_r2(arr)
         gate_state = "RISK_ON" if slope >= min_slope else "NEUTRAL"

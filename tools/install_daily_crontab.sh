@@ -14,6 +14,7 @@ fi
 LINE="30 20 * * 1-5 ETF_ADMISSION_ENV=/Users/yuping/.etf-strategy-admission/cron.env /bin/bash ${WRAPPER} >> /Users/yuping/.etf-strategy-admission/state-v4/logs/cron.log 2>&1"
 CURRENT="$(mktemp)"
 UPDATED="$(mktemp)"
+trap 'rm -f "$CURRENT" "$UPDATED"' EXIT
 /usr/bin/crontab -l 2>/dev/null > "$CURRENT" || true
 /usr/bin/grep -v 'ETF_ADMISSION_ENV=/Users/yuping/.etf-strategy-admission/cron.env.*run_daily_paper_cron.sh' "$CURRENT" > "$UPDATED" || true
 printf '%s\n' "$LINE" >> "$UPDATED"

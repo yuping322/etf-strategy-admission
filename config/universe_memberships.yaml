@@ -1,64 +1,186 @@
 schema_version: universe_registry/1.0
 universes:
   analysis_v2_etf_pool:
-    tradable_codes: [510300.SH, 510500.SH, 159915.SZ, 512100.SH, 512010.SH, 512880.SH, 518880.SH]
-    signal_only_codes: [000300.SH]
+    tradable_codes:
+    - 510300.SH
+    - 510500.SH
+    - 159915.SZ
+    - 512100.SH
+    - 512010.SH
+    - 512880.SH
+    - 518880.SH
+    signal_only_codes:
+    - 000300.SH
     source_evidence_id: analysis_v2_etf_pool_v2_20260801
     effective_from: 2018-01-02
   jk2bt_index_etf_pool:
-    tradable_codes: [510300.SH, 510500.SH, 159915.SZ, 512100.SH]
+    tradable_codes:
+    - 510300.SH
+    - 510500.SH
+    - 159915.SZ
+    - 512100.SH
     source_evidence_id: jk2bt_81_available_pool_v1_20260801
     effective_from: 2018-01-02
   jk2bt_multi_asset_etf_pool:
-    tradable_codes: [510300.SH, 510500.SH, 159915.SZ, 512100.SH, 512010.SH, 512880.SH, 518880.SH]
+    tradable_codes:
+    - 510300.SH
+    - 510500.SH
+    - 159915.SZ
+    - 512100.SH
+    - 512010.SH
+    - 512880.SH
+    - 518880.SH
     source_evidence_id: jk2bt_17_available_pool_v1_20260801
     effective_from: 2018-01-02
   jk2bt_fund_premium_pool:
-    tradable_codes: [510300.SH, 510500.SH, 159915.SZ, 512100.SH, 512010.SH, 512880.SH, 518880.SH]
+    tradable_codes:
+    - 510300.SH
+    - 510500.SH
+    - 159915.SZ
+    - 512100.SH
+    - 512010.SH
+    - 512880.SH
+    - 518880.SH
     source_evidence_id: jk2bt_76_available_pool_v1_20260801
     effective_from: 2018-01-02
   jk2bt_rsrs_pool:
-    tradable_codes: [510300.SH, 510500.SH, 159915.SZ]
-    signal_only_codes: [000300.SH]
+    tradable_codes:
+    - 510300.SH
+    - 510500.SH
+    - 159915.SZ
+    signal_only_codes:
+    - 000300.SH
     source_evidence_id: jk2bt_16_partial_pool_v1_20260801
     effective_from: 2018-01-02
   jk2bt_broad_index_etf_pool:
-    tradable_codes: [510300.SH, 510500.SH, 159915.SZ, 512100.SH]
-    signal_only_codes: [000300.SH]
+    tradable_codes:
+    - 510300.SH
+    - 510500.SH
+    - 159915.SZ
+    - 512100.SH
+    signal_only_codes:
+    - 000300.SH
     source_evidence_id: jk2bt_85_partial_pool_v1_20260801
     effective_from: 2018-01-02
   jk2bt_industry_etf_pool:
-    tradable_codes: [512010.SH, 512880.SH]
-    signal_only_codes: [000300.SH]
+    tradable_codes:
+    - 512010.SH
+    - 512880.SH
+    signal_only_codes:
+    - 000300.SH
     source_evidence_id: jk2bt_21_partial_pool_v1_20260801
     effective_from: 2018-01-02
   fixed_income_plus_4etf_pool:
-    tradable_codes: [511010.SH, 518880.SH, 510880.SH, 513100.SH]
+    tradable_codes:
+    - 511010.SH
+    - 518880.SH
+    - 510880.SH
+    - 513100.SH
     source_evidence_id: admission_6pack_fixed_income_plus_v1_20261214
     effective_from: 2018-01-02
   vol_balance_8etf_pool:
-    tradable_codes: [511010.SH, 518880.SH, 513100.SH, 513500.SH, 159928.SZ, 512010.SH, 510300.SH, 510500.SH]
+    tradable_codes:
+    - 511010.SH
+    - 518880.SH
+    - 513100.SH
+    - 513500.SH
+    - 159928.SZ
+    - 512010.SH
+    - 510300.SH
+    - 510500.SH
     source_evidence_id: admission_6pack_vol_balance_etf_v1_20261214
     effective_from: 2018-01-02
   all_weather_es4_pool:
-    tradable_codes: [510300.SH, 518880.SH, 511010.SH, 513100.SH]
+    tradable_codes:
+    - 510300.SH
+    - 518880.SH
+    - 511010.SH
+    - 513100.SH
     source_evidence_id: admission_6pack_all_weather_es4_v1_20261214
     effective_from: 2018-01-02
   multi_sleeve_macd_6etf_pool:
-    tradable_codes: [159949.SZ, 513100.SH, 510880.SH, 518880.SH, 511010.SH, 511880.SH]
-    signal_only_codes: [000300.XSHG]
+    tradable_codes:
+    - 159949.SZ
+    - 513100.SH
+    - 510880.SH
+    - 518880.SH
+    - 511010.SH
+    - 511880.SH
+    signal_only_codes:
+    - 000300.XSHG
     source_evidence_id: admission_6pack_multi_sleeve_macd_v1_20261214
     effective_from: 2018-01-02
   jk2bt_epo_lowcorr_10etf_pool:
-    tradable_codes: [510880.SH, 510230.SH, 513100.SH, 518800.SH, 159930.SZ, 513030.SH, 513000.SH, 159985.SZ, 159980.SZ, 159981.SZ]
+    tradable_codes:
+    - 510880.SH
+    - 510230.SH
+    - 513100.SH
+    - 518800.SH
+    - 159930.SZ
+    - 513030.SH
+    - 513000.SH
+    - 159985.SZ
+    - 159980.SZ
+    - 159981.SZ
     source_evidence_id: admission_6pack_epo_lowcorr_10etf_v1_20261214
     effective_from: 2018-01-02
   core_4_etf_pool:
-    tradable_codes: [518880.SH, 513100.SH, 159915.SZ, 510180.SH]
+    tradable_codes:
+    - 518880.SH
+    - 513100.SH
+    - 159915.SZ
+    - 510180.SH
     source_evidence_id: admission_6pack_core_4_etf_v1_20261214
     effective_from: 2018-01-02
   fear_greed_2etf_pool:
-    tradable_codes: [511010.SH, 512100.SH]
-    signal_only_codes: [000001.XSHG]
+    tradable_codes:
+    - 511010.SH
+    - 512100.SH
+    signal_only_codes:
+    - 000001.XSHG
     source_evidence_id: admission_6pack_fear_greed_v1_20261214
     effective_from: 2018-01-02
+  cta_cross_asset_12_pool:
+    tradable_codes:
+    - 518880.SH
+    - 513100.SH
+    - 513500.SH
+    - 513030.SH
+    - 513520.SH
+    - 159920.SZ
+    - 510170.SH
+    - 159985.SZ
+    - 511260.SH
+    - 510300.SH
+    - 159915.SZ
+    - 510880.SH
+    - 511010.SH
+    source_evidence_id: novel_4family_cta_cross_asset_12_v1_20261214
+    effective_from: '2017-01-03'
+  trend_risk_parity_7_pool:
+    tradable_codes:
+    - 510300.SH
+    - 510880.SH
+    - 513100.SH
+    - 513030.SH
+    - 518880.SH
+    - 510170.SH
+    - 511260.SH
+    - 511010.SH
+    source_evidence_id: novel_4family_trend_risk_parity_7_v1_20261214
+    effective_from: '2017-01-03'
+  qdii_relative_value_10_pool:
+    tradable_codes:
+    - 513100.SH
+    - 513500.SH
+    - 513030.SH
+    - 513520.SH
+    - 513000.SH
+    - 159920.SZ
+    - 513050.SH
+    - 513180.SH
+    - 513060.SH
+    - 513300.SH
+    - 511010.SH
+    source_evidence_id: novel_4family_qdii_rv_10_v1_20261214
+    effective_from: '2017-01-03'

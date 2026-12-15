@@ -28,6 +28,7 @@ from .data.contracts import (
     validate_price_panel,
 )
 from .data.requirements import load_data_requirements
+from .data.universe import build_membership, load_universe_definition
 from .data.views import StrategyDataView
 from .decision import build_decision_table
 from .dependency.equivalence import verify_equivalence_claim
@@ -362,6 +363,26 @@ def evaluate_config(
                     },
                 )
 
+            uni_id: str | None = None
+            uni_frame: pd.DataFrame | None = None
+            if profile is not None and config.universe_memberships_path is not None:
+                raw_uni = str(profile.raw.get("universe", "")).strip()
+                if raw_uni and config.universe_memberships_path.is_file():
+                    try:
+                        defn = load_universe_definition(config.universe_memberships_path, raw_uni)
+                        uni_frame = build_membership(
+                            instruments,
+                            universe_id=raw_uni,
+                            tradable_codes=defn["tradable_codes"],
+                            signal_only_codes=defn["signal_only_codes"],
+                            source_evidence_id=defn["source_evidence_id"],
+                            effective_from=defn["effective_from"],
+                        )
+                        uni_id = raw_uni
+                    except (KeyError, ValueError):
+                        uni_id = None
+                        uni_frame = None
+
             primary_board: pd.DataFrame | None = None
             primary_execution_board: pd.DataFrame | None = None
             primary_scenario_daily: pd.DataFrame | None = None
@@ -390,6 +411,8 @@ def evaluate_config(
                     scenario=scenario,
                     benchmark=benchmark,
                     rejection_path=scenario_dir / "intent_rejections.parquet",
+                    universe_id=uni_id,
+                    universe_frame=uni_frame,
                 )
                 if not result.holdings.empty:
                     result.holdings = result.holdings.merge(
@@ -731,6 +754,8 @@ def _run_strategy_scenario(
     scenario: ExecutionScenario,
     benchmark: dict[str, object],
     rejection_path: Path | None = None,
+    universe_id: str | None = None,
+    universe_frame: pd.DataFrame | None = None,
 ) -> _ScenarioResult:
     account = TargetWeightAccount(capital_base=1_000_000.0)
     intent_frames: list[pd.DataFrame] = []
@@ -799,6 +824,8 @@ def _run_strategy_scenario(
                     )
                     current = current.loc[known_utc.le(cutoff_utc)]
             bounded_frames[name] = current
+        if universe_frame is not None:
+            bounded_frames["universe_membership"] = universe_frame
         data_view = StrategyDataView(
             bounded_prices,
             instruments,
@@ -806,6 +833,7 @@ def _run_strategy_scenario(
             pd.Timestamp(context.known_cutoff),
             _dataset_frames=bounded_frames,
             _allowed_fields=allowed_fields,
+            universe_id=universe_id,
             price_mode=view_price_mode,
         )
         scheduled = _should_rebalance(

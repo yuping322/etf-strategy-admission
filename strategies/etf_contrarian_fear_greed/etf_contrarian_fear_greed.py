@@ -42,7 +42,12 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         )
     idx_sub["trade_date"] = pd.to_datetime(idx_sub["trade_date"])
     idx_close = (
-        idx_sub.sort_values("trade_date")["close"].dropna().astype(float).tail(3).to_numpy()
+        idx_sub.sort_values("trade_date")
+        .drop_duplicates(subset=["trade_date"], keep="last")["close"]
+        .dropna()
+        .astype(float)
+        .tail(3)
+        .to_numpy()
     )
     if len(idx_close) < 3 or any(px <= 0 or not math.isfinite(px) for px in idx_close):
         return make_target_portfolio(
@@ -155,6 +160,9 @@ def _single_target(
     r_now: float,
     holding_sessions: int,
 ) -> IntentBuildResult:
+    cap = request.runtime.max_single_etf_weight
+    tw = min(1.0, float(cap)) if cap is not None and 0.0 < float(cap) < 1.0 else 1.0
+    cash_target = max(0.0, 1.0 - tw) if tw < 1.0 - 1e-9 else None
     row = pd.DataFrame(
         [
             {
@@ -163,7 +171,7 @@ def _single_target(
                 "tracking_index_id": meta["tracking_index_id"],
                 "clone_group_id": meta["clone_group_id"],
                 "score_raw": 1.0,
-                "target_weight": 1.0,
+                "target_weight": tw,
                 "gate_state": gate_state,
                 "r_prev": r_prev,
                 "r_now": r_now,
@@ -176,4 +184,5 @@ def _single_target(
         row,
         observations=row,
         rebalance_reason=reason,
+        cash_target_weight=cash_target,
     )

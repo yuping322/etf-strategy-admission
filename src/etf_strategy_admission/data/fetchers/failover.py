@@ -524,9 +524,9 @@ def derive_corporate_actions_from_adj_factor(
                         "split_ratio": round(ratio, 6),
                     }
                 )
-            elif ratio > 1.0 and math.isfinite(prev_c) and prev_c > 0:
+            elif (ratio - 1.0) >= max(tol, 0.001) and math.isfinite(prev_c) and prev_c > 0:
                 cash_per_share = prev_c * (1.0 - 1.0 / ratio)
-                if cash_per_share > 0:
+                if cash_per_share >= 0.001:
                     rows.append(
                         {
                             "ex_date": ex_date,
@@ -539,6 +539,64 @@ def derive_corporate_actions_from_adj_factor(
     if not rows:
         return pd.DataFrame(columns=columns)
     return pd.DataFrame(rows, columns=columns)
+
+
+def compute_multiplicative_adj_factor(
+    market_frame: pd.DataFrame,
+    corporate_actions: pd.DataFrame | None,
+) -> pd.DataFrame:
+    """Recompute exact piecewise-constant multiplicative adj_factor from corporate_actions.
+
+    Avoids the daily return compression caused by additive hfq feeds
+    (where ``hfq = split * raw + cum_div`` makes ``hfq / raw`` oscillate daily).
+    """
+    if market_frame.empty:
+        return market_frame.copy()
+    out = market_frame.copy()
+    out["trade_date"] = pd.to_datetime(out["trade_date"]).dt.normalize()
+    out = out.sort_values(["security_code", "trade_date"]).reset_index(drop=True)
+
+    ca_map: dict[tuple[str, pd.Timestamp], list[tuple[str, float, float]]] = {}
+    if corporate_actions is not None and not corporate_actions.empty:
+        ca = corporate_actions.copy()
+        ca["ex_date"] = pd.to_datetime(ca["ex_date"]).dt.normalize()
+        for r in ca.itertuples(index=False):
+            key = (str(r.security_code), pd.Timestamp(r.ex_date))
+            ca_map.setdefault(key, []).append(
+                (
+                    str(r.action_type).strip().lower(),
+                    float(getattr(r, "cash_per_share", 0.0) or 0.0),
+                    float(getattr(r, "split_ratio", 1.0) or 1.0),
+                )
+            )
+
+    new_factors = [1.0] * len(out)
+    for code, grp in out.groupby("security_code", sort=False):
+        idxs = grp.index.to_list()
+        dates = grp["trade_date"].to_list()
+        closes = pd.to_numeric(grp["close"], errors="coerce").to_list()
+        factor = 1.0
+        for pos, row_idx in enumerate(idxs):
+            if pos > 0:
+                prev_c = closes[pos - 1]
+                events = ca_map.get((str(code), dates[pos]), [])
+                for atype, cash_ps, split_ratio in events:
+                    if (
+                        atype in {"split", "reverse_split"}
+                        and math.isfinite(split_ratio)
+                        and split_ratio > 0
+                    ):
+                        factor *= split_ratio
+                    elif (
+                        atype == "cash_dividend"
+                        and math.isfinite(cash_ps)
+                        and math.isfinite(prev_c)
+                        and 0.0 < cash_ps < prev_c
+                    ):
+                        factor *= prev_c / (prev_c - cash_ps)
+            new_factors[row_idx] = round(factor, 10)
+    out["adj_factor"] = new_factors
+    return out
 
 
 DEFAULT_EASTMONEY_CORP_ACTIONS_ENDPOINT = "https://fundf10.eastmoney.com/fhsp_{code}.html"

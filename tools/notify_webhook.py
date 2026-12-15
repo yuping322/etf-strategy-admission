@@ -81,7 +81,10 @@ def _tail_log_file(log_file: Path | None, tail_lines: int) -> str:
     except OSError:
         return ""
     snippet = "\n".join(lines[-tail_lines:])
-    return redact_secrets(snippet)
+    redacted = redact_secrets(snippet)
+    if len(redacted) > 2500:
+        redacted = "...[truncated]\n" + redacted[-2500:]
+    return redacted
 
 
 def format_job_summary_markdown(
@@ -280,12 +283,18 @@ def main(argv: list[str] | None = None) -> int:
     title = args.title
     text = args.message
     if args.job_manifest is not None and args.job_manifest.is_file():
-        manifest = json.loads(args.job_manifest.read_text(encoding="utf-8"))
-        m_title, m_text = format_job_summary_markdown(
-            manifest, calendar_warning=args.calendar_warning
-        )
-        title = title or m_title
-        text = text or m_text
+        try:
+            manifest = json.loads(args.job_manifest.read_text(encoding="utf-8"))
+            if not isinstance(manifest, dict):
+                raise ValueError("job_manifest root is not a JSON object")
+            m_title, m_text = format_job_summary_markdown(
+                manifest, calendar_warning=args.calendar_warning
+            )
+            title = title or m_title
+            text = text or m_text
+        except (json.JSONDecodeError, OSError, ValueError, TypeError) as exc:
+            title = title or f"[ETF Forward {args.level.upper()}] manifest_parse_error"
+            text = text or f"Failed to parse job manifest ({args.job_manifest.name}): {exc}"
     if not title:
         title = f"[ETF Forward {args.level.upper()}]"
     if not text:
@@ -321,7 +330,8 @@ def main(argv: list[str] | None = None) -> int:
             timeout=args.timeout,
         )
         errcode = receipt.get("errcode", receipt.get("code", 0))
-        if errcode not in (0, None, "0"):
+        telegram_failed = receipt.get("ok") is False
+        if telegram_failed or errcode not in (0, None, "0"):
             msg = redact_secrets(f"webhook_error:{receipt}")
             print(msg, file=sys.stderr)
             return 0 if args.best_effort else 1

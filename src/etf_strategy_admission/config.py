@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -10,6 +10,7 @@ from typing import Any
 import yaml
 
 from .models import ExecutionScenario
+from .primitives import parse_strict_bool
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,27 @@ class AdmissionConfig:
             raise ValueError("primary_scenario must identify the primary scenario")
         if not any(item.scenario_role == "stress" for item in self.scenarios):
             raise ValueError("Rules v2 requires at least one stress scenario")
+
+
+def resolve_config_relative_path(raw_path: str | Path, config_path: str | Path) -> Path:
+    """Resolve a path relative to the configuration file's directory to avoid CWD drift."""
+    candidate = Path(str(raw_path)).expanduser()
+    if candidate.is_absolute():
+        return candidate.resolve()
+    base_dir = Path(config_path).expanduser().resolve().parent
+    return (base_dir / candidate).resolve()
+
+
+def normalize_daily_config_paths(daily_config: Any, config_path: str | Path) -> Any:
+    """Resolve relative state_dir/report_dir on a DailyPaperConfig against config_path's parent."""
+    updates: dict[str, Path] = {}
+    for field_name in ("state_dir", "report_dir"):
+        current = getattr(daily_config, field_name, None)
+        if current is not None:
+            updates[field_name] = resolve_config_relative_path(current, config_path)
+    if not updates:
+        return daily_config
+    return replace(daily_config, **updates)
 
 
 def load_config(path: str | Path) -> AdmissionConfig:
@@ -126,12 +148,19 @@ def load_config(path: str | Path) -> AdmissionConfig:
         primary_scenario=primary,
         scenarios=scenarios,
         benchmark_id=str(evaluation.get("benchmark_id", "cash")),
-        strict=bool(data.get("strict", True)),
+        strict=parse_strict_bool(data.get("strict", True), field_name="data.strict"),
         decision_rule_set=str(decision.get("rule_set", "etf_admission_rules_v1")),
-        fail_closed=bool(decision.get("fail_closed", True)),
-        lockbox_available=bool(decision.get("lockbox_available", False)),
+        fail_closed=parse_strict_bool(
+            decision.get("fail_closed", True), field_name="decision.fail_closed"
+        ),
+        lockbox_available=parse_strict_bool(
+            decision.get("lockbox_available", False), field_name="decision.lockbox_available"
+        ),
         periods=periods,
-        require_bundle_manifest=bool(data.get("require_bundle_manifest", False)),
+        require_bundle_manifest=parse_strict_bool(
+            data.get("require_bundle_manifest", False),
+            field_name="data.require_bundle_manifest",
+        ),
         decision_timing_version=str(
             data.get("decision_timing_version", "historical_t_close_1600/v1")
         ),
@@ -157,8 +186,8 @@ def _allocation(raw: Any) -> StrategyAllocation:
         allocation=float(raw.get("allocation", 0.0)),
         profile_id=str(raw.get("profile_id", "default")),
         run_state=str(raw.get("run_state", "ACTIVE")),
-        required=bool(raw.get("required", False)),
-        enabled=bool(raw.get("enabled", True)),
+        required=parse_strict_bool(raw.get("required", False), field_name="strategies[].required"),
+        enabled=parse_strict_bool(raw.get("enabled", True), field_name="strategies[].enabled"),
         forward_start_after=str(raw.get("forward_start_after", "")),
     )
 
@@ -183,7 +212,10 @@ def _scenario(raw: Any) -> ExecutionScenario:
         lot_size=int(raw.get("lot_size", 100)),
         drift_threshold=float(raw.get("drift_threshold", 0.0)),
         cash_buffer=float(raw.get("cash_buffer", 0.0)),
-        allow_renormalize_after_reject=bool(raw.get("allow_renormalize_after_reject", False)),
+        allow_renormalize_after_reject=parse_strict_bool(
+            raw.get("allow_renormalize_after_reject", False),
+            field_name="scenarios[].allow_renormalize_after_reject",
+        ),
         policy_id=str(raw.get("policy_id", "etf_execution_policy")),
         policy_version=str(raw.get("policy_version", "1.0")),
         max_abs_premium_discount_bps=(
@@ -191,8 +223,14 @@ def _scenario(raw: Any) -> ExecutionScenario:
             if raw.get("max_abs_premium_discount_bps") is not None
             else None
         ),
-        allow_stale_underlying=bool(raw.get("allow_stale_underlying", False)),
-        auto_size_down_for_fees=bool(raw.get("auto_size_down_for_fees", True)),
+        allow_stale_underlying=parse_strict_bool(
+            raw.get("allow_stale_underlying", False),
+            field_name="scenarios[].allow_stale_underlying",
+        ),
+        auto_size_down_for_fees=parse_strict_bool(
+            raw.get("auto_size_down_for_fees", True),
+            field_name="scenarios[].auto_size_down_for_fees",
+        ),
     )
 
 

@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .primitives import atomic_write_text, ensure_relative_path
+
 
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
@@ -19,13 +21,23 @@ def sha256_file(path: Path) -> str:
 
 
 def sha256_json(payload: Any) -> str:
-    encoded = json.dumps(payload, sort_keys=True, default=str, ensure_ascii=False).encode()
+    encoded = json.dumps(
+        payload, sort_keys=True, default=str, ensure_ascii=False, allow_nan=False
+    ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
 
 def prepare_run(output_root: Path, run_id: str) -> tuple[Path, Path]:
-    final = output_root / run_id
-    staging = output_root / ".staging" / run_id
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise ValueError(f"invalid run_id: {run_id!r}")
+    if run_id in {".", ".."} or "/" in run_id or "\\" in run_id:
+        raise ValueError(f"invalid run_id: {run_id!r}")
+    root_resolved = Path(output_root).resolve()
+    final = ensure_relative_path(root_resolved, run_id)
+    staging_root = ensure_relative_path(root_resolved, ".staging")
+    staging = ensure_relative_path(staging_root, run_id)
+    if final == root_resolved or staging == staging_root:
+        raise ValueError(f"invalid run_id: {run_id!r}")
     if final.exists() or staging.exists():
         raise FileExistsError(f"run already exists: {run_id}")
     staging.mkdir(parents=True, exist_ok=False)
@@ -38,20 +50,20 @@ def publish_run(staging: Path, final: Path) -> None:
 
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.writing")
-    temporary.write_text(
-        json.dumps(payload, indent=2, sort_keys=True, default=str), encoding="utf-8"
+    serialized = json.dumps(
+        payload, indent=2, sort_keys=True, default=str, ensure_ascii=False, allow_nan=False
     )
-    os.replace(temporary, path)
+    atomic_write_text(path, serialized)
 
 
 def artifact_hashes(root: Path) -> dict[str, str]:
+    root_resolved = Path(root).resolve()
     result: dict[str, str] = {}
-    for path in sorted(item for item in root.rglob("*") if item.is_file()):
+    for path in sorted(item for item in root_resolved.rglob("*") if item.is_file()):
         if path.name == "manifest.json":
             continue
-        result[str(path.relative_to(root))] = sha256_file(path)
+        safe_path = ensure_relative_path(root_resolved, path)
+        result[str(safe_path.relative_to(root_resolved))] = sha256_file(safe_path)
     return result
 
 

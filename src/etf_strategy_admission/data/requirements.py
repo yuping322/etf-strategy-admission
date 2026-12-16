@@ -11,6 +11,7 @@ import pandas as pd
 import yaml
 
 from ..artifacts import sha256_json
+from ..primitives import parse_strict_bool
 
 
 @dataclass(frozen=True)
@@ -48,7 +49,9 @@ class DataRequirements:
         if instruments is not None:
             resolved.setdefault("etf_instrument_master", instruments)
         for dataset in self.raw.get("datasets", []):
-            if not isinstance(dataset, dict) or not bool(dataset.get("required", False)):
+            if not isinstance(dataset, dict) or not parse_strict_bool(
+                dataset.get("required", False), field_name="required"
+            ):
                 continue
             name = str(dataset.get("logical_name", ""))
             frame = resolved.get(name)
@@ -77,7 +80,10 @@ class DataRequirements:
                 if insufficient:
                     issues.append(f"{name}:min_history_sessions:{minimum}")
         pit = self.raw.get("pit", {})
-        if isinstance(pit, dict) and bool(pit.get("require_effective_interval", False)):
+        if isinstance(pit, dict) and parse_strict_bool(
+            pit.get("require_effective_interval", False),
+            field_name="require_effective_interval",
+        ):
             master = resolved.get("etf_instrument_master")
             if master is None or "listing_date" not in master.columns:
                 issues.append("etf_instrument_master:listing_history_missing")
@@ -109,6 +115,8 @@ def load_data_requirements(
             raise ValueError(
                 f"strategy data requirement logical_name is required: {requirement_path}"
             )
+        if "required" in dataset:
+            parse_strict_bool(dataset.get("required"), field_name="required")
         fields = dataset.get("fields", [])
         if not isinstance(fields, list) or any(not str(field) for field in fields):
             raise ValueError(f"strategy data requirement fields must be a list: {requirement_path}")
@@ -128,6 +136,11 @@ def load_data_requirements(
     pit = raw.get("pit")
     if not isinstance(pit, dict):
         raise ValueError(f"strategy data requirements pit must be a mapping: {requirement_path}")
-    if bool(pit.get("allow_future_rows", False)):
+    if "require_effective_interval" in pit:
+        parse_strict_bool(
+            pit.get("require_effective_interval"),
+            field_name="require_effective_interval",
+        )
+    if parse_strict_bool(pit.get("allow_future_rows", False), field_name="allow_future_rows"):
         raise ValueError(f"strategy data requirements cannot allow future rows: {requirement_path}")
     return DataRequirements(strategy_id, strategy_version, raw, sha256_json(raw))

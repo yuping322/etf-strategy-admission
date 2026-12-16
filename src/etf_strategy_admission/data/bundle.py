@@ -13,9 +13,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import yaml
 
+from ..primitives import atomic_write_text, canonical_frame_sha256, ensure_relative_path
 from .contracts import (
     validate_corporate_actions,
     validate_instrument_master,
@@ -55,6 +57,7 @@ def write_bundle_manifest(
     pit_policy: str = "",
     dataset_readiness: dict[str, Any] | None = None,
     price_basis: str = "",
+    benchmark_id: str = "",
 ) -> Path:
     bundle_root = Path(root)
     payload = build_bundle_manifest(
@@ -70,6 +73,7 @@ def write_bundle_manifest(
         pit_policy=pit_policy,
         dataset_readiness=dataset_readiness,
         price_basis=price_basis,
+        benchmark_id=benchmark_id,
     )
     destination = Path(output) if output is not None else bundle_root / "bundle_manifest.yaml"
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -80,7 +84,7 @@ def write_bundle_manifest(
         raise ValueError(
             f"existing ETF bundle manifest is not valid and cannot be overwritten: {destination}"
         )
-    destination.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    atomic_write_text(destination, yaml.safe_dump(payload, sort_keys=False))
     return destination
 
 
@@ -98,6 +102,7 @@ def build_bundle_manifest(
     pit_policy: str = "",
     dataset_readiness: dict[str, Any] | None = None,
     price_basis: str = "",
+    benchmark_id: str = "",
 ) -> dict[str, Any]:
     tables: list[dict[str, Any]] = []
     for stem in (*CORE_TABLES, *OPTIONAL_TABLES):
@@ -133,6 +138,7 @@ def build_bundle_manifest(
         "pit_policy": pit_policy,
         "dataset_readiness": dataset_readiness or {},
         "price_basis": price_basis,
+        "benchmark_id": benchmark_id,
     }
     payload.update({key: value for key, value in optional_metadata.items() if value})
     return payload
@@ -148,13 +154,28 @@ def verify_bundle_manifest(
     manifest_path = Path(manifest) if manifest is not None else bundle_root / "bundle_manifest.yaml"
     raw = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
     issues: list[str] = []
-    if raw.get("schema_version") != SCHEMA_VERSION:
+    if not isinstance(raw, dict) or raw.get("schema_version") != SCHEMA_VERSION:
         issues.append("unsupported_bundle_manifest_schema")
-    entries = {
-        str(item.get("logical_name")): item
-        for item in raw.get("tables", [])
-        if isinstance(item, dict)
-    }
+        raw = raw if isinstance(raw, dict) else {}
+
+    raw_tables = raw.get("tables", [])
+    entries: dict[str, dict[str, Any]] = {}
+    if not isinstance(raw_tables, list):
+        issues.append("manifest_tables_invalid")
+    else:
+        for idx, item in enumerate(raw_tables):
+            if not isinstance(item, dict):
+                issues.append(f"manifest_table_entry_invalid:{idx}")
+                continue
+            logical_name = item.get("logical_name")
+            if not isinstance(logical_name, str) or not logical_name.strip():
+                issues.append(f"manifest_table_missing_logical_name:{idx}")
+                continue
+            if logical_name in entries:
+                issues.append(f"manifest_table_duplicate_logical_name:{logical_name}")
+                continue
+            entries[logical_name] = item
+
     checked: list[dict[str, Any]] = []
     for logical_name in required_tables:
         if logical_name not in entries:
@@ -252,7 +273,21 @@ def _verify_dataset_readiness(
         if logical_name in {"etf_market_daily", "nav_iopv"} and expected_values != active_codes:
             issues.append(f"dataset_readiness_universe_mismatch:{logical_name}")
 
-        frame = _read_table(root / str(entries[logical_name]["relative_path"]))
+        raw_rel = entries[logical_name].get("relative_path")
+        if not isinstance(raw_rel, str) or not raw_rel.strip():
+            issues.append(f"dataset_readiness_invalid_relative_path:{logical_name}")
+            continue
+        try:
+            table_path = ensure_relative_path(root, raw_rel)
+        except ValueError:
+            issues.append(f"dataset_readiness_path_traversal:{logical_name}")
+            continue
+        resolved_table = _resolve_table(root, logical_name)
+        if resolved_table is None or table_path != resolved_table.resolve():
+            issues.append(f"dataset_readiness_relative_path_mismatch:{logical_name}")
+            continue
+
+        frame = _read_table(table_path)
         actual_latest = _latest_dates_by_entity(frame, entity_key, expected_values)
         declared_latest = evidence.get("latest_date_by_entity")
         if declared_latest != actual_latest:
@@ -331,10 +366,16 @@ def _table_entry(root: Path, logical_name: str, path: Path, frame: pd.DataFrame)
 
 
 def _resolve_table(root: Path, stem: str) -> Path | None:
+    if not stem or "/" in stem or "\\" in stem or stem in {".", ".."}:
+        return None
     direct = root / stem
     candidates = (direct, root / f"{stem}.parquet", root / f"{stem}.csv")
     for candidate in candidates:
         if candidate.exists():
+            try:
+                ensure_relative_path(root, candidate)
+            except ValueError:
+                return None
             return candidate
     return None
 
@@ -370,18 +411,11 @@ def _path_sha256(path: Path) -> str:
 
 
 def _frame_sha256(frame: pd.DataFrame) -> str:
-    current = frame.copy()
-    for column in current.columns:
-        if column.endswith("date") or column == "trade_date":
-            current[column] = current[column].astype(str)
-    current = current.sort_index(axis=1).sort_values(list(current.columns)).reset_index(drop=True)
-    return hashlib.sha256(
-        pd.util.hash_pandas_object(current, index=True).values.tobytes()
-    ).hexdigest()
+    return canonical_frame_sha256(frame)
 
 
 def _manifest_digest(tables: list[dict[str, Any]]) -> str:
-    payload = json.dumps(tables, sort_keys=True, ensure_ascii=False, default=str)
+    payload = json.dumps(tables, sort_keys=True, ensure_ascii=False, default=str, allow_nan=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -390,15 +424,13 @@ def _verify_price_basis(
     manifest: dict[str, Any],
     entries: dict[str, dict[str, Any]],
 ) -> list[str]:
-    """Verify price_basis contract and prevent dividend double-counting (WP2)."""
-    basis = str(manifest.get("price_basis", "") or "").strip()
-    if not basis:
-        adj_policy = str(manifest.get("adjustment_policy", "") or "").lower()
-        if "qfq" in adj_policy and "corporate_actions" in entries:
-            ca_entry = entries["corporate_actions"]
-            if int(ca_entry.get("row_count", 0) or 0) > 0:
-                return ["qfq_legacy_conflicts_with_corporate_actions"]
-        return []
+    """Verify price_basis contract and prevent dividend double-counting (WP2).
+
+    When ``price_basis`` is omitted or empty, default fail-closed to
+    ``qfq_legacy`` so non-empty ``corporate_actions`` is always blocked.
+    """
+    raw_basis = str(manifest.get("price_basis", "") or "").strip()
+    basis = raw_basis if raw_basis else "qfq_legacy"
     if basis not in PRICE_BASIS_VALUES:
         return [f"unsupported_price_basis:{basis}"]
     issues: list[str] = []
@@ -408,21 +440,32 @@ def _verify_price_basis(
             issues.append("qfq_legacy_conflicts_with_corporate_actions")
     elif basis == "raw_with_adj_factor" and "etf_market_daily" in entries:
         rel = entries["etf_market_daily"].get("relative_path")
-        if rel:
-            market = _read_table(root / str(rel))
+        if isinstance(rel, str) and rel.strip():
+            try:
+                market_path = ensure_relative_path(root, rel)
+            except ValueError:
+                issues.append("raw_with_adj_factor_path_traversal")
+                return issues
+            market = _read_table(market_path)
             if "adj_factor" not in market.columns:
                 issues.append("raw_with_adj_factor_missing_adj_factor_column")
             else:
                 factors = pd.to_numeric(market["adj_factor"], errors="coerce")
-                finite = factors.map(lambda v: v == v and abs(v) != float("inf"))
-                if factors.isna().any() or (factors <= 0).any() or (~finite).any():
+                arr = factors.to_numpy(dtype=float, na_value=float("nan"))
+                if not np.isfinite(arr).all() or (arr <= 0).any():
                     issues.append("raw_with_adj_factor_invalid_adj_factor")
                 else:
                     ca_frame: pd.DataFrame | None = None
                     if "corporate_actions" in entries:
                         ca_rel = entries["corporate_actions"].get("relative_path")
-                        if ca_rel and (root / str(ca_rel)).exists():
-                            ca_frame = _read_table(root / str(ca_rel))
+                        if isinstance(ca_rel, str) and ca_rel.strip():
+                            try:
+                                ca_path = ensure_relative_path(root, ca_rel)
+                            except ValueError:
+                                issues.append("raw_with_adj_factor_ca_path_traversal")
+                                return issues
+                            if ca_path.exists():
+                                ca_frame = _read_table(ca_path)
                     issues.extend(_verify_corporate_action_integrity(market, ca_frame))
     return issues
 

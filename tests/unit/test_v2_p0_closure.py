@@ -502,6 +502,7 @@ def test_wp3_portfolio_layer_wired_into_daily_paper_and_report(tmp_path: Path) -
                 "mode": "experimental_paper",
                 "book_id": "multi_portfolio_v4",
                 "initial_capital": 1_000_000,
+                "hard_risk_blocks": False,
                 "portfolio_policy": str(policy_path),
                 "paths": {
                     "state": str(tmp_path / "state"),

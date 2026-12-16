@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -41,11 +42,15 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_update_tencent_cli_supports_catalog_alias_and_backfill_start() -> None:
+    env = os.environ.copy()
+    src_path = str(REPO_ROOT / "src")
+    env["PYTHONPATH"] = f"{src_path}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else src_path
     proc = subprocess.run(
         [sys.executable, str(REPO_ROOT / "scripts" / "update_tencent_etf_bundle.py"), "--help"],
         capture_output=True,
         text=True,
         check=True,
+        env=env,
     )
     assert "--catalog" in proc.stdout
     assert "--backfill-start" in proc.stdout
@@ -511,14 +516,16 @@ def test_forward_state_replays_holding_sessions_avg_cost_peak_nav(tmp_path: Path
     assert st1.peak_prices["512100.SH"] == pytest.approx(5.2)
     assert st1.peak_nav == pytest.approx(49_980.0 + 52_000.0)
 
-    # Simulate a legacy state_v3.json missing the new fields: must NOT report CACHE_REBUILT
+    # Simulate a legacy/corrupted state_v3.json missing core risk-control fields:
+    # C1 includes peak_nav/avg_costs/holding_sessions/peak_prices in _CORE_STATE_KEYS,
+    # so stripping them must trigger CACHE_REBUILT while faithfully replaying state.
     cache_path = root / f"strategy_id={sid}" / "state_v3.json"
     legacy_payload = json.loads(cache_path.read_text(encoding="utf-8"))
     for k in ("peak_nav", "avg_costs", "holding_sessions", "peak_prices"):
         legacy_payload.pop(k, None)
     cache_path.write_text(json.dumps(legacy_payload), encoding="utf-8")
     st1_again = rebuild_forward_state(root, sid, capital_base=100_000.0)
-    assert st1_again.cache_status == "REPLAYED"
+    assert st1_again.cache_status == "CACHE_REBUILT"
     assert st1_again.holding_sessions == {"512100.SH": 1}
 
 

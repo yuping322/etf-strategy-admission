@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import importlib.metadata
+import importlib.util
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -61,14 +63,10 @@ def discover_strategy_registry(project_root: Path, metadata: pd.DataFrame) -> St
 
     A bundle owns its card, profiles, data requirements and strategy module.
     The admission core only knows the function entrypoint protocol and never contains a list
-    of strategy classes.
+    of strategy classes.  Modules are loaded in isolation via
+    :func:`importlib.util.spec_from_file_location` without mutating ``sys.path``.
     """
     root = project_root / "strategies"
-    # Workspace source bundles are not installed as part of the core wheel.
-    # Production uses separately installed strategy wheels; local fixture runs
-    # need the project root on the import path to resolve the same entrypoint.
-    if str(project_root) not in sys.path:
-        sys.path.insert(0, str(project_root))
     registry = StrategyRegistry()
     if not root.exists():
         return registry
@@ -78,10 +76,13 @@ def discover_strategy_registry(project_root: Path, metadata: pd.DataFrame) -> St
         entrypoint = str(
             ownership.get("strategy_entrypoint", ownership.get("builder_entrypoint", ""))
         )
-        import_root = _find_import_root(card_path, root, entrypoint)
-        if str(import_root) not in sys.path:
-            sys.path.insert(0, str(import_root))
-        strategy_obj = _load_entrypoint(entrypoint)
+        module_name = entrypoint.split(":", 1)[0] if ":" in entrypoint else ""
+        module_file = (
+            _resolve_module_file(card_path, root, project_root, module_name)
+            if module_name
+            else None
+        )
+        strategy_obj = _load_entrypoint(entrypoint, module_file=module_file)
         strategy = _prepare_entrypoint(strategy_obj, dict(card.raw), metadata)
         bundle_root = card_path.parent
         profiles = {path.stem: path for path in sorted((bundle_root / "profiles").glob("*.yaml"))}
@@ -148,11 +149,59 @@ def _find_import_root(card_path: Path, strategy_root: Path, entrypoint: str = ""
     return strategy_root
 
 
-def _load_entrypoint(entrypoint: str) -> Any:
+def _resolve_module_file(
+    card_path: Path,
+    strategy_root: Path,
+    project_root: Path,
+    module_name: str,
+) -> Path | None:
+    parts = [part for part in module_name.split(".") if part]
+    if not parts:
+        return None
+    import_root = _find_import_root(card_path, strategy_root, f"{module_name}:_")
+    search_roots = (
+        card_path.parent,
+        card_path.parent.parent,
+        import_root,
+        strategy_root,
+        project_root,
+    )
+    seen: set[Path] = set()
+    for base in search_roots:
+        resolved_base = base.resolve()
+        if resolved_base in seen:
+            continue
+        seen.add(resolved_base)
+        file_candidate = (resolved_base / Path(*parts)).with_suffix(".py")
+        if file_candidate.is_file():
+            return file_candidate
+        pkg_candidate = resolved_base / Path(*parts) / "__init__.py"
+        if pkg_candidate.is_file():
+            return pkg_candidate
+    return None
+
+
+def _load_entrypoint(entrypoint: str, *, module_file: Path | None = None) -> Any:
     if not entrypoint or ":" not in entrypoint:
         raise ValueError(f"strategy entrypoint must be module:attribute: {entrypoint!r}")
     module_name, attribute = entrypoint.split(":", 1)
-    module = importlib.import_module(module_name)
+    if module_file is not None:
+        resolved_file = module_file.resolve()
+        digest = hashlib.sha256(str(resolved_file).encode("utf-8")).hexdigest()[:12]
+        safe_name = module_name.replace(".", "_")
+        isolated_name = f"_etf_strategy_isolated_{digest}_{safe_name}"
+        spec = importlib.util.spec_from_file_location(isolated_name, resolved_file)
+        if spec is None or spec.loader is None:
+            raise ValueError(f"unable to load strategy module from {resolved_file}")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[isolated_name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop(isolated_name, None)
+            raise
+    else:
+        module = importlib.import_module(module_name)
     try:
         return getattr(module, attribute)
     except AttributeError as exc:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +17,46 @@ INSTRUMENT_CATALOG_SCHEMA = "instrument_catalog/1.0"
 VALID_PRODUCT_TYPES = frozenset(
     {"domestic_equity", "bond", "money", "commodity", "cross_border", "reit"}
 )
+
+_TRUE_STRINGS = frozenset({"true", "1", "yes", "y", "on", "t", "是"})
+_FALSE_STRINGS = frozenset({"false", "0", "no", "n", "off", "f", "否"})
+
+
+def parse_strict_bool(
+    value: object,
+    *,
+    field_name: str = "boolean",
+    default: bool = False,
+) -> bool:
+    """Strictly parse boolean flags, rejecting truthy strings like 'false'."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(f"invalid boolean value for {field_name}: {value!r}")
+        if value == 1:
+            return True
+        if value == 0:
+            return False
+        raise ValueError(f"invalid boolean value for {field_name}: {value!r}")
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in _TRUE_STRINGS:
+            return True
+        if normalized in _FALSE_STRINGS:
+            return False
+        raise ValueError(f"invalid boolean value for {field_name}: {value!r}")
+    raise ValueError(f"invalid boolean value for {field_name}: {value!r}")
+
+
+def _clean_optional_str(value: object, *, default: str = "") -> str:
+    """Convert optional YAML scalar to stripped string without turning None into 'None'."""
+    if value is None:
+        return default
+    text = str(value).strip()
+    return text if text else default
 
 
 class MarketDataFetcher(Protocol):
@@ -144,7 +185,9 @@ def _infer_product_type(meta: dict[str, object], sleeve: str, cross_border: bool
         product_type = "commodity"
     elif sleeve in {"bond", "fixed_income"}:
         product_type = "bond"
-    elif sleeve in {"money", "cash"} or bool(meta.get("cash_equivalent", False)):
+    elif sleeve in {"money", "cash"} or parse_strict_bool(
+        meta.get("cash_equivalent"), field_name="cash_equivalent", default=False
+    ):
         product_type = "money"
     else:
         product_type = "domestic_equity"
@@ -172,23 +215,31 @@ def load_instrument_catalog(path: str | Path) -> InstrumentCatalog:
     for raw_code, meta in instruments_raw.items():
         if not isinstance(meta, dict):
             raise ValueError(f"instrument catalog entry must be a mapping: {raw_code}")
-        code = str(raw_code).strip().upper()
+        code = _clean_optional_str(raw_code).upper()
+        if not code:
+            raise ValueError("instrument catalog entry has empty security_code")
         if code in entries:
             raise ValueError(f"duplicate security_code in instrument catalog: {code}")
         to_tencent_symbol(code)
-        sleeve = str(meta.get("sleeve", "")).strip()
-        clone_group_id = str(meta.get("clone_group_id", "")).strip()
+        sleeve = _clean_optional_str(meta.get("sleeve"))
+        clone_group_id = _clean_optional_str(meta.get("clone_group_id"))
         if not sleeve or not clone_group_id:
             raise ValueError(
                 f"instrument catalog entry {code} requires sleeve and clone_group_id"
             )
-        settlement_cycle = str(meta.get("settlement_cycle", "T+1")).strip().upper()
+        settlement_cycle = _clean_optional_str(
+            meta.get("settlement_cycle"), default="T+1"
+        ).upper()
         if settlement_cycle not in {"T+0", "T+1"}:
             raise ValueError(
                 f"instrument catalog entry {code} has unsupported settlement_cycle: "
                 f"{settlement_cycle}"
             )
-        cross_border = bool(meta.get("cross_border", False))
+        cross_border = parse_strict_bool(
+            meta.get("cross_border"),
+            field_name=f"{code}.cross_border",
+            default=False,
+        )
         product_type = _infer_product_type(meta, sleeve, cross_border)
         ti_raw = meta.get("tracking_index")
         tracking_index: TrackingIndexSpec | None = None
@@ -197,8 +248,8 @@ def load_instrument_catalog(path: str | Path) -> InstrumentCatalog:
                 raise ValueError(
                     f"instrument catalog entry {code} tracking_index must be a mapping or null"
                 )
-            ti_code = str(ti_raw.get("code", "")).strip().upper()
-            ti_id = str(ti_raw.get("index_id", "")).strip()
+            ti_code = _clean_optional_str(ti_raw.get("code")).upper()
+            ti_id = _clean_optional_str(ti_raw.get("index_id"))
             if not ti_code or not ti_id:
                 raise ValueError(
                     f"instrument catalog entry {code} tracking_index requires code and index_id"
@@ -208,13 +259,15 @@ def load_instrument_catalog(path: str | Path) -> InstrumentCatalog:
             tracking_index = TrackingIndexSpec(
                 code=ti_code,
                 index_id=ti_id,
-                role=str(ti_raw.get("role", "equity_index")).strip() or "equity_index",
-                include_in_index_market_daily=bool(
-                    ti_raw.get("include_in_index_market_daily", False)
+                role=_clean_optional_str(ti_raw.get("role"), default="equity_index"),
+                include_in_index_market_daily=parse_strict_bool(
+                    ti_raw.get("include_in_index_market_daily"),
+                    field_name=f"{code}.tracking_index.include_in_index_market_daily",
+                    default=False,
                 ),
                 index_market_code=(
-                    str(idx_mkt_code_raw).strip().upper()
-                    if idx_mkt_code_raw is not None and str(idx_mkt_code_raw).strip()
+                    _clean_optional_str(idx_mkt_code_raw).upper() or None
+                    if idx_mkt_code_raw is not None
                     else None
                 ),
             )
@@ -226,24 +279,24 @@ def load_instrument_catalog(path: str | Path) -> InstrumentCatalog:
             clone_group_id=clone_group_id,
             settlement_cycle=settlement_cycle,
             cross_border=cross_border,
-            cash_equivalent=bool(meta.get("cash_equivalent", product_type == "money")),
+            cash_equivalent=parse_strict_bool(
+                meta.get("cash_equivalent"),
+                field_name=f"{code}.cash_equivalent",
+                default=(product_type == "money"),
+            ),
             tracking_index=tracking_index,
-            asset_type=str(meta.get("asset_type", "etf")).strip() or "etf",
+            asset_type=_clean_optional_str(meta.get("asset_type"), default="etf"),
             product_type=product_type,
-            currency=str(meta.get("currency", "CNY")).strip().upper() or "CNY",
-            sector=str(meta.get("sector", "")).strip() or sleeve,
-            underlying_market_id=(
-                str(meta.get("underlying_market_id", "")).strip() or clone_group_id
+            currency=_clean_optional_str(meta.get("currency"), default="CNY").upper(),
+            sector=_clean_optional_str(meta.get("sector"), default=sleeve),
+            underlying_market_id=_clean_optional_str(
+                meta.get("underlying_market_id"), default=clone_group_id
             ),
             listing_date=(
-                str(listing_raw).strip()
-                if listing_raw is not None and str(listing_raw).strip()
-                else None
+                _clean_optional_str(listing_raw) or None if listing_raw is not None else None
             ),
             delisting_date=(
-                str(delisting_raw).strip()
-                if delisting_raw is not None and str(delisting_raw).strip()
-                else None
+                _clean_optional_str(delisting_raw) or None if delisting_raw is not None else None
             ),
         )
     return InstrumentCatalog(
@@ -280,10 +333,14 @@ def resolve_universe_symbols(
     for name in selected:
         entry = universes[name] or {}
         for raw_code in entry.get("tradable_codes") or []:
+            if raw_code is None:
+                continue
             code = str(raw_code).strip().upper()
             if code and code not in tradable:
                 tradable.append(code)
         for raw_code in entry.get("signal_only_codes") or []:
+            if raw_code is None:
+                continue
             code = str(raw_code).strip().upper()
             if code and code not in signal_only:
                 signal_only.append(code)
@@ -348,27 +405,56 @@ def validate_price_continuity(
     """Check fetched daily close series for abnormal single-day jumps.
 
     When ``adj_factor`` is present, continuity is evaluated on ``close * adj_factor``
-    so corporate splits do not trigger false positives.
+    so corporate splits do not trigger false positives. Non-finite or non-positive
+    ``close`` / ``adj_factor`` values emit explicit warnings and never overwrite
+    the last valid anchor.
     """
     if frame.empty or "close" not in frame.columns:
         return []
     ordered = frame.sort_values("trade_date") if "trade_date" in frame.columns else frame
     close_series = pd.to_numeric(ordered["close"], errors="coerce")
-    if "adj_factor" in ordered.columns:
-        adj_series = pd.to_numeric(ordered["adj_factor"], errors="coerce").fillna(1.0)
-        close_series = close_series * adj_series
-    closes = close_series.dropna().tolist()
-    if not closes:
-        return []
+    has_adj = "adj_factor" in ordered.columns
+    adj_series = (
+        pd.to_numeric(ordered["adj_factor"], errors="coerce") if has_adj else None
+    )
+
     warnings: list[str] = []
-    anchor = prev_close
-    for idx, close_val in enumerate(closes):
+    anchor: float | None = None
+    if prev_close is not None:
+        try:
+            prev_val = float(prev_close)
+        except (TypeError, ValueError):
+            prev_val = float("nan")
+        if not math.isfinite(prev_val) or prev_val <= 0:
+            warnings.append(f"invalid_prev_close:value={prev_close}")
+        else:
+            anchor = prev_val
+
+    for idx in range(len(ordered)):
+        raw_close = close_series.iloc[idx]
+        if pd.isna(raw_close) or not math.isfinite(float(raw_close)) or float(raw_close) <= 0:
+            warnings.append(f"invalid_close:row={idx}:value={raw_close}")
+            continue
+        close_val = float(raw_close)
+        if has_adj and adj_series is not None:
+            raw_adj = adj_series.iloc[idx]
+            if pd.isna(raw_adj) or not math.isfinite(float(raw_adj)) or float(raw_adj) <= 0:
+                warnings.append(f"invalid_adj_factor:row={idx}:value={raw_adj}")
+                continue
+            effective_close = close_val * float(raw_adj)
+        else:
+            effective_close = close_val
+
+        if not math.isfinite(effective_close) or effective_close <= 0:
+            warnings.append(f"invalid_effective_close:row={idx}:value={effective_close}")
+            continue
+
         if anchor is not None and anchor > 0:
-            jump = abs(close_val / anchor - 1.0)
+            jump = abs(effective_close / anchor - 1.0)
             if jump > max_jump_pct:
                 warnings.append(
                     f"price_jump_exceeds_{int(max_jump_pct * 100)}pct:"
-                    f"row={idx}:prev={anchor:.6f}:curr={close_val:.6f}:jump={jump:.4f}"
+                    f"row={idx}:prev={anchor:.6f}:curr={effective_close:.6f}:jump={jump:.4f}"
                 )
-        anchor = close_val
+        anchor = effective_close
     return warnings

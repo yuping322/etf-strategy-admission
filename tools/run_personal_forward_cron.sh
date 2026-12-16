@@ -33,6 +33,7 @@ STATE_ROOT="${ETF_ADMISSION_PERSONAL_STATE_ROOT:-/Users/yuping/.etf-strategy-adm
 REPORT_ROOT="${ETF_ADMISSION_PERSONAL_REPORT_ROOT:-/Users/yuping/.etf-strategy-admission/personal-reports-v4}"
 CRON_LOG="${ETF_ADMISSION_CRON_LOG:-$STATE_ROOT/logs/cron.log}"
 ALERT_DIR="$STATE_ROOT/alerts"
+LOCK_FILE="$STATE_ROOT/personal-forward.flock"
 LOCK_DIR="$STATE_ROOT/personal-forward.lock"
 TECHNICAL_ROOT="${ETF_ADMISSION_TECHNICAL_EVIDENCE_ROOT:-/Users/yuping/.etf-strategy-admission/personal-evidence}"
 BUNDLE_POINTER="${ETF_ADMISSION_BUNDLE_POINTER:-/Users/yuping/.etf-strategy-admission/data/current_bundle}"
@@ -49,7 +50,7 @@ fi
 ALERT_SENT=0
 STAGE="init"
 PREP_OUTPUT=""
-LOCK_ACQUIRED=0
+LOCK_MODE=""
 
 notify_webhook() {
   local has_url="${ETF_ADMISSION_WEBHOOK_URL:-${ETF_ADMISSION_DINGTALK_WEBHOOK:-}}"
@@ -112,30 +113,43 @@ cleanup_and_trap() {
     alert "unhandled_exit_at_${STAGE}" "$rc"
   fi
   [ -n "$PREP_OUTPUT" ] && rm -f "$PREP_OUTPUT"
-  if [ "$LOCK_ACQUIRED" -eq 1 ]; then
-    /bin/rm -f "$LOCK_DIR/pid" 2>/dev/null || true
+  if [ "$LOCK_MODE" = "mkdir" ]; then
+    /bin/rm -f "$LOCK_DIR/pid"
     rmdir "$LOCK_DIR" 2>/dev/null || true
+  elif [ "$LOCK_MODE" = "flock" ]; then
+    exec 9>&- 2>/dev/null || true
   fi
 }
 trap cleanup_and_trap EXIT INT TERM
 
 STAGE="lock"
-if ! mkdir "$LOCK_DIR" 2>/dev/null; then
-  if [ -f "$LOCK_DIR/pid" ]; then
-    owner="$(sed -n '1p' "$LOCK_DIR/pid")"
-    if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
-      echo "personal forward already running as pid $owner" >&2
-      exit 0
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$LOCK_FILE"
+  if ! flock -n 9; then
+    echo "personal forward already running (flock held: $LOCK_FILE)" >&2
+    exit 0
+  fi
+  LOCK_MODE="flock"
+  printf '%s\n' "$$" >&9
+else
+  if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+    if [ -f "$LOCK_DIR/pid" ]; then
+      owner="$(sed -n '1p' "$LOCK_DIR/pid" | tr -cd '0-9')"
+      if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
+        echo "personal forward already running as pid $owner" >&2
+        exit 0
+      fi
+      /bin/rm -f "$LOCK_DIR/pid" 2>/dev/null || true
+    fi
+    rmdir "$LOCK_DIR" 2>/dev/null || true
+    if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+      alert "stale_or_conflicting_lock" 2
+      exit 2
     fi
   fi
-  rmdir "$LOCK_DIR" 2>/dev/null || true
-  if ! mkdir "$LOCK_DIR" 2>/dev/null; then
-    alert "stale_or_conflicting_lock" 2
-    exit 2
-  fi
+  LOCK_MODE="mkdir"
+  printf '%s\n' "$$" > "$LOCK_DIR/pid"
 fi
-LOCK_ACQUIRED=1
-printf '%s\n' "$$" > "$LOCK_DIR/pid"
 
 STAGE="release_integrity"
 if [ ! -x "$PYTHON" ] || [ ! -x "$CLI" ] || [ ! -f "$CONFIG" ] || [ ! -f "$SOURCE_CONFIG" ]; then

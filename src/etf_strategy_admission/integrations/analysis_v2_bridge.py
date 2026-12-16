@@ -6,10 +6,42 @@ Production/admission deployments can require the bridge contract explicitly.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
 import pandas as pd
+
+_TRUE_FLAGS = frozenset({"true", "1", "yes", "y", "on", "t", "是"})
+_FALSE_FLAGS = frozenset({"false", "0", "no", "n", "off", "f", "否", ""})
+
+
+def _parse_bool_flag(value: object, *, field_name: str = "cross_border") -> bool:
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return False
+    try:
+        if pd.isna(value):
+            return False
+    except (TypeError, ValueError):
+        pass
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(f"invalid boolean value for {field_name}: {value!r}")
+        if value == 1:
+            return True
+        if value == 0:
+            return False
+        raise ValueError(f"invalid boolean value for {field_name}: {value!r}")
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in _TRUE_FLAGS:
+            return True
+        if normalized in _FALSE_FLAGS:
+            return False
+        raise ValueError(f"invalid boolean value for {field_name}: {value!r}")
+    raise ValueError(f"invalid boolean value for {field_name}: {value!r}")
 
 
 @dataclass(frozen=True)
@@ -112,12 +144,22 @@ def load_analysis_v2_benchmark(benchmark_id: str, start: str, end: str) -> pd.Da
     close_column = _first_column(frame, ("close", "收盘", "收盘价"))
     if date_column is None or close_column is None:
         return pd.DataFrame(columns=["trade_date", "benchmark_return"])
+    ordered = (
+        pd.DataFrame(
+            {
+                "trade_date": pd.to_datetime(frame[date_column], errors="coerce"),
+                "close": pd.to_numeric(frame[close_column], errors="coerce"),
+            }
+        )
+        .dropna(subset=["trade_date", "close"])
+        .sort_values("trade_date", kind="mergesort")
+        .drop_duplicates("trade_date", keep="last")
+        .reset_index(drop=True)
+    )
     result = pd.DataFrame(
         {
-            "trade_date": pd.to_datetime(frame[date_column], errors="coerce"),
-            "benchmark_return": pd.to_numeric(frame[close_column], errors="coerce").pct_change(
-                fill_method=None
-            ),
+            "trade_date": ordered["trade_date"],
+            "benchmark_return": ordered["close"].pct_change(fill_method=None),
         }
     )
     return result.dropna(subset=["trade_date", "benchmark_return"]).reset_index(drop=True)
@@ -149,12 +191,18 @@ def _normalize_benchmark_returns(frame: object) -> pd.DataFrame:
     return_column = _first_column(frame, ("benchmark_return", "return", "daily_return", "收益率"))
     if date_column is None or return_column is None:
         return pd.DataFrame(columns=["trade_date", "benchmark_return"])
-    return pd.DataFrame(
-        {
-            "trade_date": pd.to_datetime(frame[date_column], errors="coerce"),
-            "benchmark_return": pd.to_numeric(frame[return_column], errors="coerce"),
-        }
-    ).dropna(subset=["trade_date", "benchmark_return"])
+    return (
+        pd.DataFrame(
+            {
+                "trade_date": pd.to_datetime(frame[date_column], errors="coerce"),
+                "benchmark_return": pd.to_numeric(frame[return_column], errors="coerce"),
+            }
+        )
+        .dropna(subset=["trade_date", "benchmark_return"])
+        .sort_values("trade_date", kind="mergesort")
+        .drop_duplicates("trade_date", keep="last")
+        .reset_index(drop=True)
+    )
 
 
 def load_etf_instrument_master() -> pd.DataFrame:
@@ -174,7 +222,7 @@ def load_etf_instrument_master() -> pd.DataFrame:
     if code_column is None:
         raise ValueError("analysis_v2 ETF list has no code column")
     listing_column = _first_column(raw, ("listing_date", "上市日期", "成立日期"))
-    result = pd.DataFrame({"security_code": raw[code_column].astype(str).str.upper()})
+    result = pd.DataFrame({"security_code": raw[code_column].astype(str).str.strip().str.upper()})
     result["listing_date"] = (
         pd.to_datetime(raw[listing_column], errors="coerce")
         if listing_column is not None
@@ -196,7 +244,11 @@ def load_etf_instrument_master() -> pd.DataFrame:
     )
     cross_border_column = _first_column(raw, ("cross_border", "跨境", "境外投资"))
     result["cross_border"] = (
-        raw[cross_border_column].fillna(False).astype(bool)
+        pd.Series(
+            [_parse_bool_flag(v, field_name="cross_border") for v in raw[cross_border_column]],
+            index=raw.index,
+            dtype=bool,
+        )
         if cross_border_column is not None
         else False
     )
@@ -207,7 +259,11 @@ def load_etf_instrument_master() -> pd.DataFrame:
         if exchange_column is not None
         else result["security_code"].str[-2:].map({"SH": "SSE", "SZ": "SZSE"}).fillna("UNKNOWN")
     )
-    return result.drop_duplicates("security_code").reset_index(drop=True)
+    return (
+        result.drop_duplicates("security_code", keep="first")
+        .sort_values("security_code", kind="mergesort")
+        .reset_index(drop=True)
+    )
 
 
 def _first_column(frame: pd.DataFrame, candidates: tuple[str, ...]) -> str | None:

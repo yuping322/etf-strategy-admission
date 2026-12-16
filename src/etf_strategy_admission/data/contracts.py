@@ -4,7 +4,15 @@ from __future__ import annotations
 
 from typing import Protocol
 
+import numpy as np
 import pandas as pd
+
+from ..primitives import (
+    SHANGHAI_TZ,
+    normalize_shanghai_utc,
+    parse_strict_bool,
+    parse_strict_bool_series,
+)
 
 
 class ETFDataProvider(Protocol):
@@ -83,7 +91,9 @@ def validate_instrument_master(frame: pd.DataFrame, *, version: str = "1.0") -> 
         allowed_types = {"domestic_equity", "bond", "money", "commodity", "cross_border", "reit"}
         if not frame["product_type"].astype(str).isin(allowed_types).all():
             raise ValueError("instrument master/2.0 contains invalid product_type")
-        cross_border = frame["cross_border"].map(_coerce_bool)
+        cross_border = frame["cross_border"].map(
+            lambda value: parse_strict_bool(value, field_name="cross_border")
+        )
         if not cross_border.eq(frame["product_type"].eq("cross_border")).all():
             raise ValueError("instrument master/2.0 cross_border disagrees with product_type")
         statuses = {"required", "not_applicable"}
@@ -107,18 +117,54 @@ def validate_price_panel(frame: pd.DataFrame) -> None:
     missing = sorted(REQUIRED_PRICE_COLUMNS - set(frame.columns))
     if missing:
         raise ValueError(f"price panel missing columns: {missing}")
-    if frame.duplicated(["trade_date", "security_code"]).any():
-        raise ValueError("price panel has duplicate date/security rows")
     if frame["trade_date"].isna().any() or frame["security_code"].isna().any():
         raise ValueError("price panel contains null date/security keys")
-    for column in ("open", "close", "amount"):
+    normalized_utc = normalize_shanghai_utc(frame["trade_date"], errors="coerce")
+    if normalized_utc.isna().any():
+        raise ValueError("price panel contains invalid trade_date")
+    normalized_dates = (
+        normalized_utc.dt.tz_convert(SHANGHAI_TZ).dt.tz_localize(None).dt.normalize()
+    )
+    codes = frame["security_code"].astype(str)
+    if pd.DataFrame({"trade_date": normalized_dates, "security_code": codes}).duplicated().any():
+        raise ValueError("price panel has duplicate date/security rows")
+
+    price_cols: dict[str, np.ndarray] = {}
+    for column in ("open", "close", "high", "low"):
+        if column not in frame.columns:
+            continue
         values = pd.to_numeric(frame[column], errors="coerce")
-        if values.isna().any() or (values < 0).any():
+        arr = values.to_numpy(dtype=float, na_value=float("nan"))
+        if not np.isfinite(arr).all() or (arr <= 0).any():
             raise ValueError(f"price panel contains invalid {column}")
+        price_cols[column] = arr
+
+    for column in ("amount", "volume"):
+        if column not in frame.columns:
+            continue
+        values = pd.to_numeric(frame[column], errors="coerce")
+        arr = values.to_numpy(dtype=float, na_value=float("nan"))
+        if not np.isfinite(arr).all() or (arr < 0).any():
+            raise ValueError(f"price panel contains invalid {column}")
+
+    open_arr = price_cols["open"]
+    close_arr = price_cols["close"]
+    if "high" in price_cols:
+        high_arr = price_cols["high"]
+        if (high_arr < open_arr).any() or (high_arr < close_arr).any():
+            raise ValueError("price panel contains out-of-bounds OHLC values")
+    if "low" in price_cols:
+        low_arr = price_cols["low"]
+        if (low_arr > open_arr).any() or (low_arr > close_arr).any():
+            raise ValueError("price panel contains out-of-bounds OHLC values")
+    if "high" in price_cols and "low" in price_cols:
+        if (price_cols["high"] < price_cols["low"]).any():
+            raise ValueError("price panel contains out-of-bounds OHLC values")
+
     if "adj_factor" in frame.columns:
         adj = pd.to_numeric(frame["adj_factor"], errors="coerce")
-        finite = adj.map(lambda v: v == v and abs(v) != float("inf"))
-        if adj.isna().any() or (adj <= 0).any() or (~finite).any():
+        adj_arr = adj.to_numpy(dtype=float, na_value=float("nan"))
+        if not np.isfinite(adj_arr).all() or (adj_arr <= 0).any():
             raise ValueError("price panel contains invalid adj_factor")
 
 
@@ -132,17 +178,19 @@ def upgrade_instrument_master(frame: pd.DataFrame) -> pd.DataFrame:
     out = frame.copy()
     if "product_type" not in out:
         cross_border_values = (
-            out["cross_border"].map(_coerce_bool)
+            parse_strict_bool_series(out["cross_border"], default=False, field_name="cross_border")
             if "cross_border" in out
-            else pd.Series(False, index=out.index)
+            else pd.Series(False, index=out.index, dtype=bool)
         )
-        out["product_type"] = "cross_border" if cross_border_values.any() else "domestic_equity"
-        if "cross_border" in out:
-            out.loc[cross_border_values, "product_type"] = "cross_border"
+        out["product_type"] = np.where(cross_border_values, "cross_border", "domestic_equity")
     if "cross_border" not in out:
         out["cross_border"] = out["product_type"].eq("cross_border")
     else:
-        out["cross_border"] = out["cross_border"].map(_coerce_bool)
+        existing_cb = out["cross_border"]
+        has_cb = existing_cb.notna()
+        parsed_cb = parse_strict_bool_series(existing_cb, default=False, field_name="cross_border")
+        inferred_cb = out["product_type"].eq("cross_border")
+        out["cross_border"] = np.where(has_cb, parsed_cb, inferred_cb).astype(bool)
     if "underlying_market_id" not in out:
         out["underlying_market_id"] = out.get("tracking_index_id", "")
     if "currency" not in out:
@@ -158,31 +206,65 @@ def upgrade_instrument_master(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def _coerce_bool(value: object) -> bool:
-    if isinstance(value, str):
-        return value.strip().lower() in {"1", "true", "yes", "y"}
-    return bool(value)
+    return parse_strict_bool(value, field_name="cross_border")
 
 
 def validate_corporate_actions(frame: pd.DataFrame) -> None:
     """Validate optional corporate_actions table schema (F-08)."""
-    if frame.empty:
+    if frame.empty and len(frame.columns) == 0:
         return
     code_col = "security_code" if "security_code" in frame.columns else "code"
     required = {code_col, "ex_date", "action_type"}
     missing = sorted(required - set(frame.columns))
     if missing:
         raise ValueError(f"corporate_actions missing required columns: {missing}")
+    if frame.empty:
+        return
+    if frame[code_col].isna().any() or frame[code_col].astype(str).str.strip().eq("").any():
+        raise ValueError(f"corporate_actions contains empty {code_col} values")
     if pd.to_datetime(frame["ex_date"], errors="coerce").isna().any():
         raise ValueError("corporate_actions contains unparseable ex_date values")
     valid_types = {"cash_dividend", "split", "reverse_split"}
-    bad = sorted(set(frame["action_type"].astype(str).str.lower()) - valid_types)
+    action_types = frame["action_type"].astype(str).str.strip().str.lower()
+    bad = sorted(set(action_types) - valid_types)
     if bad:
         raise ValueError(f"corporate_actions has unsupported action_type: {bad}")
+
+    has_dividend = action_types.eq("cash_dividend")
+    has_split = action_types.isin({"split", "reverse_split"})
+
+    if has_dividend.any():
+        if "cash_per_share" not in frame.columns:
+            raise ValueError("corporate_actions missing required column: cash_per_share")
+        div_vals = pd.to_numeric(frame.loc[has_dividend, "cash_per_share"], errors="coerce")
+        div_arr = div_vals.to_numpy(dtype=float, na_value=float("nan"))
+        if not np.isfinite(div_arr).all() or (div_arr <= 0).any():
+            raise ValueError(
+                "corporate_actions cash_per_share must be finite and positive for cash_dividend"
+            )
+
+    if has_split.any():
+        if "split_ratio" not in frame.columns:
+            raise ValueError("corporate_actions missing required column: split_ratio")
+        split_vals = pd.to_numeric(frame.loc[has_split, "split_ratio"], errors="coerce")
+        split_arr = split_vals.to_numpy(dtype=float, na_value=float("nan"))
+        if not np.isfinite(split_arr).all() or (split_arr <= 0).any():
+            raise ValueError(
+                "corporate_actions split_ratio must be finite and positive for split/reverse_split"
+            )
+
     if "cash_per_share" in frame.columns:
-        vals = pd.to_numeric(frame["cash_per_share"], errors="coerce").dropna()
-        if (vals < 0).any():
-            raise ValueError("corporate_actions cash_per_share must be non-negative")
+        non_null_cash = frame.loc[frame["cash_per_share"].notna(), "cash_per_share"]
+        if not non_null_cash.empty:
+            vals = pd.to_numeric(non_null_cash, errors="coerce")
+            arr = vals.to_numpy(dtype=float, na_value=float("nan"))
+            if not np.isfinite(arr).all() or (arr < 0).any():
+                raise ValueError("corporate_actions cash_per_share must be finite and non-negative")
+
     if "split_ratio" in frame.columns:
-        vals = pd.to_numeric(frame["split_ratio"], errors="coerce").dropna()
-        if (vals <= 0).any():
-            raise ValueError("corporate_actions split_ratio must be positive")
+        non_null_split = frame.loc[frame["split_ratio"].notna(), "split_ratio"]
+        if not non_null_split.empty:
+            vals = pd.to_numeric(non_null_split, errors="coerce")
+            arr = vals.to_numpy(dtype=float, na_value=float("nan"))
+            if not np.isfinite(arr).all() or (arr <= 0).any():
+                raise ValueError("corporate_actions split_ratio must be finite and positive")

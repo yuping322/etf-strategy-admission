@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import zipfile
+from email.parser import Parser
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+from ..primitives import atomic_write_text
 
 SCHEMA_VERSION = "etf_strategy_wheel_lock/1.0"
 
@@ -17,10 +20,9 @@ def write_wheel_lock(wheel_dir: Path, output: Path) -> Path:
     if not wheels:
         raise ValueError(f"no wheels found under {wheel_dir}")
     entries = [_wheel_entry(path) for path in wheels]
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(
+    atomic_write_text(
+        output,
         yaml.safe_dump({"schema_version": SCHEMA_VERSION, "wheels": entries}, sort_keys=False),
-        encoding="utf-8",
     )
     return output
 
@@ -28,17 +30,55 @@ def write_wheel_lock(wheel_dir: Path, output: Path) -> Path:
 def verify_wheel_lock(path: Path, wheel_dir: Path) -> dict[str, Any]:
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     issues: list[str] = []
+    if not isinstance(raw, dict):
+        return {
+            "schema_version": None,
+            "wheel_count": 0,
+            "checked": [],
+            "status": "BLOCK",
+            "issues": ["wheel_lock_not_mapping"],
+        }
     if raw.get("schema_version") != SCHEMA_VERSION:
         issues.append("unsupported_strategy_wheel_lock_schema")
-    expected = {
-        str(item.get("filename")): item for item in raw.get("wheels", []) if isinstance(item, dict)
-    }
-    actual_files = {item.name for item in wheel_dir.glob("*.whl")}
+    wheel_dir_resolved = wheel_dir.resolve()
+    raw_wheels = raw.get("wheels", [])
+    if not isinstance(raw_wheels, list):
+        issues.append("wheel_entries_not_list")
+        raw_wheels = []
+    expected: dict[str, dict[str, Any]] = {}
+    for item in raw_wheels:
+        if not isinstance(item, dict):
+            issues.append("wheel_entry_not_mapping")
+            continue
+        filename = item.get("filename")
+        if not isinstance(filename, str) or not filename.strip():
+            issues.append("wheel_filename_missing")
+            continue
+        if (
+            Path(filename).name != filename
+            or "/" in filename
+            or "\\" in filename
+            or filename in {".", ".."}
+        ):
+            issues.append(f"wheel_filename_invalid:{filename}")
+            continue
+        candidate = (wheel_dir_resolved / filename).resolve()
+        if not candidate.is_relative_to(wheel_dir_resolved):
+            issues.append(f"wheel_path_escape:{filename}")
+            continue
+        if filename in expected:
+            issues.append(f"duplicate_wheel_filename:{filename}")
+            continue
+        expected[filename] = item
+    actual_files = {item.name for item in wheel_dir_resolved.glob("*.whl")}
     if set(expected) != actual_files:
         issues.append("wheel_set_mismatch")
     checked: list[dict[str, Any]] = []
     for filename, item in sorted(expected.items()):
-        wheel = wheel_dir / filename
+        wheel = (wheel_dir_resolved / filename).resolve()
+        if not wheel.is_relative_to(wheel_dir_resolved):
+            issues.append(f"wheel_path_escape:{filename}")
+            continue
         if not wheel.exists():
             continue
         actual = _wheel_entry(wheel)
@@ -76,14 +116,12 @@ def _wheel_metadata(path: Path) -> tuple[str, str, str]:
             key=lambda name: len(Path(name).parts),
         )
         card = yaml.safe_load(archive.read(card_name).decode("utf-8")) or {}
-    fields = {
-        line.split(":", 1)[0].lower(): line.split(":", 1)[1].strip()
-        for line in metadata.splitlines()
-        if ":" in line
-    }
+    msg = Parser().parsestr(metadata)
+    name = str(msg.get("Name", "") or "").strip()
+    version = str(msg.get("Version", "") or "").strip()
     return (
-        str(fields.get("name", "")),
-        str(fields.get("version", "")),
+        name,
+        version,
         str(card.get("strategy_id", "")),
     )
 

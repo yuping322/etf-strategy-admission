@@ -161,7 +161,7 @@ def contract_to_row(
         "evaluation_rationale": contract.rationale,
         "primary_metrics": ";".join(contract.primary_metrics),
         "required_review_boards": ";".join(contract.required_review_boards),
-        "evidence_status": "declared",
+        "evidence_status": "ok",
     }
 
 

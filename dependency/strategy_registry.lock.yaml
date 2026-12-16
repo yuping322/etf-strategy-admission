@@ -7,7 +7,7 @@ strategies:
   distribution_version: 0.1.0
   bundle: strategies/etf_all_weather_es
   strategy_entrypoint: etf_all_weather_es:generate_intent
-  strategy_module_sha256: 17a415fb4013a824718362f22ed3ebed7cdcf77b9e309df574aa6915226df74c
+  strategy_module_sha256: 244c08234299f9f34cc6abd72edeaad7f47b6aeb9e6c26ce76af93d0d2af6c15
   card_sha256: ad91d1ddb6af7b1b39e88363a54078e80ffccc32414987f77a986912ee0b207b
   profile_sha256:
     es4_monthly_cap60_v1: f0b26971af6c0a2e89bf6230817396570e24f86f7e627f2b82a49decb58a4974
@@ -20,8 +20,8 @@ strategies:
   distribution_version: 0.1.0
   bundle: strategies/etf_bbi_broad
   strategy_entrypoint: etf_bbi_broad:generate_intent
-  strategy_module_sha256: a05f0fd7101f6c3ed6782bfe942666ec0836fe5a0d3db58f45ec08440a47db63
-  card_sha256: 12f29120a73e1e12724f213ad4516f12248c4901bce09b2d4e7cff3de097d216
+  strategy_module_sha256: 06de8fe165501bf7f1a9fe38829d7e64f5db0483a3e4803739d5c7dfdb309058
+  card_sha256: e287c2749d381f2ca020996c1d9e7e294687a93c6f9143c841293e1c2e097efe
   profile_sha256:
     fixture_v1: 5c339069b7a40f0109e3ff0a5cb98620ca4d87885e01cc972f2a0fe1795814a8
     jk2bt_v1: fd828aa66056dd7f44d7ae4b77d413469781db26d44ddf0b249ba8630b3cbeb7
@@ -32,7 +32,7 @@ strategies:
   distribution_version: 0.1.0
   bundle: strategies/etf_contrarian_fear_greed
   strategy_entrypoint: etf_contrarian_fear_greed:generate_intent
-  strategy_module_sha256: b7c4b6fca05169047aae6c5a03520b4a48dab27e52182f0714586661d76ee635
+  strategy_module_sha256: 70cf820c83add060ba88d88a5f4f24ab025d7984804be0fdc1bca0cd310b665b
   card_sha256: fbc725d5d947fb9c71300fbc6810774f36a34319a1ab6a2ad6f845494a9eb8ac
   profile_sha256:
     fear_greed_daily_v1: 9cd6f57da6521c0a3150df7c9b7d409aef68264d3f53f9780ed96c51f1c8468c
@@ -48,7 +48,7 @@ strategies:
   card_sha256: 8972c1fd07e9c0d991126c7fbf7d59b1628c071aa3050791308b2cbde7eb6bd2
   profile_sha256:
     cta_dual_speed_v1: 7214f6906f927b17fe3154657de74a6023346c30f7eae85afe99f47c4564bed0
-    fixture_v1: 9e8dbbd0229e91892874edaa356d7c4095221886ea0ad2a64e2395b717df2f4a
+    fixture_v1: c937e06f60c623a3af005b58dae47ee00e1a09a6ecf97824eea4b0720e46b3f8
   data_requirements_sha256: 25f47d8acbaab03039359ff310b4ccf51b8a29389406e409dcdde63b38b76865
 - strategy_id: etf_epo_lowcorr
   version: v1
@@ -56,11 +56,11 @@ strategies:
   distribution_version: 0.1.0
   bundle: strategies/etf_epo_lowcorr
   strategy_entrypoint: etf_epo_lowcorr:generate_intent
-  strategy_module_sha256: 621976fba1906d1a52bb4346ccf84c0a8c5153b5c5171963e1c2d2a3a2c97c50
+  strategy_module_sha256: 0b6da70d161213bed6080d267b87d6798fa4cdc20bae67ae82371917306dda49
   card_sha256: d9c3b3e4af7353bf973c42c314dedda2c0ab3745d65758874dd59a0fcd472881
   profile_sha256:
     epo_250d_pure: 882756554fc08e529de7d641d5b56ec0024e7456fda86b230c62d48770fad799
-    fixture_v1: 24c764b66aae321fdf85bacd2cb37816ed77d8fb719062fc9fc2073c7c4015cf
+    fixture_v1: 4ff27d541b41f4df202bda344e98a670f67083598c1cfe679247678a5f36aa40
     jk2bt_v1: 910321caaf9c0250e7a8f842f8cf785a391275bb448cff2ea798e259d560155a
   data_requirements_sha256: 4fb87c3fd7050d1006fb8eccb656f2e8fa9e10944fca0858183691a26f8fd7dd
 - strategy_id: etf_fixed_income_plus
@@ -69,7 +69,7 @@ strategies:
   distribution_version: 0.1.0
   bundle: strategies/etf_fixed_income_plus
   strategy_entrypoint: etf_fixed_income_plus:generate_intent
-  strategy_module_sha256: 883f6ed84f705b956536aa1d2ad5aa3044be06d88aabb7751a36d395f74c7a8b
+  strategy_module_sha256: 307919c07fbd2bc4ffe5381864adb8d6b364ec4c725322cbbb2ca72c9a16115e
   card_sha256: 29751c67a872fac1cafa4d7f5af516176aed32b757904603c8b4c03d1488815f
   profile_sha256:
     fixed_income_static_v1: 11a8e5759c8b3b5fe365a7131206d0a1b15fbfd534fb3dd3dc704b6828fdb3f8
@@ -82,8 +82,8 @@ strategies:
   distribution_version: 0.1.0
   bundle: strategies/etf_industry_rotation
   strategy_entrypoint: etf_industry_rotation:generate_intent
-  strategy_module_sha256: b305e37399481dd79cedac910449f10148350cc76f534a709107c9c0113bebc0
-  card_sha256: 736855426ba43a8908080dbf9563bfbec43e598e4fd9fd6e7d62dc59b28de722
+  strategy_module_sha256: e9c4930ddc6980c4c36c8e213e6de6f3b732e7c0951fa260b58f1e22db780e6d
+  card_sha256: 6c72308a695a5528002ffae542fb2b8286d2dcaa0c78b8d2eb0f8b618e681008
   profile_sha256:
     fixture_v1: 0ab505a35bd5851b4a848528cf6a726db2c998e93889490a1e714b94bae18458
     jk2bt_v1: 302fc85d74bb1b528c020bb2f46600fd7728d513131654353e08e6fa6b543236
@@ -94,8 +94,8 @@ strategies:
   distribution_version: 0.1.0
   bundle: strategies/etf_momentum_classic
   strategy_entrypoint: etf_momentum_classic:generate_intent
-  strategy_module_sha256: 5355056803d616688507bcb440ec6401662b67cef2a06f00eb2f88d6a3dd6624
-  card_sha256: ed9cc953701030594dfbfc9bedc0dd6fa2b5d1d2e20efe4367fc8c1a373facb6
+  strategy_module_sha256: c49510284999f1e62afcd52e4e74c5f99195de0505efc519af5453b93a74bc86
+  card_sha256: 7a4940e1a5d503b679f52baef1040f4deb98f483639f0d653771632de1c15942
   profile_sha256:
     fixture_v1: 1b4dab639b2499a0413cb3893645b8128cb04f53682e3c59df15a2ef579a7d49
     jk2bt_v1: e09a1558adf27a24cbd7f0963ec5e4dc717a0c80456338c050ed853fcab184be
@@ -106,8 +106,8 @@ strategies:
   distribution_version: 0.1.0
   bundle: strategies/etf_momentum_r2
   strategy_entrypoint: etf_momentum_r2:generate_intent
-  strategy_module_sha256: 764cc0735fe3011a7da615c7ef07cc05dec2adee8f6a5f15cece8031095e0c72
-  card_sha256: 3a1eb0c4eae6f4e270308ce5c1ce95ff96acc1a3ac0a3d525bcb0cfb0141e51b
+  strategy_module_sha256: 833c7892cf469b0009bcd299bd3a68f87ce7405b62c53b4e001f7ad586156a7b
+  card_sha256: ca99081ef86ba7b126617ab3cd443ebccf58c7e3aa45c7f67e83172376f51182
   profile_sha256:
     core4_wls_v1: 8ebc1010f91f85ed53472a9362cc45b068ef861b4834c572946485360078cff6
     fixture_v1: 95334468ec8c6f39b6828f4efcf185892c91c2f5634dc427a4c90789b04453d0
@@ -119,12 +119,12 @@ strategies:
   distribution_version: 0.1.0
   bundle: strategies/etf_momentum_return
   strategy_entrypoint: etf_momentum_return:generate_intent
-  strategy_module_sha256: fc7ac3568166c191e5380a391276dcc8212c020931bf4c8e06800983cc24bfca
+  strategy_module_sha256: 835a8c8af5a6408a0f05899b1eaca25f6086bc2a194ae9a1fdea253273cb16c6
   card_sha256: 3695cf3a356acf6bd2ee46e9996d6c5a68c76b61e8daf958ba254268b3a5cc70
   profile_sha256:
-    analysis_v2_v1: 741eefe6372caaa62f1f8672649e1f5724c4de2a77c94521137d1ea9eb9a1703
+    analysis_v2_v1: 1fd86e6f8cd3e197f81d1ef652ff7571a6449ce8590a30cc4ffa23de03682224
     analysis_v2_v2: 0fac31dcde3d40010e7f547273140c8bee9e42b881438d561446b737cf59753f
-    fixture_v1: 2c2b8b4e31fa958bd036be5190946e9088738d142982aba1e295ce8f82adfc26
+    fixture_v1: c43796316aae26f41c3219be9aa241b6616e7f94a4653e0b441ad633c198087b
     fixture_v2: fedecd9dc7723d03781b877459ad39c6146bc178b0f17efa489364364ee12042
   data_requirements_sha256: f504b710f4b423c8d03f0ed69cec56318f4ba172e705ce46f38297dbd6523b06
 - strategy_id: etf_momentum_rsrs
@@ -133,8 +133,8 @@ strategies:
   distribution_version: 0.1.0
   bundle: strategies/etf_momentum_rsrs
   strategy_entrypoint: etf_momentum_rsrs:generate_intent
-  strategy_module_sha256: 40a428cdc782a1c96751a2b399ba2f3f13c98eae96787132b947f443e1992561
-  card_sha256: e64eae692ffca794f8ab6a199f6c7f953aa6da4dc27b6759ae8e8717c462ed89
+  strategy_module_sha256: 9a3e5d58ba9bd4e1dd5f6ddeb940048839bf48a3a0e73e225e511d1f92c10d9c
+  card_sha256: 8e79ec9c6c5a3dc99714a4969b3489477f6500d7e711cf2096092dd8e8d19763
   profile_sha256:
     fixture_v1: b5495f9eaac1aac922e8acbf51306035baf51fc564bf8df4b7b84132f5e95b97
     jk2bt_v1: baeba575b07203507523f70918cf32e91a02b0af3927830b1af6e5136d797f47
@@ -145,7 +145,7 @@ strategies:
   distribution_version: 0.1.0
   bundle: strategies/etf_multi_sleeve_macd
   strategy_entrypoint: etf_multi_sleeve_macd:generate_intent
-  strategy_module_sha256: 930824c08178dabae87a492f47344d074bde7cfc68a10dd31992b7a36741495f
+  strategy_module_sha256: 7ffd11ea56db18e59b0d9f5bc9d12ed84b8aba724b7a2e57dec712aedc57d053
   card_sha256: 948c3666d5fd1e3526d6365260e54fb6ca7e9a12dbc95a54c128106e9bd94d95
   profile_sha256:
     fixture_v1: 8eee2e0535a5d60e239ac45751ac23301c2e2c228e988143c14db7cbc636c7b2
@@ -157,11 +157,11 @@ strategies:
   distribution_version: 0.1.0
   bundle: strategies/etf_premium_discount
   strategy_entrypoint: etf_premium_discount:generate_intent
-  strategy_module_sha256: f6a85aff98cbb36e081e1ec4151a64c2e12465c5e758281d4b7220d82dc81105
-  card_sha256: 3a3271b8ee557d53e58355da30c431bdcbeb9e2ae5e8509e228df1c01ee4c35d
+  strategy_module_sha256: 8185b7899b24daf23ac1c047979e673150450dea05064fdd0a5a5b0d712fa921
+  card_sha256: ff055f2a6e44b9828aeb44d20d9361143433ddd85c5aabe0f2c6896ea6d08371
   profile_sha256:
-    fixture_v1: 3dd01954127147031564ee3e308cc4be63fd7050892adb20f8544ffc60637b3c
-    jk2bt_v1: 3c723abea09f59ec1f0f98885504b0051b71ff78e1fa4aaeb8f75b4e8862afb5
+    fixture_v1: bf3c02719a30bfdeda09e325a1e7785f16cd91592e654e2466daf77eb5850477
+    jk2bt_v1: 463a4995200bef03a1f25fa4a7707ec39f4f8800fe66e68e7adcf4e806b49a88
   data_requirements_sha256: 1bcea273232ef40a0fb67358b028451c6f346864d565b75128d235f934824213
 - strategy_id: etf_qdii_premium_guard
   version: v1
@@ -172,7 +172,7 @@ strategies:
   strategy_module_sha256: d2ddbcb1fea730eda5637f863f9a1c30253375591b2c90aa2f1f57c0dbf9b048
   card_sha256: 365067e9150bf67f08404dfcb6059068bbf0e5a679d114de0a1d5c0c29a01f9e
   profile_sha256:
-    fixture_v1: 163a6c6b089e46a5c54b4a5ed82871e44b375ce206797e9bd9eb05dc07f9a038
+    fixture_v1: 2927d96d60c76f4b76a17f26803ac3196090ac9d901214625d1dc85bf783ee57
     qdii_prem_guard_v1: aa802d7db61b4244656f2171f9181ce7b715f0d020976f73d1094ceb52d03983
   data_requirements_sha256: 21d56a32fc3ed9d67278fcef8c2eceb6e714bbc6504e11b8f18a416745356e7f
 - strategy_id: etf_trend_risk_parity
@@ -196,6 +196,6 @@ strategies:
   strategy_module_sha256: eed34fabcd2e4e86e7510a8b3fad968c258761e3c826e7ad6e3e76d15267d550
   card_sha256: 5532b8a6b2c91da98b0d58a01b3c4be2c6d1ebd72c52e0c8809d6c6f8ba7c666
   profile_sha256:
-    fixture_v1: e9100de71d6262f76d736e841424c7a16975fab83a2e11072b6838b65c058895
+    fixture_v1: 8bce0a0c8d05e4a80dd4898001da566eb5c2ac767623e2bfd6c7e4ddfbeb7ef0
     tsmom_vol85_v1: 231779ef5e072418ea95e196faa8bba5d5c4ba93811f06e4426103ec9d754000
   data_requirements_sha256: 10330ebdcbbe47f1c89e3a0a5335dc5df77655958de5f47e3bf8faf5d0a1328e

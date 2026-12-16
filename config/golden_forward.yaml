@@ -8,13 +8,13 @@ evidence_mode: official
 evidence_set_id: golden_momentum_forward_20260801
 release_id: 20260801T000009Z-p0-v3
 release_sha256: e5203d44456e845e41408ac09a50033349ede80ad7ba359580b994669f624057
-forward_eligibility: var/evidence/golden_momentum/forward_eligibility.json
-data_policy: var/evidence/golden_momentum/data_governance_policy.json
-release_manifest: var/evidence/golden_momentum/release_manifest.json
+forward_eligibility: ../var/evidence/golden_momentum/forward_eligibility.json
+data_policy: ../var/evidence/golden_momentum/data_governance_policy.json
+release_manifest: ../var/evidence/golden_momentum/release_manifest.json
 initial_capital: 1000000
 paths:
-  state: var/forward/golden_momentum_state
-  reports: var/forward/golden_momentum_reports
+  state: ../var/forward/golden_momentum_state
+  reports: ../var/forward/golden_momentum_reports
   universe_memberships: universe_memberships.yaml
 execution:
   scenario_id: paper_next_open_v2

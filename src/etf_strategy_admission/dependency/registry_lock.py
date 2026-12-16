@@ -10,6 +10,7 @@ from typing import Any
 import tomllib
 import yaml
 
+from ..primitives import atomic_write_text
 from ..registry import RegisteredStrategy, StrategyRegistry
 
 SCHEMA_VERSION = "etf_strategy_registry_lock/1.0"
@@ -49,8 +50,7 @@ def write_registry_lock(
         project_root=project_root,
         include_fixtures=include_fixtures,
     )
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    atomic_write_text(output, yaml.safe_dump(payload, sort_keys=False))
     return output
 
 

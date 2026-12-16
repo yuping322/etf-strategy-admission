@@ -71,7 +71,16 @@ class TencentFqklineFetcher:
             if adjust == "none":
                 page = data.get("day") or []
             elif adjust == "hfq":
-                page = data.get("hfqday") or data.get("day") or []
+                hfq_page = data.get("hfqday")
+                if hfq_page:
+                    page = hfq_page
+                elif data.get("day"):
+                    raise RuntimeError(
+                        f"Tencent missing hfqday for {security_code}; "
+                        "refusing silent fallback to unadjusted day"
+                    )
+                else:
+                    page = []
             else:
                 page = data.get("qfqday") or data.get("day") or []
             if not page:
@@ -624,8 +633,13 @@ def parse_eastmoney_corporate_actions_html(
     end_ts = pd.Timestamp(end)
     capture_ts = known_at or pd.Timestamp.now(tz="Asia/Shanghai").isoformat()
     rows: list[dict[str, object]] = []
+    if not isinstance(html, str) or not html.strip():
+        raise ValueError(
+            f"Eastmoney corporate actions HTML is empty for {security_code}"
+        )
 
     tables = re.findall(r"<table[^>]*>.*?</table>", html, flags=re.IGNORECASE | re.DOTALL)
+    matched_tables = 0
     for table in tables:
         tr_list = re.findall(r"<tr[^>]*>(.*?)</tr>", table, flags=re.IGNORECASE | re.DOTALL)
         if not tr_list:
@@ -645,6 +659,7 @@ def parse_eastmoney_corporate_actions_html(
         )
         if not (is_dividend or is_split):
             continue
+        matched_tables += 1
         for tr in tr_list[1:]:
             cells = [
                 re.sub(r"<[^>]+>", "", cell).strip()
@@ -704,12 +719,23 @@ def parse_eastmoney_corporate_actions_html(
                     continue
                 ex_dt = pd.to_datetime(cells[ex_date_idx], errors="coerce")
                 ratio_cell = cells[ratio_idx]
-                m_colon = re.search(r"1\s*[:：]\s*([0-9]+(?:\.[0-9]+)?)", ratio_cell)
-                m_num = re.search(r"([0-9]+(?:\.[0-9]+)?)", ratio_cell)
-                m_ratio = m_colon or m_num
-                if pd.isna(ex_dt) or m_ratio is None:
+                m_colon = re.search(
+                    r"([0-9]+(?:\.[0-9]+)?)\s*[:：]\s*([0-9]+(?:\.[0-9]+)?)",
+                    ratio_cell,
+                )
+                if m_colon is not None:
+                    lhs = float(m_colon.group(1))
+                    rhs = float(m_colon.group(2))
+                    if lhs <= 0 or rhs <= 0:
+                        continue
+                    ratio_val = rhs / lhs
+                else:
+                    m_num = re.search(r"([0-9]+(?:\.[0-9]+)?)", ratio_cell)
+                    if m_num is None:
+                        continue
+                    ratio_val = float(m_num.group(1))
+                if pd.isna(ex_dt):
                     continue
-                ratio_val = float(m_ratio.group(1))
                 if ratio_val <= 0 or abs(ratio_val - 1.0) <= 1e-6:
                     continue
                 if ex_dt < start_ts or ex_dt > end_ts:
@@ -726,6 +752,11 @@ def parse_eastmoney_corporate_actions_html(
                     }
                 )
 
+    if matched_tables == 0:
+        raise ValueError(
+            f"Eastmoney corporate actions HTML missing expected dividend/split table structure "
+            f"for {security_code}"
+        )
     if not rows:
         return pd.DataFrame(columns=CORPORATE_ACTION_COLUMNS)
     frame = pd.DataFrame(rows, columns=CORPORATE_ACTION_COLUMNS)
@@ -771,6 +802,76 @@ def fetch_corporate_actions(
     return parse_eastmoney_corporate_actions_html(
         html, security_code.strip().upper(), start, end, known_at=known_at
     )
+
+
+def resolve_corporate_actions_per_symbol(
+    target_codes: list[str] | tuple[str, ...],
+    market_frame: pd.DataFrame,
+    *,
+    start: str,
+    end: str,
+    start_by_code: dict[str, str] | None = None,
+    fetcher: Callable[[str, str, str], pd.DataFrame] | None = None,
+    known_at: str | None = None,
+) -> tuple[pd.DataFrame, dict[str, str]]:
+    """Fetch corporate actions per symbol with independent per-symbol fallback on failure.
+
+    Each security is fetched independently so a failure on one symbol never drops
+    or corrupts other symbols, and only the failed symbol falls back to
+    ``derive_corporate_actions_from_adj_factor`` for its own market rows.
+    """
+    capture_ts = known_at or pd.Timestamp.now(tz="Asia/Shanghai").isoformat()
+    frames: list[pd.DataFrame] = []
+    errors: dict[str, str] = {}
+    ordered_codes = sorted({str(code).strip().upper() for code in target_codes if str(code).strip()})
+    has_code_col = not market_frame.empty and "security_code" in market_frame.columns
+
+    for code in ordered_codes:
+        code_start = (start_by_code or {}).get(code, start)
+        if fetcher is None:
+            if has_code_col:
+                sub = market_frame.loc[
+                    market_frame["security_code"].astype(str).str.strip().str.upper().eq(code)
+                ]
+                derived = derive_corporate_actions_from_adj_factor(sub)
+                if not derived.empty:
+                    derived = derived.copy()
+                    derived["source"] = "derived_from_adj_factor"
+                    derived["known_at"] = capture_ts
+                    frames.append(derived[CORPORATE_ACTION_COLUMNS])
+            continue
+        try:
+            part = fetcher(code, code_start, end)
+            if part is not None and not part.empty:
+                normalized = part.copy()
+                if "source" not in normalized.columns:
+                    normalized["source"] = "eastmoney_corporate_actions"
+                if "known_at" not in normalized.columns:
+                    normalized["known_at"] = capture_ts
+                frames.append(normalized[CORPORATE_ACTION_COLUMNS])
+        except Exception as exc:
+            errors[code] = f"{type(exc).__name__}: {exc}"[:500]
+            if has_code_col:
+                sub = market_frame.loc[
+                    market_frame["security_code"].astype(str).str.strip().str.upper().eq(code)
+                ]
+                derived = derive_corporate_actions_from_adj_factor(sub)
+                if not derived.empty:
+                    derived = derived.copy()
+                    derived["source"] = "derived_from_adj_factor"
+                    derived["known_at"] = capture_ts
+                    frames.append(derived[CORPORATE_ACTION_COLUMNS])
+
+    if not frames:
+        return pd.DataFrame(columns=CORPORATE_ACTION_COLUMNS), errors
+    combined = pd.concat(frames, ignore_index=True)
+    combined["ex_date"] = pd.to_datetime(combined["ex_date"]).dt.normalize()
+    combined = (
+        combined.drop_duplicates(subset=["ex_date", "security_code", "action_type"], keep="last")
+        .sort_values(["ex_date", "security_code", "action_type"])
+        .reset_index(drop=True)
+    )
+    return combined, errors
 
 
 def align_corporate_actions_ex_dates(

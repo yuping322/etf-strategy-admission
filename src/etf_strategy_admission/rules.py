@@ -116,6 +116,15 @@ DEFAULT_RULES: dict[str, Any] = {
     },
 }
 
+_RESULT_SEVERITY: dict[str, int] = {
+    "NOT_APPLICABLE": 0,
+    "PASS": 1,
+    "INSUFFICIENT": 2,
+    "WATCH": 3,
+    "REJECT": 4,
+    "BLOCKED": 5,
+}
+
 
 @dataclass(frozen=True)
 class RuleSet:
@@ -139,9 +148,15 @@ def load_rules(
     """Load a ruleset by immutable id; missing project files use safe defaults."""
     raw: dict[str, Any] | None = None
     if project_root is not None:
-        path = project_root / "config" / rule_set_id / "rules.yaml"
+        config_root = (project_root / "config").resolve()
+        path = (config_root / rule_set_id / "rules.yaml").resolve()
+        if not path.is_relative_to(config_root):
+            raise ValueError(f"invalid rule_set_id path traversal: {rule_set_id}")
         if not path.exists():
-            path = project_root / "config" / f"{rule_set_id.replace('/', '_')}.yaml"
+            alt_path = (config_root / f"{rule_set_id.replace('/', '_')}.yaml").resolve()
+            if not alt_path.is_relative_to(config_root):
+                raise ValueError(f"invalid rule_set_id path traversal: {rule_set_id}")
+            path = alt_path
         if path.exists():
             loaded = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
             if not isinstance(loaded, dict):
@@ -190,7 +205,13 @@ def compare(
 
 
 def aggregate_rule_results(results: pd.Series | list[str]) -> str:
-    values = {str(value) for value in results if str(value) and str(value) != "nan"}
+    values = {
+        str(value).strip()
+        for value in results
+        if value is not None and not pd.isna(value) and str(value).strip() and str(value).strip().lower() != "nan"
+    }
+    if not values:
+        return "DataBlocked"
     unknown = values - {"PASS", "WATCH", "REJECT", "BLOCKED", "INSUFFICIENT", "NOT_APPLICABLE"}
     if unknown:
         return "DataBlocked"
@@ -231,10 +252,12 @@ def compile_evaluation_rule_board(
     identities = _identities(single_board, engineering_board, execution_board)
     rows: list[dict[str, Any]] = []
     for strategy_id, version in identities:
-        single = _first_primary(single_board, strategy_id, version)
-        engineering = _first(engineering_board, strategy_id, version)
-        execution = _first(execution_board, strategy_id, version)
-        family = _family_name(engineering)
+        primary_rows = _primary_rows(single_board, strategy_id, version)
+        single = primary_rows.iloc[0] if not primary_rows.empty else pd.Series(dtype=object)
+        eng_rows = _scoped(engineering_board, strategy_id, version)
+        engineering = eng_rows.iloc[0] if not eng_rows.empty else pd.Series(dtype=object)
+        exec_rows = _scoped(execution_board, strategy_id, version)
+        family = _family_name_from_frame(eng_rows)
         profile = rules.evaluation_profiles.get(family, {})
 
         def add(
@@ -269,57 +292,64 @@ def compile_evaluation_rule_board(
                 }
             )
 
-        engineering_status = str(engineering.get("engineering_status", "UNKNOWN")).upper()
-        data_status = str(engineering.get("data_status", "UNKNOWN")).upper()
-        equivalence_status = str(engineering.get("equivalence_status", "pending")).lower()
+        eng_statuses = (
+            eng_rows["engineering_status"].fillna("UNKNOWN").astype(str).str.upper()
+            if not eng_rows.empty and "engineering_status" in eng_rows.columns
+            else pd.Series(["UNKNOWN"])
+        )
+        data_statuses = (
+            eng_rows["data_status"].fillna("UNKNOWN").astype(str).str.upper()
+            if not eng_rows.empty and "data_status" in eng_rows.columns
+            else pd.Series(["UNKNOWN"])
+        )
+        eq_statuses = (
+            eng_rows["equivalence_status"].fillna("pending").astype(str).str.lower()
+            if not eng_rows.empty and "equivalence_status" in eng_rows.columns
+            else pd.Series(["pending"])
+        )
+
+        eng_pass = not eng_statuses.empty and eng_statuses.isin({"PASS", "OK"}).all()
+        eng_blocked = eng_statuses.isin({"FAILED", "DATA_BLOCKED", "RISK_BLOCKED"}).any()
         add(
             "engineering_contract",
             "engineering_status",
-            1 if engineering_status in {"PASS", "OK"} else 0,
+            1 if eng_pass else 0,
             1,
             1,
-            result="BLOCKED"
-            if engineering_status in {"FAILED", "DATA_BLOCKED", "RISK_BLOCKED"}
-            else "PASS"
-            if engineering_status in {"PASS", "OK"}
-            else "WATCH",
+            result="BLOCKED" if eng_blocked else ("PASS" if eng_pass else "WATCH"),
             reason="engineering_contract",
         )
+        data_pass = not data_statuses.empty and data_statuses.eq("PASS").all()
+        data_blocked = data_statuses.isin(
+            {"BLOCK", "DATA_BLOCKED", "REJECTED", "REJECT", "FAILED"}
+        ).any()
         add(
             "data_governance",
             "data_status",
-            1 if data_status == "PASS" else 0,
+            1 if data_pass else 0,
             1,
             1,
-            result=(
-                "BLOCKED"
-                if data_status in {"BLOCK", "DATA_BLOCKED", "REJECTED", "REJECT", "FAILED"}
-                else "PASS"
-                if data_status == "PASS"
-                else "WATCH"
-            ),
+            result="BLOCKED" if data_blocked else ("PASS" if data_pass else "WATCH"),
             reason="data_governance",
         )
+        eq_pass = not eq_statuses.empty and eq_statuses.eq("verified").all()
+        eq_blocked = eq_statuses.eq("rejected").any()
         add(
             "source_equivalence",
             "equivalence_status",
-            1 if equivalence_status == "verified" else 0,
+            1 if eq_pass else 0,
             1,
             0,
-            result=(
-                "BLOCKED"
-                if equivalence_status == "rejected"
-                else "PASS"
-                if equivalence_status == "verified"
-                else "WATCH"
-            ),
+            result="BLOCKED" if eq_blocked else ("PASS" if eq_pass else "WATCH"),
             reason="source_equivalence",
         )
-        required_boards = tuple(
-            item.strip()
-            for item in str(engineering.get("required_review_boards", "")).split(";")
-            if item.strip()
-        )
+        required_boards_list: list[str] = []
+        if not eng_rows.empty and "required_review_boards" in eng_rows.columns:
+            for raw_req in eng_rows["required_review_boards"].dropna():
+                for item in str(raw_req).split(";"):
+                    if item.strip() and item.strip() not in required_boards_list:
+                        required_boards_list.append(item.strip())
+        required_boards = tuple(required_boards_list)
         board_map: dict[str, pd.DataFrame] = {
             "execution": execution_board,
             "period": period_board,
@@ -340,8 +370,8 @@ def compile_evaluation_rule_board(
                 else board
             )
             statuses = (
-                scoped_board.get("evidence_status", pd.Series(dtype=object)).astype(str)
-                if not scoped_board.empty
+                scoped_board["evidence_status"].fillna("data_missing").astype(str)
+                if not scoped_board.empty and "evidence_status" in scoped_board.columns
                 else pd.Series(dtype=object)
             )
             board_result = (
@@ -390,7 +420,9 @@ def compile_evaluation_rule_board(
             gates["lockbox_min_sessions"],
             reason="lockbox_sample",
         )
-        fill = execution.get("notional_fill_ratio", execution.get("fill_ratio"))
+        fill = _minimum_value(exec_rows, "notional_fill_ratio")
+        if fill is None:
+            fill = _minimum_value(exec_rows, "fill_ratio")
         add(
             "notional_fill_ratio",
             "notional_fill_ratio",
@@ -402,7 +434,7 @@ def compile_evaluation_rule_board(
         add(
             "target_drift_p95",
             "target_drift_p95",
-            single.get("target_drift_p95"),
+            _maximum_value(primary_rows, "target_drift_p95"),
             gates["drift_p95_promote"],
             gates["drift_p95_reject"],
             higher=False,
@@ -411,7 +443,7 @@ def compile_evaluation_rule_board(
         add(
             "max_drawdown",
             "max_drawdown",
-            single.get("max_drawdown"),
+            _minimum_value(primary_rows, "max_drawdown"),
             gates["max_drawdown_promote"],
             gates["max_drawdown_reject"],
             reason="max_drawdown",
@@ -430,7 +462,15 @@ def compile_evaluation_rule_board(
         )
         _compile_product_rows(rows, strategy_id, version, family, product_quality_board, rules)
         if family == "diversifier":
-            base_status = str(engineering.get("base_portfolio_status", "BLOCKED"))
+            base_statuses = (
+                eng_rows["base_portfolio_status"].fillna("BLOCKED").astype(str)
+                if not eng_rows.empty and "base_portfolio_status" in eng_rows.columns
+                else pd.Series(["BLOCKED"])
+            )
+            base_pass = not base_statuses.empty and base_statuses.eq("PASS").all()
+            base_status = "PASS" if base_pass else next(
+                (s for s in base_statuses if s != "PASS"), "BLOCKED"
+            )
             rows.append(
                 {
                     "strategy_id": strategy_id,
@@ -444,18 +484,37 @@ def compile_evaluation_rule_board(
                     "promote_threshold": "PASS",
                     "reject_threshold": None,
                     "comparator": "==",
-                    "result": "PASS" if base_status == "PASS" else "BLOCKED",
+                    "result": "PASS" if base_pass else "BLOCKED",
                     "reason_code": str(
                         engineering.get(
                             "base_portfolio_reason", "DIVERSIFIER_BASE_PORTFOLIO_REQUIRED"
                         )
                     ),
-                    "evidence_status": "ok" if base_status == "PASS" else "blocked",
+                    "evidence_status": "ok" if base_pass else "blocked",
                     "rule_version": rules.rule_set_id,
                 }
             )
-        census = _first(trial_census_board, strategy_id, version)
-        census_status = str(census.get("trial_census_status", "missing"))
+        census_rows = _scoped(trial_census_board, strategy_id, version)
+        if census_rows.empty or "trial_census_status" not in census_rows.columns:
+            census_status = "missing"
+            census_pass = False
+            census_evidence = "data_missing"
+        else:
+            census_statuses = census_rows["trial_census_status"].fillna("missing").astype(str)
+            census_pass = census_statuses.isin({"populated", "complete"}).all()
+            census_status = (
+                str(census_statuses.iloc[0])
+                if census_pass
+                else next(
+                    (s for s in census_statuses if s not in {"populated", "complete"}),
+                    "missing",
+                )
+            )
+            census_evidence = (
+                "ok"
+                if census_pass
+                else str(census_rows.get("evidence_status", pd.Series(["data_missing"])).iloc[0])
+            )
         rows.append(
             {
                 "strategy_id": strategy_id,
@@ -469,14 +528,38 @@ def compile_evaluation_rule_board(
                 "promote_threshold": "complete",
                 "reject_threshold": None,
                 "comparator": "==",
-                "result": "PASS" if census_status in {"populated", "complete"} else "WATCH",
+                "result": "PASS" if census_pass else "WATCH",
                 "reason_code": "trial_census",
-                "evidence_status": str(census.get("evidence_status", "data_missing")),
+                "evidence_status": census_evidence,
                 "rule_version": rules.rule_set_id,
             }
         )
-        risk = _first(intent_risk_board, strategy_id, version)
-        risk_result = str(risk.get("result", "INSUFFICIENT")).upper()
+        risk_rows = _scoped(intent_risk_board, strategy_id, version)
+        if risk_rows.empty or "result" not in risk_rows.columns:
+            risk_result = "INSUFFICIENT"
+            compiled_risk_result = "INSUFFICIENT"
+            risk_reason = "intent_risk_budget"
+            risk_evidence = "data_missing"
+        else:
+            risk_vals = risk_rows["result"].fillna("INSUFFICIENT").astype(str).str.upper()
+            if risk_vals.eq("RISK_BLOCKED").any():
+                risk_result = "RISK_BLOCKED"
+                compiled_risk_result = "BLOCKED"
+            elif risk_vals.eq("PASS").all():
+                risk_result = "PASS"
+                compiled_risk_result = "PASS"
+            else:
+                risk_result = "INSUFFICIENT"
+                compiled_risk_result = "INSUFFICIENT"
+            failed_ids = [
+                str(v)
+                for v in risk_rows.get("failed_rule_ids", pd.Series(dtype=object)).dropna()
+                if str(v).strip()
+            ]
+            risk_reason = ";".join(dict.fromkeys(failed_ids)) or "intent_risk_budget"
+            risk_evidence = str(
+                risk_rows.get("evidence_status", pd.Series(["data_missing"])).iloc[0]
+            )
         rows.append(
             {
                 "strategy_id": strategy_id,
@@ -490,15 +573,9 @@ def compile_evaluation_rule_board(
                 "promote_threshold": "PASS",
                 "reject_threshold": None,
                 "comparator": "==",
-                "result": (
-                    "BLOCKED"
-                    if risk_result == "RISK_BLOCKED"
-                    else "INSUFFICIENT"
-                    if risk_result == "INSUFFICIENT"
-                    else "PASS"
-                ),
-                "reason_code": str(risk.get("failed_rule_ids", "intent_risk_budget")),
-                "evidence_status": str(risk.get("evidence_status", "data_missing")),
+                "result": compiled_risk_result,
+                "reason_code": risk_reason,
+                "evidence_status": risk_evidence,
                 "rule_version": rules.rule_set_id,
             }
         )
@@ -559,7 +636,7 @@ def _compile_family_rows(
                 (
                     "stress_return",
                     "annual_return",
-                    _value(stress, "annual_return"),
+                    _minimum_value(stress, "annual_return"),
                     profile.get("stress_return_promote"),
                     profile.get("stress_return_reject"),
                 )
@@ -584,12 +661,13 @@ def _compile_family_rows(
                 False,
             ),
         ):
+            val = _minimum_value(board, metric) if higher else _maximum_value(board, metric)
             _append_compiled(
                 rows,
                 strategy_id,
                 version,
                 family,
-                [(rule, metric, _value(board, metric), promote, reject)],
+                [(rule, metric, val, promote, reject)],
                 higher=higher,
                 rule_version=rules.rule_set_id,
             )
@@ -602,21 +680,21 @@ def _compile_family_rows(
                 (
                     "gate_drawdown_not_worse",
                     "delta_max_drawdown",
-                    _value(board, "delta_max_drawdown"),
+                    _minimum_value(board, "delta_max_drawdown"),
                     0.0,
                     None,
                 ),
                 (
                     "risk_off_days",
                     "risk_off_days",
-                    _value(board, "risk_off_days"),
+                    _minimum_value(board, "risk_off_days"),
                     profile.get("risk_off_days"),
                     None,
                 ),
                 (
                     "risk_off_episodes",
                     "risk_off_episodes",
-                    _value(board, "risk_off_episodes"),
+                    _minimum_value(board, "risk_off_episodes"),
                     profile.get("risk_off_episodes"),
                     None,
                 ),
@@ -633,14 +711,14 @@ def _compile_family_rows(
                 (
                     "risk_off_exposure_multiplier",
                     "risk_off_mean_exposure_multiplier",
-                    _value(board, "risk_off_mean_exposure_multiplier"),
+                    _maximum_value(board, "risk_off_mean_exposure_multiplier"),
                     profile.get("risk_off_multiplier"),
                     None,
                 ),
                 (
                     "gate_switches_per_year",
                     "switches_per_year",
-                    _value(board, "switches_per_year"),
+                    _maximum_value(board, "switches_per_year"),
                     profile.get("switches_per_year_promote"),
                     profile.get("switches_per_year_reject"),
                 ),
@@ -692,7 +770,7 @@ def _compile_family_rows(
                         _value_at_weight(board, metric, 0.10)
                         if family == "diversifier"
                         and rule in {"combo_delta_sharpe", "combo_delta_drawdown"}
-                        else _value(board, metric),
+                        else (_minimum_value(board, metric) if higher else _maximum_value(board, metric)),
                         promote,
                         reject,
                     )
@@ -728,12 +806,13 @@ def _compile_family_rows(
             ),
             ("episode_net_return", "mean_net_episode_return", 0.0, None, True),
         ):
+            val = _minimum_value(board, metric) if higher else _maximum_value(board, metric)
             _append_compiled(
                 rows,
                 strategy_id,
                 version,
                 family,
-                [(rule, metric, _value(board, metric), promote, reject)],
+                [(rule, metric, val, promote, reject)],
                 higher=higher,
                 rule_version=rules.rule_set_id,
             )
@@ -748,14 +827,14 @@ def _compile_family_rows(
                 (
                     "timestamp_coverage",
                     "timestamp_coverage",
-                    _value(board, "timestamp_coverage"),
+                    _minimum_value(board, "timestamp_coverage"),
                     profile.get("timestamp_coverage"),
                     None,
                 ),
                 (
                     "trade_count",
                     "trade_count",
-                    _value(board, "trade_count"),
+                    _minimum_value(board, "trade_count"),
                     profile.get("trades"),
                     None,
                 ),
@@ -775,14 +854,14 @@ def _compile_family_rows(
                 (
                     "primary_alpha",
                     "annual_excess_return",
-                    _value(pd.DataFrame([single]), "annual_excess_return"),
+                    _minimum_value(pd.DataFrame([single]), "annual_excess_return"),
                     0.0,
                     None,
                 ),
                 (
                     "stress_alpha",
                     "annual_excess_return",
-                    _value(stress, "annual_excess_return"),
+                    _minimum_value(stress, "annual_excess_return"),
                     profile_stress_alpha,
                     None,
                 ),
@@ -802,6 +881,26 @@ def _compile_family_rows(
                 ):
                     row["result"] = "BLOCKED"
                     row["reason_code"] = "intraday_timestamp_pit_coverage"
+    else:
+        rows.append(
+            {
+                "strategy_id": strategy_id,
+                "strategy_version": version,
+                "evaluation_profile": family,
+                "rule_id": "unknown_evaluation_profile",
+                "period_label": "all",
+                "source_board": "engineering_board",
+                "metric_name": "evaluation_profile",
+                "observed_value": family,
+                "promote_threshold": "known_profile",
+                "reject_threshold": None,
+                "comparator": "in",
+                "result": "BLOCKED",
+                "reason_code": "UNKNOWN_EVALUATION_PROFILE",
+                "evidence_status": "blocked",
+                "rule_version": rules.rule_set_id,
+            }
+        )
 
 
 def _append_compiled(
@@ -859,22 +958,41 @@ def _compile_product_rows(
         evidence = "data_missing"
     else:
         observed = _maximum_value(scoped, "tracking_error")
-        product_type = str(scoped.get("product_type", pd.Series(["domestic_equity"])).iloc[0])
-        tracking_status = str(scoped.get("tracking_index_status", pd.Series(["required"])).iloc[0])
-        policy = rules.product_policies.get(product_type, {})
-        promote_threshold = float(policy.get("tracking_error_promote", 0.10))
-        reject_threshold = float(policy.get("tracking_error_reject", 0.15))
-        result = (
-            "NOT_APPLICABLE"
-            if product_type == "commodity" and tracking_status == "not_applicable"
-            else compare(
-                observed,
-                promote_threshold,
-                reject_threshold,
-                higher_is_better=False,
+        row_results: list[str] = []
+        for _, item in scoped.iterrows():
+            raw_pt = item.get("product_type", "domestic_equity")
+            product_type = (
+                "domestic_equity"
+                if pd.isna(raw_pt) or not str(raw_pt).strip()
+                else str(raw_pt).strip()
             )
+            raw_ts = item.get("tracking_index_status", "required")
+            tracking_status = (
+                "required" if pd.isna(raw_ts) or not str(raw_ts).strip() else str(raw_ts).strip()
+            )
+            policy = rules.product_policies.get(product_type, {})
+            p_thr = float(policy.get("tracking_error_promote", 0.10))
+            r_thr = float(policy.get("tracking_error_reject", 0.15))
+            promote_threshold = min(promote_threshold, p_thr)
+            reject_threshold = min(reject_threshold, r_thr)
+            te_val = pd.to_numeric(pd.Series([item.get("tracking_error")]), errors="coerce").iloc[0]
+            if product_type == "commodity" and tracking_status == "not_applicable":
+                row_results.append("NOT_APPLICABLE")
+            else:
+                row_results.append(
+                    compare(
+                        None if pd.isna(te_val) else float(te_val),
+                        p_thr,
+                        r_thr,
+                        higher_is_better=False,
+                    )
+                )
+        result = max(row_results, key=lambda r: _RESULT_SEVERITY.get(r, 5))
+        evidence_values = (
+            scoped["evidence_status"].fillna("data_missing").astype(str)
+            if "evidence_status" in scoped.columns
+            else pd.Series(["data_missing"], index=scoped.index)
         )
-        evidence_values = scoped.get("evidence_status", pd.Series(["ok"])).astype(str)
         evidence = (
             "blocked"
             if evidence_values.eq("blocked").any()
@@ -882,7 +1000,9 @@ def _compile_product_rows(
             if evidence_values.isin({"data_missing", "insufficient_sample"}).any()
             else "ok"
         )
-        if evidence in {"blocked", "data_missing"} and family == "relative_value":
+        if evidence == "blocked":
+            result = "BLOCKED"
+        elif evidence == "data_missing" and family == "relative_value":
             result = "BLOCKED"
     rows.append(
         {
@@ -949,10 +1069,17 @@ def _compile_product_rows(
     if not scoped.empty:
         product_types = scoped.get("product_type", pd.Series(dtype=object)).astype(str)
         if product_types.eq("cross_border").any():
-            stale_status = scoped.get("stale_threshold_status", pd.Series(dtype=object)).astype(str)
-            stale_evidence = scoped.get(
-                "stale_ratio_evidence_status", pd.Series(dtype=object)
-            ).astype(str)
+            cb_scoped = scoped.loc[product_types.eq("cross_border")]
+            stale_status = (
+                cb_scoped["stale_threshold_status"].fillna("data_missing").astype(str)
+                if "stale_threshold_status" in cb_scoped.columns
+                else pd.Series(dtype=object)
+            )
+            stale_evidence = (
+                cb_scoped["stale_ratio_evidence_status"].fillna("data_missing").astype(str)
+                if "stale_ratio_evidence_status" in cb_scoped.columns
+                else pd.Series(dtype=object)
+            )
             stale_result = (
                 "BLOCKED"
                 if stale_status.empty
@@ -970,7 +1097,7 @@ def _compile_product_rows(
                     (
                         "cross_border_stale_underlying",
                         "stale_ratio",
-                        _maximum_value(scoped, "stale_ratio"),
+                        _maximum_value(cb_scoped, "stale_ratio"),
                         0.0,
                         None,
                     )
@@ -1014,13 +1141,18 @@ def _first(frame: pd.DataFrame, strategy_id: str, version: str) -> pd.Series:
     return scoped.iloc[0] if not scoped.empty else pd.Series(dtype=object)
 
 
-def _first_primary(frame: pd.DataFrame, strategy_id: str, version: str) -> pd.Series:
+def _primary_rows(frame: pd.DataFrame, strategy_id: str, version: str) -> pd.DataFrame:
     scoped = _scoped(frame, strategy_id, version)
     if "scenario_role" in scoped:
         primary = scoped[scoped["scenario_role"].astype(str).eq("primary")]
         if not primary.empty:
-            return primary.iloc[0]
-    return scoped.iloc[0] if not scoped.empty else pd.Series(dtype=object)
+            return primary
+    return scoped
+
+
+def _first_primary(frame: pd.DataFrame, strategy_id: str, version: str) -> pd.Series:
+    primary = _primary_rows(frame, strategy_id, version)
+    return primary.iloc[0] if not primary.empty else pd.Series(dtype=object)
 
 
 def _value(frame: pd.DataFrame, column: str) -> Any:
@@ -1031,13 +1163,13 @@ def _value(frame: pd.DataFrame, column: str) -> Any:
 
 
 def _value_at_weight(frame: pd.DataFrame, column: str, weight: float) -> Any:
-    """Read a marginal metric at one fixed candidate allocation."""
+    """Read a marginal metric at one fixed candidate allocation (fail-closed minimum)."""
     if frame.empty or column not in frame or "candidate_weight" not in frame:
         return None
     scoped = frame[
         pd.to_numeric(frame["candidate_weight"], errors="coerce").sub(weight).abs().lt(1e-9)
     ]
-    return _value(scoped, column)
+    return _minimum_value(scoped, column)
 
 
 def _minimum_value(frame: pd.DataFrame, column: str) -> float | None:
@@ -1097,20 +1229,20 @@ def _append_diversifier_pair_rule(
 def _period_metric(
     frame: pd.DataFrame, strategy_id: str, version: str, label: str, metric: str
 ) -> Any:
-    if frame.empty or "period_label" not in frame:
-        return None
-    if metric not in frame:
-        aliases = {"annual_excess_return": "annual_return"}
-        metric = aliases.get(metric, metric)
-    if metric not in frame:
+    if frame.empty or "period_label" not in frame or metric not in frame:
         return None
     scoped = _scoped(frame, strategy_id, version)
     scoped = scoped[scoped["period_label"].astype(str).eq(label)] if not scoped.empty else scoped
-    return _value(scoped, metric)
+    return _minimum_value(scoped, metric)
 
 
 def _family_name(engineering: pd.Series) -> str:
-    family = str(engineering.get("evaluation_profile", engineering.get("family", "trend_rotation")))
+    raw = engineering.get("evaluation_profile")
+    if raw is None or pd.isna(raw) or not str(raw).strip() or str(raw).strip().lower() == "nan":
+        raw = engineering.get("family")
+    if raw is None or pd.isna(raw) or not str(raw).strip() or str(raw).strip().lower() == "nan":
+        return "unknown"
+    family = str(raw).strip()
     aliases = {
         "rotation": "trend_rotation",
         "overlay": "timing_overlay",
@@ -1118,6 +1250,15 @@ def _family_name(engineering: pd.Series) -> str:
         "intraday": "intraday_execution",
     }
     return aliases.get(family, family)
+
+
+def _family_name_from_frame(eng_rows: pd.DataFrame) -> str:
+    if eng_rows.empty:
+        return "unknown"
+    families = {_family_name(row) for _, row in eng_rows.iterrows()}
+    if len(families) != 1:
+        return "unknown"
+    return next(iter(families))
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:

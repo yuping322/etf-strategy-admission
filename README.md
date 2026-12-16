@@ -1,6 +1,6 @@
 # ETF 策略准入系统
 
-> 当前仓库已包含可运行的 fixture admission core、八个独立 ETF 策略 bundle、analysis_v2 wheel 锁、真实 ETF 技术验证 bundle 和个人 paper forward 全自动技术证据链；不提供法律授权判断、券商连接或 production 批准。
+> 当前仓库已包含可运行的 fixture admission core、十二个独立 ETF 策略 bundle、analysis_v2 wheel 锁、真实 ETF 技术验证 bundle、多策略组合账本与个人 paper forward 全自动技术证据链；不提供法律授权判断、券商连接或 production 批准。
 
 ## 1. 项目定位
 
@@ -97,10 +97,10 @@ etf-strategy-admission
 - 分阶段实施计划；
 - Python 包、CLI、fixture provider、contract tests；
 - Card/RuntimeSpec/Registry、PIT Intent、ETF 执行、目标权重会计、Review/Decision、paper/periodic review 的最小闭环；
-- 八个独立策略 bundle：七个 JK2BT 代表性策略族（经典动量、R² 动量、动量+RSRS、宽基 BBI、行业轮动、低相关/EPO、NAV/IOPV 溢价折价）加一个 `analysis_v2` plain trailing-return/low-vol 基线；核心 wheel 不包含具体策略实现。
+- 十二个独立策略 bundle：七个 JK2BT 代表性策略族（经典动量、R² 动量、动量+RSRS、宽基 BBI、行业轮动、低相关/EPO、NAV/IOPV 溢价折价）、一个 `analysis_v2` plain trailing-return/low-vol 基线（`etf_momentum_return`），以及四个 Batch 32 正式策略 bundle（`etf_fixed_income_plus`、`etf_all_weather_es`、`etf_multi_sleeve_macd`、`etf_contrarian_fear_greed`）；核心 wheel 不包含具体策略实现。
 - `dependency/analysis_v2.lock.yaml` 已锁定 clean `analysis_v2` wheel 的版本、SHA256、API contract 和 source commit；外部环境仍需安装该 wheel 后才能通过 verifier。
-- `dependency/strategy_registry.lock.yaml` 已锁定八个 formal bundle 的 Card/Profile/Data Requirements hash；`registry-verify --installed` 可验收已安装 wheels。
-- `dependency/strategy_wheels.lock.yaml` 已锁定八个发布 wheel 的 distribution/version/strategy id/SHA256；发布目录必须先通过 `strategy-wheel-verify`。
+- `dependency/strategy_registry.lock.yaml` 锁定全部十二个 formal bundle 的 Card/Profile/Data Requirements/Module hash；`registry-verify --installed` 可验收已安装 wheels。
+- `dependency/strategy_wheels.lock.yaml` 锁定全部十二个发布 wheel 的 distribution/version/strategy id/SHA256；发布目录必须先通过 `strategy-wheel-verify`。
 - `dependency/jk2bt_strategy_sources.yaml` 记录七类策略的 JK2BT 源文件、SHA256 和参数提取 claims；`evidence-verify` 只证明源文件未漂移，不把规则等价性误报为完成。
 - 外部数据 bundle 可用 `data-bundle-lock` 固定表文件/数据 frame hash，评估时用 `--require-bundle-manifest` fail closed；个人 EvidenceSet 还自动绑定 `config/data_sources.yaml` hash。
 - 数据机器可用 `data-bundle-export` 按日期和策略逻辑数据集从锁定的 `analysis_v2` provider 导出 bundle；评估机只接收 Parquet + manifest，不需要下载完整研究缓存。
@@ -133,3 +133,20 @@ candidate report、trial census 和 baseline run 的路径；审批人、reviewe
 
 旧 `paper_session/2.0`、`3.0`、人工 approval 和 lockbox artifact 仅作兼容。个人样本从
 2026-07-31 后的首个交易日开始；20 日预警、60 日正式结论、120 日升级评审。
+
+## 8. 测试运行与最新加固架构（2026-12-16）
+
+本地运行全量测试套件统一使用 `PYTHONPATH=src` 入口（无需全局安装可编辑包即可隔离运行）：
+
+```bash
+PYTHONPATH=src pytest -q
+```
+
+最新全仓审计加固（C1–C6 + C10）确立了以下默认 fail-closed 不变量：
+
+- **Forward 4.0 与 Paper FSM（C1）**：`DailyPaperConfig.hard_risk_blocks` 默认 `True`；`rebuild_forward_state()` 将 `peak_nav`/`avg_costs`/`holding_sessions`/`peak_prices` 纳入 `_CORE_STATE_KEYS`，缺失或漂移时强制触发 `CACHE_REBUILT` 并从不可变事件链重建。
+- **执行与会计（C2）**：严格现金守恒，默认 `auto_size_down_for_fees=False`，100% 仓位叠加手续费超现金时明确 `INSUFFICIENT_CASH` 拒单。
+- **时间与数据契约（C3/C5）**：`max_drawdown` 对全零 NAV 返回 `-1.0`（归零回撤）；`bundle_manifest.yaml` 省略 `price_basis` 时默认 fail-closed 为 `qfq_legacy` 并阻断非空 `corporate_actions`，防止分红双算。
+- **12 策略与 Card 契约（C4）**：`cards.py` 严格白名单校验 `risk_budget` 字段（`max_total_exposure`、`max_single_etf_weight`、`max_portfolio_weight`、`max_sleeve_weight`、`max_underlying_index_weight`、`max_monthly_turnover`）。
+- **决策与规则板（C6）**：`build_decision_table` 在传入空 `evaluation_rule_board` 时 fail-closed 输出 `DataBlocked`（`empty_evaluation_rule_board`）。
+- **机器 Schema 契约与测试 Hygiene（C10）**：`tests/unit/test_fix_c10_schema_contracts.py` 自动校验 `schema/*.schema.md` 结构、核心字段声明与运行时产物对齐，并通过 AST 守卫防止测试套件直接污染 `sys.modules`。

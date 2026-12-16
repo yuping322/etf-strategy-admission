@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,43 @@ from typing import Any
 import yaml
 
 from .artifacts import sha256_json
+
+_ALLOWED_PROFILE_KEYS = frozenset(
+    {
+        "schema_version",
+        "strategy_id",
+        "strategy_version",
+        "profile_id",
+        "universe",
+        "signal",
+        "rebalance",
+        "risk_budget",
+        "execution_policy",
+        "required_datasets",
+        "required_history_sessions",
+    }
+)
+
+_ALLOWED_RISK_BUDGET_KEYS = frozenset(
+    {
+        "max_portfolio_weight",
+        "max_single_etf_weight",
+        "max_sleeve_weight",
+        "max_underlying_index_weight",
+        "max_monthly_turnover",
+        "max_total_exposure",
+    }
+)
+
+_WEIGHT_CAP_KEYS = frozenset(
+    {
+        "max_portfolio_weight",
+        "max_single_etf_weight",
+        "max_sleeve_weight",
+        "max_underlying_index_weight",
+        "max_total_exposure",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -44,6 +82,9 @@ def load_profile(
     raw = yaml.safe_load(profile_path.read_text(encoding="utf-8")) or {}
     if not isinstance(raw, dict) or raw.get("schema_version") != "etf_strategy_profile/1.0":
         raise ValueError(f"unsupported strategy profile schema: {profile_path}")
+    unknown_keys = sorted(set(raw) - _ALLOWED_PROFILE_KEYS)
+    if unknown_keys:
+        raise ValueError(f"strategy profile unknown fields {unknown_keys}: {profile_path}")
     expected = {
         "strategy_id": strategy_id,
         "strategy_version": strategy_version,
@@ -55,6 +96,32 @@ def load_profile(
     for key in ("universe", "signal", "rebalance", "risk_budget", "execution_policy"):
         if key not in raw:
             raise ValueError(f"strategy profile missing {key}: {profile_path}")
+    for section in ("signal", "rebalance", "risk_budget", "execution_policy"):
+        if not isinstance(raw.get(section), dict):
+            raise ValueError(f"strategy profile {section} must be a mapping: {profile_path}")
+    risk_budget = raw["risk_budget"]
+    unknown_risk = sorted(set(risk_budget) - _ALLOWED_RISK_BUDGET_KEYS)
+    if unknown_risk:
+        raise ValueError(
+            f"strategy profile unknown risk_budget fields {unknown_risk}: {profile_path}"
+        )
+    for field, value in risk_budget.items():
+        if value is None:
+            continue
+        if isinstance(value, bool):
+            raise ValueError(f"strategy profile risk_budget.{field} cannot be bool: {profile_path}")
+        numeric = float(value)
+        if not math.isfinite(numeric):
+            raise ValueError(f"strategy profile risk_budget.{field} must be finite: {profile_path}")
+        if field in _WEIGHT_CAP_KEYS and not (0.0 < numeric <= 1.0):
+            raise ValueError(
+                f"strategy profile risk_budget.{field} must be in (0, 1]: {profile_path}"
+            )
+        if field == "max_monthly_turnover" and numeric < 0.0:
+            raise ValueError(
+                f"strategy profile risk_budget.max_monthly_turnover must be non-negative: "
+                f"{profile_path}"
+            )
     required_datasets = raw.get("required_datasets", [])
     if not isinstance(required_datasets, list) or any(
         not isinstance(item, str) or not item for item in required_datasets

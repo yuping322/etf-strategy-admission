@@ -7,13 +7,13 @@ strategy state.  A signed/recorded approval is required for every transition.
 
 from __future__ import annotations
 
-import json
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from .artifacts import sha256_json, write_json
+from .primitives import load_strict_json, require_finite_float
 
 LIFECYCLE_STATES = frozenset(
     {
@@ -88,7 +88,7 @@ def persist_activation_plan(plan: ActivationPlan, root: Path) -> Path:
     plan_id = sha256_json(payload)[:20]
     path = root / f"activation_plan_id={plan_id}" / "activation_plan.json"
     if path.exists():
-        existing = json.loads(path.read_text(encoding="utf-8"))
+        existing = load_strict_json(path)
         if sha256_json(existing) != sha256_json(payload):
             raise FileExistsError(f"activation plan hash conflict: {path}")
         return path
@@ -166,7 +166,7 @@ def persist_approval(record: ApprovalRecord, root: Path) -> Path:
     path = root / f"approval_id={record.approval_id}" / "approval.json"
     payload = record.payload()
     if path.exists():
-        existing = json.loads(path.read_text(encoding="utf-8"))
+        existing = load_strict_json(path)
         comparable_existing = {key: value for key, value in existing.items() if key != "created_at"}
         comparable_payload = {key: value for key, value in payload.items() if key != "created_at"}
         if sha256_json(comparable_existing) != sha256_json(comparable_payload):
@@ -211,8 +211,8 @@ def build_activation_plan(
             blocks.append("lifecycle_approval_identity_mismatch")
         if approval.to_status != lifecycle_status:
             blocks.append("lifecycle_approval_status_mismatch")
-        check_time = as_of or datetime.now(timezone.utc)
-        if as_of is not None and _normalize_dt(as_of) < _normalize_dt(approval.effective_from):
+        check_time = as_of if as_of is not None else datetime.now(timezone.utc)
+        if _normalize_dt(check_time) < _normalize_dt(approval.effective_from):
             blocks.append("APPROVAL_NOT_YET_EFFECTIVE")
         if approval.expires_at is not None and _normalize_dt(check_time) > _normalize_dt(
             approval.expires_at
@@ -226,23 +226,46 @@ def build_activation_plan(
             blocks.append("DEFERRAL_OVERDUE")
     if health_status != "PASS":
         blocks.append("health_not_pass")
-    if desired_allocation < 0 or desired_allocation > 1:
+
+    desired_val: float | None = None
+    try:
+        parsed_desired = require_finite_float(desired_allocation, "desired_allocation")
+        if 0.0 <= parsed_desired <= 1.0:
+            desired_val = parsed_desired
+        else:
+            blocks.append("allocation_out_of_range")
+    except ValueError:
         blocks.append("allocation_out_of_range")
-    if (
-        recommended_max_allocation is not None
-        and desired_allocation > float(recommended_max_allocation) + 1e-12
-    ):
-        blocks.append("allocation_exceeds_recommendation")
+
+    safe_recommended_max: float | None = None
+    if recommended_max_allocation is not None:
+        try:
+            parsed_rec = require_finite_float(
+                recommended_max_allocation, "recommended_max_allocation"
+            )
+            if 0.0 <= parsed_rec <= 1.0:
+                safe_recommended_max = parsed_rec
+            else:
+                blocks.append("recommended_max_allocation_invalid")
+        except ValueError:
+            blocks.append("recommended_max_allocation_invalid")
+        if (
+            safe_recommended_max is not None
+            and desired_val is not None
+            and desired_val > safe_recommended_max + 1e-12
+        ):
+            blocks.append("allocation_exceeds_recommendation")
+
     if not blocks:
         reasons.append("all_activation_gates_passed")
     return ActivationPlan(
         strategy_id=strategy_id,
         strategy_version=strategy_version,
         lifecycle_status=lifecycle_status,
-        desired_allocation=float(desired_allocation) if not blocks else 0.0,
+        desired_allocation=float(desired_val) if (not blocks and desired_val is not None) else 0.0,
         allowed=not blocks,
         hard_blocks=tuple(dict.fromkeys(blocks)),
         reason_codes=tuple(reasons),
         policy_version=policy_version,
-        recommended_max_allocation=recommended_max_allocation,
+        recommended_max_allocation=safe_recommended_max,
     )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -11,21 +12,31 @@ from typing import Any
 import pandas as pd
 
 from ..accounting import TargetWeightAccount, assert_accounting_invariants
-from ..data.contracts import ETFDataProvider
+from ..data.contracts import ETFDataProvider, validate_price_panel
 from ..data.universe import build_membership, load_universe_definition
 from ..data.views import StrategyDataView
 from ..execution import execute_rebalance
+from ..intent.validation import validate_intents
 from ..models import DecisionContext, ExecutionScenario
 from ..registry import StrategyRegistry
 from ..runner import (
     StrategyRequest,
     _evaluate_strategy,
+    _parse_known_at_utc,
     _should_rebalance,
     build_runtime_spec,
     load_card,
     load_profile,
 )
+from ..taxonomy import classify_card
 from .aggregator import PortfolioAllocator, load_portfolio_policy
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def _sha256_file(path: Path) -> str:
@@ -75,12 +86,18 @@ def run_portfolio_backtest(
     universe_memberships_path: Path | None = None,
 ) -> dict[str, Any]:
     """Run an immutable multi-strategy portfolio backtest with net-order execution."""
+    resolved_output_root = Path(output_root).expanduser().resolve()
+    resolved_run_dir = (resolved_output_root / run_id).resolve()
+    if not resolved_run_dir.is_relative_to(resolved_output_root) or resolved_run_dir == resolved_output_root:
+        raise ValueError(f"run_id escapes output_root: {run_id}")
+
     policy = load_portfolio_policy(policy_path)
     allocator = PortfolioAllocator(policy)
     exec_scenario = scenario or ExecutionScenario(scenario_id="portfolio_backtest_next_open_v1")
 
     instruments = provider.instrument_master()
     prices = provider.prices(start_date or "2000-01-01", end_date or "2099-12-31").copy()
+    validate_price_panel(prices)
     prices["trade_date"] = pd.to_datetime(prices["trade_date"])
     if start_date:
         prices = prices.loc[prices["trade_date"].ge(pd.Timestamp(start_date))]
@@ -184,9 +201,14 @@ def run_portfolio_backtest(
             if profile
             else ""
         )
+        contract = classify_card(card.raw)
         if raw_pm in {"raw", "hfq"}:
             sub_price_modes[key] = raw_pm
-        elif card.family == "relative_value" or spec.strategy_id == "etf_premium_discount":
+        elif (
+            contract.profile_id == "relative_value"
+            or card.family == "relative_value"
+            or spec.strategy_id == "etf_premium_discount"
+        ):
             sub_price_modes[key] = "raw"
         else:
             sub_price_modes[key] = "hfq"
@@ -232,10 +254,8 @@ def run_portfolio_backtest(
             sub_universes[k] = (uid, uf)
 
     prices = prices.sort_values(["trade_date", "security_code"]).reset_index(drop=True)
-    if "known_at" in prices.columns and not pd.api.types.is_datetime64_any_dtype(
-        prices["known_at"]
-    ):
-        parsed_k = pd.to_datetime(prices["known_at"], errors="coerce", utc=True)
+    if "known_at" in prices.columns:
+        parsed_k = _parse_known_at_utc(prices["known_at"])
         if not parsed_k.isna().any():
             prices["known_at"] = parsed_k
     price_dates_arr = prices["trade_date"].to_numpy()
@@ -245,10 +265,8 @@ def run_portfolio_backtest(
     optional_indexed: dict[str, tuple[pd.DataFrame, Any]] = {}
     for name, frame in optional_frames.items():
         sorted_opt = frame.copy()
-        if "known_at" in sorted_opt.columns and not pd.api.types.is_datetime64_any_dtype(
-            sorted_opt["known_at"]
-        ):
-            parsed_ok = pd.to_datetime(sorted_opt["known_at"], errors="coerce", utc=True)
+        if "known_at" in sorted_opt.columns:
+            parsed_ok = _parse_known_at_utc(sorted_opt["known_at"])
             if not parsed_ok.isna().any():
                 sorted_opt["known_at"] = parsed_ok
         if "trade_date" in sorted_opt.columns:
@@ -275,6 +293,7 @@ def run_portfolio_backtest(
         account.on_session_start()
         if corporate_actions is not None:
             account.apply_corporate_actions(dt, corporate_actions)
+        account.apply_delistings(dt, instruments, open_prices or close_prices)
         if idx > 0 and pending_rebalance:
             nav_open = float(account.cash or 0.0) + sum(
                 float(sh) * float(open_prices.get(c, close_prices.get(c, 0.0)))
@@ -333,6 +352,7 @@ def run_portfolio_backtest(
             sub_acc.on_session_start()
             if corporate_actions is not None:
                 sub_acc.apply_corporate_actions(dt, corporate_actions)
+            sub_acc.apply_delistings(dt, instruments, open_prices or close_prices)
             if idx > 0 and sub_pending_rebalance[key]:
                 sub_nav_open = float(sub_acc.cash or 0.0) + sum(
                     float(sh) * float(open_prices.get(c, close_prices.get(c, 0.0)))
@@ -391,7 +411,11 @@ def run_portfolio_backtest(
                             bounded_frames[name] = opt_df
                 sub_last_rebalance[key] = dt
                 cutoff = (dt.tz_localize("Asia/Shanghai") + pd.Timedelta(hours=16)).to_pydatetime()
-                next_dt = trade_dates[idx + 1] if idx + 1 < len(trade_dates) else dt
+                next_dt = (
+                    trade_dates[idx + 1]
+                    if idx + 1 < len(trade_dates)
+                    else (dt + pd.offsets.BDay(1))
+                )
                 effective_from = (
                     next_dt.tz_localize("Asia/Shanghai") + pd.Timedelta(hours=9, minutes=30)
                 ).to_pydatetime()
@@ -429,9 +453,32 @@ def run_portfolio_backtest(
                     ),
                 )
                 if res.status == "READY":
+                    valid_intents = res.intents
+                    if valid_intents is not None and not valid_intents.empty:
+                        validation = validate_intents(
+                            valid_intents,
+                            runtime=runtime,
+                            context=context,
+                            instruments=data_view.instrument_master(),
+                            cash_target_weight=(
+                                res.snapshot.cash_target_weight
+                                if res.snapshot is not None
+                                else None
+                            ),
+                            hard_risk_blocks=False,
+                        )
+                        if not validation.rejected.empty:
+                            reasons = validation.reason_codes or tuple(
+                                validation.rejected["rule_id"].astype(str).drop_duplicates()
+                            )
+                            raise ValueError(
+                                f"portfolio sub-strategy intent validation rejected "
+                                f"{spec.strategy_id}/{spec.version} on {dt.date()}: {reasons}"
+                            )
+                        valid_intents = validation.valid
                     w_map: dict[str, float] = {}
-                    if res.intents is not None and not res.intents.empty:
-                        for item in res.intents.itertuples(index=False):
+                    if valid_intents is not None and not valid_intents.empty:
+                        for item in valid_intents.itertuples(index=False):
                             c = str(getattr(item, "security_code"))
                             w = float(getattr(item, "target_weight")) * float(
                                 getattr(item, "exposure_multiplier", 1.0)
@@ -512,7 +559,7 @@ def run_portfolio_backtest(
         else:
             pending_rebalance = False
 
-    run_dir = Path(output_root) / run_id
+    run_dir = resolved_run_dir
     if run_dir.exists():
         raise FileExistsError(f"portfolio backtest run directory already exists: {run_dir}")
     run_dir.mkdir(parents=True, exist_ok=False)
@@ -543,7 +590,7 @@ def run_portfolio_backtest(
     cash_df = account.cash_frame()
     pnl_df = account.daily_pnl()
     if not pnl_df.empty:
-        assert_accounting_invariants(pnl_df)
+        assert_accounting_invariants(pnl_df, cash_ledger=cash_df, holdings=holdings_df)
 
     target_df.to_parquet(run_dir / "portfolio_target.parquet", index=False)
     breach_df.to_parquet(run_dir / "risk_breaches.parquet", index=False)
@@ -584,10 +631,12 @@ def run_portfolio_backtest(
         "breach_count": len(breach_records),
         "status": "PASS",
     }
-    (run_dir / "result.json").write_text(
-        json.dumps(result_payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    _atomic_write_text(
+        run_dir / "result.json",
+        json.dumps(result_payload, indent=2, sort_keys=True, allow_nan=False) + "\n",
     )
-    (run_dir / "report.md").write_text(
+    _atomic_write_text(
+        run_dir / "report.md",
         f"# Portfolio Backtest Report: {policy.portfolio_id}\n\n"
         f"- Run ID: `{run_id}`\n"
         f"- Window: `{start_str}` to `{end_str}` ({len(trade_dates)} trading days)\n"
@@ -598,14 +647,14 @@ def run_portfolio_backtest(
         f"Weighted Independent Fees: `{result_payload['weighted_independent_fees']}` "
         f"(Fee Savings: `{result_payload['fee_savings']}`)\n"
         f"- Risk Breaches Recorded: `{len(breach_records)}`\n",
-        encoding="utf-8",
     )
     files_manifest = {
         f.name: _sha256_file(f)
         for f in sorted(run_dir.iterdir())
-        if f.is_file() and f.name != "manifest.json"
+        if f.is_file() and f.name != "manifest.json" and not f.name.startswith(".")
     }
-    (run_dir / "manifest.json").write_text(
+    _atomic_write_text(
+        run_dir / "manifest.json",
         json.dumps(
             {
                 "schema_version": "portfolio_backtest_manifest/1.0",
@@ -615,8 +664,8 @@ def run_portfolio_backtest(
             },
             indent=2,
             sort_keys=True,
+            allow_nan=False,
         )
         + "\n",
-        encoding="utf-8",
     )
     return {**result_payload, "run_dir": str(run_dir)}

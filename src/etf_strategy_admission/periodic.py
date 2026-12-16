@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from .artifacts import (
@@ -18,6 +20,26 @@ from .artifacts import (
 from .paper import _hash_frame
 from .review.metrics import metrics
 from .rules import RuleSet, load_rules
+
+
+def _parse_strict_bool(values: pd.Series) -> pd.Series:
+    """Strictly parse booleans so NaN and 'false'/'0'/'no' evaluate to False."""
+
+    def _one(value: Any) -> bool:
+        if pd.isna(value):
+            return False
+        if isinstance(value, (bool, np.bool_)):
+            return bool(value)
+        if isinstance(value, (int, np.integer, float, np.floating)):
+            return bool(value != 0)
+        text = str(value).strip().lower()
+        if text in {"true", "1", "yes", "y", "t"}:
+            return True
+        if text in {"false", "0", "no", "n", "f", "", "none", "nan", "null"}:
+            return False
+        return False
+
+    return pd.Series([_one(v) for v in values], index=values.index, dtype=bool)
 
 
 @dataclass(frozen=True)
@@ -58,15 +80,15 @@ def review_forward_periodically(
         (rule_set.common_paper_gates if rule_set is not None else {}).get("fill_ratio_watch", 0.30)
     )
     if "valid_forward_session" in frame.columns:
-        mask = frame["valid_forward_session"].astype(bool)
+        mask = _parse_strict_bool(frame["valid_forward_session"])
         valid = frame.loc[mask].copy()
     else:
-        mask = pd.Series(True, index=frame.index)
+        mask = pd.Series(True, index=frame.index, dtype=bool)
         valid = frame
     n_valid = len(valid)
     reasons: list[str] = []
     hard_blocks: list[str] = []
-    if "incident_code" in valid.columns:
+    if "incident_code" in frame.columns:
         hard_blocks.extend(
             str(value)
             for value in frame["incident_code"].dropna()
@@ -75,24 +97,38 @@ def review_forward_periodically(
     if "accounting_status" in frame.columns and (frame["accounting_status"] != "PASS").any():
         hard_blocks.append("accounting_status_not_pass")
     if "data_valid" in frame.columns:
-        explicit = pd.Series(frame["data_valid"], index=frame.index)
-        if "valid_forward_session" in frame.columns:
-            explicit = explicit.where(explicit.notna(), mask)
-        else:
-            explicit = explicit.fillna(True)
-        data_rate = float(explicit.astype(bool).mean()) if len(frame) else 0.0
+        explicit = _parse_strict_bool(frame["data_valid"])
+        data_rate = float(explicit.mean()) if len(frame) else 0.0
     elif "valid_forward_session" in frame.columns:
         # A missing explicit data flag is conservatively represented by the
         # session validity flag.  Invalid/recovery sessions must not vanish
         # from the denominator merely because they cannot contribute PnL.
-        data_rate = float(mask.astype(bool).mean()) if len(frame) else 0.0
+        data_rate = float(mask.mean()) if len(frame) else 0.0
     else:
-        data_rate = 1.0
+        data_rate = 1.0 if len(frame) else 0.0
     if hard_blocks:
         reasons.append("unresolved_p0_incident")
     if data_rate < data_validity_min:
         reasons.append("data_validity_below_rule_minimum")
-    if n_valid < 20:
+
+    # Drawdown circuit-breaker and P0 incident checks run BEFORE sample-size
+    # gates so an early blow-up or P0 incident is never masked as
+    # InsufficientSample.
+    valid_metrics = metrics(valid)
+    drawdown = float(valid_metrics.get("max_drawdown", 0.0))
+    if drawdown <= drawdown_kill:
+        recommendation = "Kill"
+        reasons.append("drawdown_kill_rule")
+    elif drawdown <= drawdown_degrade:
+        recommendation = "Degrade"
+        reasons.append("drawdown_degrade_rule")
+    elif hard_blocks:
+        recommendation = "Watch"
+        if n_valid < 20:
+            reasons.append("forward_sessions_insufficient")
+        elif n_valid < review_sessions:
+            reasons.append("formal_review_at_60_sessions")
+    elif n_valid < 20:
         recommendation = "InsufficientSample"
         reasons.append("forward_sessions_insufficient")
     elif n_valid < review_sessions:
@@ -107,18 +143,13 @@ def review_forward_periodically(
         fill_ratio = float(fill_series.mean())
         if fill_ratio < fill_ratio_min:
             reasons.append("fill_ratio_below_rule_minimum")
-        drawdown = float(metrics(valid).get("max_drawdown", 0.0))
-        if drawdown <= drawdown_kill:
-            recommendation = "Kill"
-            reasons.append("drawdown_kill_rule")
-        elif drawdown <= drawdown_degrade:
-            recommendation = "Degrade"
-            reasons.append("drawdown_degrade_rule")
-        elif reasons:
-            recommendation = "Watch"
-        else:
-            recommendation = "Continue"
-    if previous_status in {"degrade", "retired", "killed"} and n_valid >= 60:
+        recommendation = "Watch" if reasons else "Continue"
+
+    if (
+        previous_status in {"degrade", "retired", "killed"}
+        and n_valid >= review_sessions
+        and recommendation != "Kill"
+    ):
         recommendation = "RetainStatus"
         reasons.append("lifecycle_status_blocks_upgrade")
     board = pd.DataFrame(
@@ -133,7 +164,7 @@ def review_forward_periodically(
                 "recommendation": recommendation,
                 "previous_status": previous_status,
                 "reason_codes": ";".join(dict.fromkeys(reasons + hard_blocks)),
-                **metrics(valid),
+                **valid_metrics,
             }
         ]
     )
@@ -311,7 +342,7 @@ def review_strategy_periodically(
     elif drawdown <= degrade_drawdown:
         recommendation = "Degrade"
         reasons.append("drawdown_degrade_threshold")
-    if previous_status in {"degrade", "retired", "killed"}:
+    if previous_status in {"degrade", "retired", "killed"} and recommendation != "Kill":
         recommendation = "RetainStatus"
         reasons.append("lifecycle_status_blocks_upgrade")
     board = pd.DataFrame(

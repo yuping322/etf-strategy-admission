@@ -17,6 +17,7 @@ from typing import Any
 
 from .artifacts import sha256_json, write_json
 from .data.bundle import verify_bundle_manifest
+from .primitives import load_strict_json
 
 
 def _file_sha256(path: Path) -> str:
@@ -27,7 +28,7 @@ def _persist(payload: dict[str, Any], root: Path, prefix: str, identity: dict[st
     artifact_id = sha256_json(identity)[:20]
     path = root / f"{prefix}_id={artifact_id}" / f"{prefix}.json"
     if path.exists():
-        existing = json.loads(path.read_text(encoding="utf-8"))
+        existing = load_strict_json(path)
         if sha256_json(
             {key: value for key, value in existing.items() if key != "created_at"}
         ) != sha256_json({key: value for key, value in payload.items() if key != "created_at"}):
@@ -214,7 +215,7 @@ def persist_data_governance_policy(policy: DataGovernancePolicy, root: Path) -> 
 def verify_data_policy(
     policy_path: Path, bundle_root: Path, manifest: Path | None = None
 ) -> dict[str, Any]:
-    raw = json.loads(policy_path.read_text(encoding="utf-8"))
+    raw = load_strict_json(policy_path)
     issues: list[str] = []
     receipt = verify_bundle_manifest(bundle_root, manifest)
     if receipt["status"] != "PASS":
@@ -290,7 +291,7 @@ def persist_data_policy_receipt(receipt: dict[str, Any], root: Path) -> Path:
         **conformance,
     }
     if path.exists():
-        existing = json.loads(path.read_text(encoding="utf-8"))
+        existing = load_strict_json(path)
         if sha256_json({k: v for k, v in existing.items() if k != "verified_at"}) != sha256_json(
             {k: v for k, v in payload.items() if k != "verified_at"}
         ):
@@ -316,7 +317,7 @@ def build_equivalence_approval(
     reviewed_at: str,
     notes: str,
 ) -> EquivalenceApproval:
-    report = json.loads(candidate_report.read_text(encoding="utf-8"))
+    report = load_strict_json(candidate_report)
     if report.get("status") != "PASS":
         raise ValueError("candidate equivalence report must have status PASS")
     if (
@@ -401,22 +402,41 @@ def build_strategy_freeze(
     approver: str,
     reason: str,
 ) -> StrategyFreezeRecord:
-    approval = json.loads(equivalence_approval.read_text(encoding="utf-8"))
+    approval = load_strict_json(equivalence_approval)
     if approval.get("decision") != "verified":
         raise ValueError("strategy freeze requires verified equivalence approval")
-    trial = json.loads(trial_census.read_text(encoding="utf-8"))
+    if (
+        approval.get("strategy_id") != strategy_id
+        or approval.get("strategy_version") != strategy_version
+    ):
+        raise ValueError("equivalence approval identity mismatch")
+    trial = load_strict_json(trial_census)
     if str(trial.get("trial_census_status", trial.get("status", ""))) not in {
         "complete",
         "populated",
         "ok",
     }:
         raise ValueError("strategy freeze requires a complete trial census")
+    if (trial.get("strategy_id") and trial.get("strategy_id") != strategy_id) or (
+        trial.get("strategy_version") and trial.get("strategy_version") != strategy_version
+    ):
+        raise ValueError("trial census identity mismatch")
     if not (data_policy.exists() and baseline_run.exists()):
         raise FileNotFoundError("strategy freeze dependencies are missing")
+    policy = load_strict_json(data_policy)
+    if not isinstance(policy, dict) or policy.get("status") != "SIGNED":
+        raise ValueError("strategy freeze requires a signed data policy")
     try:
-        baseline_raw = json.loads(baseline_run.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        baseline_raw = load_strict_json(baseline_run)
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise ValueError("baseline run must be a readable immutable JSON artifact") from exc
+    if not isinstance(baseline_raw, dict):
+        raise ValueError("baseline run must be a readable immutable JSON artifact")
+    if (baseline_raw.get("strategy_id") and baseline_raw.get("strategy_id") != strategy_id) or (
+        baseline_raw.get("strategy_version")
+        and baseline_raw.get("strategy_version") != strategy_version
+    ):
+        raise ValueError("baseline run identity mismatch")
     baseline_status = str(baseline_raw.get("status", baseline_raw.get("run_status", "PASS")))
     baseline_blocks = baseline_raw.get("hard_blocks", baseline_raw.get("hard_block_codes", []))
     if baseline_status in {"BLOCK", "FAILED", "DataBlocked"} or baseline_blocks:
@@ -493,16 +513,25 @@ def build_forward_eligibility(
     evidence_class: str = "official",
     hard_blocks: tuple[str, ...] = (),
 ) -> ForwardEligibility:
-    freeze_raw = json.loads(freeze.read_text(encoding="utf-8"))
-    policy_raw = json.loads(data_policy.read_text(encoding="utf-8"))
-    approval_raw = json.loads(equivalence_approval.read_text(encoding="utf-8"))
-    trial_raw = json.loads(trial_census.read_text(encoding="utf-8"))
+    freeze_raw = load_strict_json(freeze)
+    policy_raw = load_strict_json(data_policy)
+    approval_raw = load_strict_json(equivalence_approval)
+    trial_raw = load_strict_json(trial_census)
     blocks = list(hard_blocks)
     if (
         freeze_raw.get("strategy_id") != strategy_id
         or freeze_raw.get("strategy_version") != strategy_version
     ):
         blocks.append("freeze_identity_mismatch")
+    if (
+        approval_raw.get("strategy_id") != strategy_id
+        or approval_raw.get("strategy_version") != strategy_version
+    ):
+        blocks.append("equivalence_identity_mismatch")
+    if (trial_raw.get("strategy_id") and trial_raw.get("strategy_id") != strategy_id) or (
+        trial_raw.get("strategy_version") and trial_raw.get("strategy_version") != strategy_version
+    ):
+        blocks.append("trial_census_identity_mismatch")
     if approval_raw.get("decision") != "verified":
         blocks.append("equivalence_not_verified")
     if freeze_raw.get("equivalence_approval_sha256") != _file_sha256(equivalence_approval):
@@ -580,7 +609,7 @@ def persist_forward_eligibility(eligibility: ForwardEligibility, root: Path) -> 
 
 
 def load_json_artifact(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    return load_strict_json(path)
 
 
 __all__ = [

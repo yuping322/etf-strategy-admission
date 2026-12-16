@@ -27,6 +27,7 @@ def build_trial_census_artifact(
     strategy_version: str,
     source_evidence_id: str,
     observed_sharpe: float | None = None,
+    observations: int | None = None,
 ) -> Path:
     """Persist a census from an explicit upstream trial matrix.
 
@@ -35,6 +36,9 @@ def build_trial_census_artifact(
     """
     if trials.empty or "trial_id" not in trials.columns:
         raise ValueError("explicit trial matrix with trial_id is required")
+    valid_ids = trials["trial_id"].dropna().astype(str).str.strip()
+    if valid_ids[valid_ids.ne("")].nunique() < 1:
+        raise ValueError("explicit trial matrix must contain at least one non-empty trial_id")
     if not source_evidence_id.strip():
         raise ValueError("source_evidence_id is required")
     staging, final = prepare_run(output_root, run_id)
@@ -43,10 +47,15 @@ def build_trial_census_artifact(
         "strategy_version": strategy_version,
         "source_evidence_id": source_evidence_id,
         "observed_sharpe": observed_sharpe,
+        "observations": observations,
     }
     try:
         trials.to_csv(staging / "trial_matrix.csv", index=False)
-        summary: dict[str, Any] = trial_census(trials, observed_sharpe=observed_sharpe)
+        summary: dict[str, Any] = trial_census(
+            trials,
+            observed_sharpe=observed_sharpe,
+            observations=observations,
+        )
         summary.update(config)
         canonical_trials = (
             trials.sort_index(axis=1).sort_values(list(trials.columns)).reset_index(drop=True)

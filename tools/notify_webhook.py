@@ -12,6 +12,7 @@ import argparse
 import base64
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import re
@@ -25,18 +26,26 @@ from typing import Any
 
 SUPPORTED_WEBHOOK_TYPES = frozenset({"dingding", "feishu", "wecom", "telegram", "generic_json"})
 _SECRET_URL_RE = re.compile(
-    r"https?://[^\s\"']*(?:token|key|hook|bot|secret|sign)[^\s\"']*",
+    r"https?://[^\s\"'<>]*(?:token|key|hook|bot|secret|sign|webhook|passwd|password|auth)[^\s\"'<>]*",
     flags=re.IGNORECASE,
 )
+_SECRET_BEARER_RE = re.compile(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+")
 _SECRET_KV_RE = re.compile(
-    r"(?i)\b(access_token|secret|sign|token|api_key|webhook_url)\s*([=:])\s*[^\s&\"']+"
+    r"(?i)(?<![A-Za-z0-9_-])([\"']?(?:[A-Za-z0-9_.-]*[_.-])?"
+    r"(?:access_token|api_key|webhook_url|webhook|secret|token|sign|passwd|password|authorization)"
+    r"[\"']?\s*[=:]\s*)(?:\"[^\"]*\"|'[^']*'|[^\s&,;}\]\)\"']+)"
+)
+_SECRET_CLI_RE = re.compile(
+    r"(?i)(--(?:secret|token|webhook(?:-url)?|api-key))\s+(?:\"[^\"]*\"|'[^']*'|[^\s\"']+)"
 )
 
 
 def redact_secrets(text: str) -> str:
-    """Mask webhook URLs, tokens, and signing secrets before logging or sending."""
+    """Mask webhook URLs, tokens, env assignments, and signing secrets before logging or sending."""
     masked = _SECRET_URL_RE.sub("[REDACTED_URL]", text)
-    masked = _SECRET_KV_RE.sub(r"\1\2[REDACTED]", masked)
+    masked = _SECRET_BEARER_RE.sub(r"\1 [REDACTED]", masked)
+    masked = _SECRET_KV_RE.sub(r"\1[REDACTED]", masked)
+    masked = _SECRET_CLI_RE.sub(r"\1 [REDACTED]", masked)
     return masked
 
 
@@ -190,8 +199,14 @@ def send_webhook(
     secret: str = "",
     telegram_chat_id: str = "",
     timeout: float = 10.0,
+    max_retries: int = 2,
+    retry_backoff: float = 0.5,
 ) -> dict[str, Any]:
-    """Send notification to the configured webhook channel."""
+    """Send notification to the configured webhook channel.
+
+    Retries transient network errors, HTTP truncation (`http.client.HTTPException`),
+    and 5xx responses up to `max_retries` times. Fails fast on 4xx client errors.
+    """
     wtype = webhook_type.strip().lower()
     url = (
         build_signed_webhook_url(webhook_url, secret=secret)
@@ -213,8 +228,24 @@ def send_webhook(
         headers={"Content-Type": "application/json; charset=utf-8"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read().decode("utf-8", errors="replace")
+    retries = max(0, int(max_retries))
+    raw = ""
+    for attempt in range(retries + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+            break
+        except urllib.error.HTTPError as exc:
+            # Never blindly retry 4xx client/auth/signature errors.
+            if 400 <= exc.code < 500 or attempt >= retries:
+                raise
+            if retry_backoff > 0:
+                time.sleep(retry_backoff * (attempt + 1))
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
+            if attempt >= retries:
+                raise
+            if retry_backoff > 0:
+                time.sleep(retry_backoff * (attempt + 1))
     try:
         parsed = json.loads(raw)
         return parsed if isinstance(parsed, dict) else {"raw": raw}
@@ -276,6 +307,11 @@ def main(argv: list[str] | None = None) -> int:
         type=float,
         default=float(os.environ.get("ETF_ADMISSION_WEBHOOK_TIMEOUT", "10")),
     )
+    parser.add_argument(
+        "--max-retries",
+        type=int,
+        default=int(os.environ.get("ETF_ADMISSION_WEBHOOK_MAX_RETRIES", "2")),
+    )
     parser.add_argument("--best-effort", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
@@ -328,6 +364,7 @@ def main(argv: list[str] | None = None) -> int:
             secret=args.secret,
             telegram_chat_id=args.telegram_chat_id,
             timeout=args.timeout,
+            max_retries=args.max_retries,
         )
         errcode = receipt.get("errcode", receipt.get("code", 0))
         telegram_failed = receipt.get("ok") is False
@@ -336,7 +373,13 @@ def main(argv: list[str] | None = None) -> int:
             print(msg, file=sys.stderr)
             return 0 if args.best_effort else 1
         return 0
-    except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+    except (
+        urllib.error.URLError,
+        http.client.HTTPException,
+        TimeoutError,
+        ValueError,
+        OSError,
+    ) as exc:
         print(redact_secrets(f"webhook_send_failed:{exc}"), file=sys.stderr)
         return 0 if args.best_effort else 1
 

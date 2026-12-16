@@ -4,6 +4,15 @@ from __future__ import annotations
 
 import pandas as pd
 
+from .metrics import max_drawdown
+
+
+def _normalize_trade_date(values: pd.Series) -> pd.Series:
+    parsed = pd.to_datetime(values, errors="coerce")
+    if isinstance(parsed.dtype, pd.DatetimeTZDtype):
+        parsed = parsed.dt.tz_convert("Asia/Shanghai").dt.tz_localize(None)
+    return parsed.dt.normalize()
+
 
 def weight_overlap(
     left: pd.DataFrame,
@@ -25,8 +34,17 @@ def pnl_overlap(left: pd.DataFrame, right: pd.DataFrame) -> dict[str, object]:
     """Measure return correlation and same-crash-day ratio for two ledgers."""
     if left.empty or right.empty:
         return {"pnl_corr": 0.0, "same_crash_day_ratio": 0.0, "evidence_status": "data_missing"}
-    joined = left[["trade_date", "net_return"]].merge(
-        right[["trade_date", "net_return"]], on="trade_date", suffixes=("_left", "_right")
+    left_df = left[["trade_date", "net_return"]].copy()
+    right_df = right[["trade_date", "net_return"]].copy()
+    left_df["trade_date"] = _normalize_trade_date(left_df["trade_date"])
+    right_df["trade_date"] = _normalize_trade_date(right_df["trade_date"])
+    left_df = left_df.dropna(subset=["trade_date"])
+    right_df = right_df.dropna(subset=["trade_date"])
+    joined = left_df.merge(
+        right_df,
+        on="trade_date",
+        suffixes=("_left", "_right"),
+        validate="one_to_one",
     )
     if len(joined) < 2:
         return {
@@ -59,10 +77,17 @@ def combo_marginal(
         raise ValueError("candidate_weight must be in (0,1]")
     if base_daily.empty or candidate_daily.empty:
         return {"delta_sharpe": 0.0, "delta_max_drawdown": 0.0, "evidence_status": "data_missing"}
-    joined = base_daily[["trade_date", "net_return"]].merge(
-        candidate_daily[["trade_date", "net_return"]],
+    base_df = base_daily[["trade_date", "net_return"]].copy()
+    cand_df = candidate_daily[["trade_date", "net_return"]].copy()
+    base_df["trade_date"] = _normalize_trade_date(base_df["trade_date"])
+    cand_df["trade_date"] = _normalize_trade_date(cand_df["trade_date"])
+    base_df = base_df.dropna(subset=["trade_date"])
+    cand_df = cand_df.dropna(subset=["trade_date"])
+    joined = base_df.merge(
+        cand_df,
         on="trade_date",
         suffixes=("_base", "_candidate"),
+        validate="one_to_one",
     )
     if joined.empty:
         return {"delta_sharpe": 0.0, "delta_max_drawdown": 0.0, "evidence_status": "data_missing"}
@@ -109,4 +134,4 @@ def _sharpe(returns: pd.Series) -> float:
 
 def _drawdown(returns: pd.Series) -> float:
     nav = (1.0 + returns.fillna(0.0)).cumprod()
-    return float((nav / nav.cummax() - 1.0).min())
+    return max_drawdown(nav)

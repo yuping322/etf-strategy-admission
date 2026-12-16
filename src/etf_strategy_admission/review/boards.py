@@ -51,6 +51,16 @@ def single_strategy_board(
     return pd.DataFrame([row])
 
 
+def _max_group_weight(frame: pd.DataFrame, column: str) -> float:
+    if frame.empty or column not in frame.columns or "actual_weight" not in frame.columns:
+        return 0.0
+    grouped = frame.groupby(column, dropna=False)["actual_weight"].sum()
+    if grouped.empty:
+        return 0.0
+    value = grouped.max()
+    return float(value) if pd.notna(value) else 0.0
+
+
 def _exposure_metrics(holdings: pd.DataFrame | None) -> dict[str, Any]:
     if holdings is None or holdings.empty:
         return {
@@ -62,14 +72,21 @@ def _exposure_metrics(holdings: pd.DataFrame | None) -> dict[str, Any]:
         }
     latest_date = holdings["trade_date"].max()
     latest = holdings[holdings["trade_date"].eq(latest_date)].copy()
-    weights = latest["actual_weight"].clip(lower=0.0)
+    if latest.empty:
+        return {
+            "top_etf_contribution": 0.0,
+            "clone_concentration": 0.0,
+            "index_concentration": 0.0,
+            "sleeve_concentration": 0.0,
+            "evidence_status_exposure": "data_missing",
+        }
+    weights = pd.to_numeric(latest["actual_weight"], errors="coerce").clip(lower=0.0)
+    top_val = weights.max() if not weights.empty else 0.0
     return {
-        "top_etf_contribution": float(weights.max()) if not weights.empty else 0.0,
-        "clone_concentration": float(latest.groupby("clone_group_id")["actual_weight"].sum().max()),
-        "index_concentration": float(
-            latest.groupby("tracking_index_id")["actual_weight"].sum().max()
-        ),
-        "sleeve_concentration": float(latest.groupby("sleeve")["actual_weight"].sum().max()),
+        "top_etf_contribution": float(top_val) if pd.notna(top_val) else 0.0,
+        "clone_concentration": _max_group_weight(latest, "clone_group_id"),
+        "index_concentration": _max_group_weight(latest, "tracking_index_id"),
+        "sleeve_concentration": _max_group_weight(latest, "sleeve"),
         "evidence_status_exposure": "ok",
     }
 
@@ -140,12 +157,18 @@ def period_board(daily: pd.DataFrame, periods: dict[str, tuple[str, str]]) -> pd
         mask = dates.between(pd.Timestamp(start), pd.Timestamp(end))
         sub = daily.loc[mask]
         period_metrics = metrics(sub)
-        if "full_benchmark_excess" in sub:
-            excess = pd.to_numeric(sub["full_benchmark_excess"], errors="coerce").fillna(0.0)
-            excess_nav = (1.0 + excess).cumprod()
-            period_metrics["annual_excess_return"] = float(
-                (1.0 + float(excess_nav.iloc[-1] - 1.0)) ** (252 / max(len(excess), 1)) - 1.0
-            )
+        if "full_benchmark_excess" in sub.columns:
+            if sub.empty:
+                period_metrics["annual_excess_return"] = float("nan")
+            else:
+                excess = pd.to_numeric(sub["full_benchmark_excess"], errors="coerce").fillna(0.0)
+                excess_nav = (1.0 + excess).cumprod()
+                terminal = float(excess_nav.iloc[-1])
+                period_metrics["annual_excess_return"] = (
+                    -1.0
+                    if terminal <= 0.0
+                    else float(terminal ** (252 / max(len(excess), 1)) - 1.0)
+                )
         rows.append(
             {
                 "period_label": label,

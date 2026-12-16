@@ -23,11 +23,13 @@ import re
 import signal
 import subprocess
 import sys
+from datetime import time as dt_time
 from numbers import Integral
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 
@@ -141,6 +143,143 @@ def _declared_source_frequency(path: Path) -> str | None:
         active_text,
     )
     return units[0] if units else None
+
+
+_MORNING_START = dt_time(9, 30)
+_MORNING_END = dt_time(11, 30)
+_AFTERNOON_START = dt_time(13, 0)
+_AFTERNOON_END = dt_time(15, 0)
+
+
+def _frequency_minutes_value(unit: str) -> int | None:
+    normalized = str(unit).lower().strip()
+    if normalized in {"1d", "daily", "d"}:
+        return None
+    match = re.fullmatch(r"(\d+)m", normalized)
+    if match is None:
+        raise ValueError(f"unsupported frozen source bar unit: {unit}")
+    return int(match.group(1))
+
+
+def _align_session_bar_start(index: pd.DatetimeIndex, minutes: int) -> pd.Series:
+    """Align intraday timestamps to standard Chinese A-share session buckets.
+
+    For 30m bars this produces exactly 8 buckets per trading day:
+    09:30, 10:00, 10:30, 11:00 (clamping 11:30 into 11:00) and
+    13:00, 13:30, 14:00, 14:30 (clamping 15:00 into 14:30).
+    """
+    max_bucket_idx = max(0, (120 - 1) // minutes)
+    bar_start = pd.Series(pd.NaT, index=index, dtype="datetime64[ns]")
+    if len(index) == 0:
+        return bar_start
+    session_date = index.normalize()
+    times = index.time
+
+    morning = (times >= _MORNING_START) & (times <= _MORNING_END)
+    if morning.any():
+        morning_index = index[morning]
+        morning_anchor = session_date[morning] + pd.Timedelta(hours=9, minutes=30)
+        morning_offset = (morning_index - morning_anchor).total_seconds() // 60
+        morning_bucket = np.minimum((morning_offset // minutes).astype(int), max_bucket_idx)
+        bar_start.loc[morning_index] = morning_anchor + pd.to_timedelta(
+            morning_bucket * minutes, unit="m"
+        )
+
+    afternoon = (times >= _AFTERNOON_START) & (times <= _AFTERNOON_END)
+    if afternoon.any():
+        afternoon_index = index[afternoon]
+        afternoon_anchor = session_date[afternoon] + pd.Timedelta(hours=13)
+        afternoon_offset = (afternoon_index - afternoon_anchor).total_seconds() // 60
+        afternoon_bucket = np.minimum((afternoon_offset // minutes).astype(int), max_bucket_idx)
+        bar_start.loc[afternoon_index] = afternoon_anchor + pd.to_timedelta(
+            afternoon_bucket * minutes, unit="m"
+        )
+
+    return bar_start
+
+
+def _daily_frame_from_table(
+    frame: pd.DataFrame,
+    cutoff: pd.Timestamp,
+    include_now: bool,
+) -> pd.DataFrame:
+    """Build daily OHLCV bars up to cutoff without same-day lookahead."""
+    if frame.empty:
+        return frame.copy()
+    cutoff_ts = pd.Timestamp(cutoff)
+    cutoff_day = cutoff_ts.normalize()
+    is_daily_indexed = bool((frame.index == frame.index.normalize()).all())
+    if not include_now:
+        # Strictly prior completed sessions only — prevents intraday cutoff (e.g.
+        # 2026-01-05 10:00) from leaking 2026-01-05 00:00 daily close or partial bars.
+        selected = frame.loc[frame.index < cutoff_day]
+    elif is_daily_indexed:
+        if cutoff_ts != cutoff_day and cutoff_ts.time() < _AFTERNOON_END:
+            selected = frame.loc[frame.index < cutoff_day]
+        else:
+            selected = frame.loc[frame.index <= cutoff_day]
+    else:
+        selected = frame.loc[frame.index <= cutoff_ts]
+    if selected.empty:
+        return selected.copy()
+    grouped = selected.assign(_session=selected.index.normalize()).groupby(
+        "_session", sort=True
+    )
+    result = grouped.agg(
+        open=("open", "first"),
+        high=("high", "max"),
+        low=("low", "min"),
+        close=("close", "last"),
+        volume=("volume", "sum"),
+        amount=("amount", "sum") if "amount" in selected else ("volume", "sum"),
+    )
+    result.index.name = "datetime"
+    return result
+
+
+def _intraday_frame_from_table(
+    frame: pd.DataFrame,
+    cutoff: pd.Timestamp,
+    unit: str,
+    include_now: bool,
+) -> pd.DataFrame:
+    minutes = _frequency_minutes_value(unit)
+    if minutes is None:
+        return _daily_frame_from_table(frame, cutoff, include_now)
+    cutoff_ts = pd.Timestamp(cutoff)
+    selected = frame.loc[
+        frame.index <= cutoff_ts if include_now else frame.index < cutoff_ts
+    ]
+    if selected.empty:
+        return selected.copy()
+    timestamps = pd.DatetimeIndex(selected.index).sort_values().unique()
+    spacing = (
+        pd.Series(timestamps).diff().dropna().dt.total_seconds().div(60).median()
+        if len(timestamps) > 1
+        else None
+    )
+    if spacing is not None and float(spacing) >= minutes:
+        return selected.copy()
+    working = selected.sort_index().copy()
+    working["_bar_start"] = _align_session_bar_start(
+        pd.DatetimeIndex(working.index), minutes
+    )
+    working = working.dropna(subset=["_bar_start"])
+    if working.empty:
+        return working.drop(columns=["_bar_start"])
+    grouped = working.groupby("_bar_start", sort=True)
+    aggregations: dict[str, tuple[str, str]] = {
+        "open": ("open", "first"),
+        "high": ("high", "max"),
+        "low": ("low", "min"),
+        "close": ("close", "last"),
+        "volume": ("volume", "sum"),
+    }
+    if "amount" in working:
+        aggregations["amount"] = ("amount", "sum")
+    result = grouped.agg(**aggregations)
+    result.index.name = "datetime"
+    return result
 
 
 def _run(args: argparse.Namespace) -> dict[str, Any]:
@@ -330,34 +469,10 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         )
 
     def _frequency_minutes(unit: str) -> int | None:
-        normalized = str(unit).lower().strip()
-        if normalized in {"1d", "daily", "d"}:
-            return None
-        match = re.fullmatch(r"(\d+)m", normalized)
-        if match is None:
-            raise ValueError(f"unsupported frozen source bar unit: {unit}")
-        return int(match.group(1))
+        return _frequency_minutes_value(unit)
 
     def _daily_frame(source_key: str, cutoff: pd.Timestamp, include_now: bool) -> pd.DataFrame:
-        frame = frames[source_key].copy()
-        selected = frame.loc[
-            frame.index <= cutoff if include_now else frame.index < cutoff
-        ]
-        if selected.empty:
-            return selected
-        grouped = selected.assign(_session=selected.index.normalize()).groupby(
-            "_session", sort=True
-        )
-        result = grouped.agg(
-            open=("open", "first"),
-            high=("high", "max"),
-            low=("low", "min"),
-            close=("close", "last"),
-            volume=("volume", "sum"),
-            amount=("amount", "sum") if "amount" in selected else ("volume", "sum"),
-        )
-        result.index.name = "datetime"
-        return result
+        return _daily_frame_from_table(frames[source_key], cutoff, include_now)
 
     def _intraday_frame(
         source_key: str,
@@ -365,58 +480,19 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         unit: str,
         include_now: bool,
     ) -> pd.DataFrame:
-        minutes = _frequency_minutes(unit)
-        if minutes is None:
-            return _daily_frame(source_key, cutoff, include_now)
-        frame = frames[source_key].copy()
-        selected = frame.loc[
-            frame.index <= cutoff if include_now else frame.index < cutoff
-        ]
-        if selected.empty:
-            return selected
-        # If the frozen input is already at or above the requested frequency,
-        # preserve its timestamps; otherwise aggregate minute rows into the
-        # Chinese A-share sessions without crossing the lunch break.
-        timestamps = pd.DatetimeIndex(selected.index).sort_values().unique()
-        spacing = (
-            pd.Series(timestamps).diff().dropna().dt.total_seconds().div(60).median()
-            if len(timestamps) > 1
+        return _intraday_frame_from_table(frames[source_key], cutoff, unit, include_now)
+
+    def _clamped_cutoff(requested_end: Any = None) -> pd.Timestamp:
+        strategy = wrapper_get_current_strategy()
+        current_dt = (
+            pd.Timestamp(strategy.current_dt)
+            if strategy is not None and strategy.current_dt is not None
             else None
         )
-        if spacing is not None and float(spacing) >= minutes:
-            return selected
-        working = selected.copy()
-        session_date = selected.index.normalize()
-        morning = selected.index.time < pd.Timestamp("12:00").time()
-        afternoon = selected.index.time >= pd.Timestamp("13:00").time()
-        bar_start = pd.Series(pd.NaT, index=selected.index, dtype="datetime64[ns]")
-        morning_index = selected.index[morning]
-        morning_anchor = session_date[morning] + pd.Timedelta(hours=9, minutes=30)
-        morning_offset = (morning_index - morning_anchor).total_seconds() / 60
-        bar_start.loc[morning_index] = morning_anchor + pd.to_timedelta(
-            (morning_offset // minutes) * minutes, unit="m"
-        )
-        afternoon_index = selected.index[afternoon]
-        afternoon_anchor = session_date[afternoon] + pd.Timedelta(hours=13)
-        afternoon_offset = (afternoon_index - afternoon_anchor).total_seconds() / 60
-        bar_start.loc[afternoon_index] = afternoon_anchor + pd.to_timedelta(
-            (afternoon_offset // minutes) * minutes, unit="m"
-        )
-        working["_bar_start"] = bar_start
-        working = working.dropna(subset=["_bar_start"])
-        grouped = working.groupby("_bar_start", sort=True)
-        aggregations: dict[str, tuple[str, str]] = {
-            "open": ("open", "first"),
-            "high": ("high", "max"),
-            "low": ("low", "min"),
-            "close": ("close", "last"),
-            "volume": ("volume", "sum"),
-        }
-        if "amount" in working:
-            aggregations["amount"] = ("amount", "sum")
-        result = grouped.agg(**aggregations)
-        result.index.name = "datetime"
-        return result
+        if requested_end is not None:
+            req_ts = pd.Timestamp(requested_end)
+            return min(req_ts, current_dt) if current_dt is not None else req_ts
+        return current_dt if current_dt is not None else pd.Timestamp(args.start)
 
     def get_bars_frozen(
         security: str,
@@ -431,16 +507,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         source_key = resolve_input_key(security)
         if source_key is None:
             return pd.DataFrame(columns=fields or ["close"])
-        strategy = wrapper_get_current_strategy()
-        cutoff = pd.Timestamp(
-            end_dt
-            if end_dt is not None
-            else (
-                strategy.current_dt
-                if strategy is not None and strategy.current_dt is not None
-                else args.start
-            )
-        )
+        cutoff = _clamped_cutoff(end_dt)
         if _frequency_minutes(unit) is None:
             result = _daily_frame(source_key, cutoff, include_now)
         else:
@@ -599,7 +666,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         cache_dir: str = "stock_cache",
         end_date: str | None = None,
     ) -> pd.DataFrame | dict[str, list[Any]]:
-        del skip_paused, fq, cache_dir, end_date
+        del skip_paused, fq, cache_dir
         requested = fields or ["open", "close", "high", "low", "volume", "money"]
         source_fields = list(dict.fromkeys([*requested, "close", "volume", "amount"]))
         # Daily history must be aligned to the same prior session across all
@@ -607,16 +674,11 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         # around IPO/listing gaps; using each feed's ``ago=1`` independently
         # would make JoinQuant-style ``history(...).T`` gain multiple columns.
         # The frozen frame is the authoritative date-aligned source.
-        strategy = wrapper_get_current_strategy()
-        cutoff = (
-            pd.Timestamp(strategy.current_dt)
-            if strategy is not None and strategy.current_dt is not None
-            else pd.Timestamp(args.start)
-        )
+        cutoff = _clamped_cutoff(end_date)
         source_key = resolve_input_key(security)
         daily_unit = str(unit).lower() in {"1d", "daily", "d"}
         if source_key is not None and daily_unit:
-            static = frames[source_key].loc[lambda frame: frame.index < cutoff].tail(int(count))
+            static = _daily_frame(source_key, cutoff, include_now=False).tail(int(count))
             result = compat_frame(pd.DataFrame(
                 {
                     field: (
@@ -663,23 +725,18 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         cache_dir: str = "stock_cache",
         end_date: str | None = None,
     ) -> pd.DataFrame | dict[str, list[Any]]:
-        del skip_paused, fq, cache_dir, end_date
+        del skip_paused, fq, cache_dir
         symbols = [security_list] if isinstance(security_list, str) else (security_list or [])
         daily_unit = str(unit).lower() in {"1d", "daily", "d"}
         if daily_unit:
-            strategy = wrapper_get_current_strategy()
-            cutoff = (
-                pd.Timestamp(strategy.current_dt)
-                if strategy is not None and strategy.current_dt is not None
-                else pd.Timestamp(args.start)
-            )
+            cutoff = _clamped_cutoff(end_date)
             series_by_symbol: dict[str, pd.Series] = {}
             for symbol in symbols:
                 source_key = resolve_input_key(str(symbol))
                 if source_key is None:
                     series_by_symbol[str(symbol)] = pd.Series(dtype=float)
                     continue
-                static = frames[source_key].loc[lambda frame: frame.index < cutoff].tail(int(count))
+                static = _daily_frame(source_key, cutoff, include_now=False).tail(int(count))
                 if field == "money":
                     series = (
                         static["amount"]
@@ -703,11 +760,15 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
                     }
                 )
         else:
-            result = pd.DataFrame(
-                {
-                    symbol: attribute_history(symbol, count, fields=[field])[field]
-                    for symbol in symbols
-                }
+            result = compat_frame(
+                pd.DataFrame(
+                    {
+                        symbol: attribute_history(
+                            symbol, count, unit=unit, fields=[field], end_date=end_date
+                        )[field]
+                        for symbol in symbols
+                    }
+                )
             )
         # JoinQuant returns one aligned observation for ``count=1`` even when
         # a cross-border ETF's last local bar is one session older.  Reindex
@@ -745,16 +806,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
             if source_key is None:
                 result = pd.DataFrame(columns=requested)
             else:
-                strategy = wrapper_get_current_strategy()
-                cutoff = pd.Timestamp(
-                    end_date
-                    if end_date is not None
-                    else (
-                        strategy.current_dt
-                        if strategy is not None and strategy.current_dt is not None
-                        else args.start
-                    )
-                )
+                cutoff = _clamped_cutoff(end_date)
                 result = (
                     _daily_frame(source_key, cutoff, include_now=True)
                     if _frequency_minutes(unit) is None

@@ -90,13 +90,36 @@ def build_historical_pit_bundle(source: Path, destination: Path) -> Path:
         raise
 
 
+def _parse_operational_known_at(series: pd.Series) -> pd.Series:
+    """Parse operational known_at, localizing tz-naive values to Asia/Shanghai before UTC."""
+    if isinstance(series.dtype, pd.DatetimeTZDtype):
+        return series.dt.tz_convert("UTC").dt.tz_convert("Asia/Shanghai")
+    if pd.api.types.is_datetime64_any_dtype(series.dtype):
+        return (
+            series.dt.tz_localize("Asia/Shanghai")
+            .dt.tz_convert("UTC")
+            .dt.tz_convert("Asia/Shanghai")
+        )
+    converted: list[object] = []
+    for val in series:
+        if pd.isna(val):
+            converted.append(pd.NaT)
+            continue
+        ts = pd.Timestamp(val)
+        if ts.tzinfo is None:
+            ts = ts.tz_localize("Asia/Shanghai")
+        converted.append(ts.tz_convert("UTC"))
+    parsed = pd.Series(pd.DatetimeIndex(converted), index=series.index)
+    if parsed.dt.tz is None:
+        return parsed.dt.tz_localize("Asia/Shanghai")
+    return parsed.dt.tz_convert("Asia/Shanghai")
+
+
 def _reconstruct_market_known_at(frame: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, object]]:
     if "known_at" not in frame.columns:
         raise ValueError("source market data requires explicit operational known_at")
     current = frame.copy()
-    captured_at = pd.to_datetime(current["known_at"], errors="raise", utc=True).dt.tz_convert(
-        "Asia/Shanghai"
-    )
+    captured_at = _parse_operational_known_at(current["known_at"])
     if captured_at.isna().any():
         raise ValueError("source market data contains missing operational known_at")
     trade_date = pd.to_datetime(current["trade_date"], errors="raise")

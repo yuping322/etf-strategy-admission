@@ -131,25 +131,35 @@ def epo_anchored_weights(
     if clean.shape[0] < 2 or clean.shape[1] < 2:
         return {}
     names = list(clean.columns)
-    covariance = clean.cov().to_numpy(dtype=float)
-    correlation = clean.corr().to_numpy(dtype=float)
+    covariance = np.nan_to_num(clean.cov().to_numpy(dtype=float), nan=0.0, posinf=0.0, neginf=0.0)
+    correlation = np.nan_to_num(clean.corr().to_numpy(dtype=float), nan=0.0, posinf=0.0, neginf=0.0)
     n = len(names)
+    np.fill_diagonal(correlation, 1.0)
     identity = np.eye(n)
-    diagonal = np.diag(np.diag(covariance))
-    std = np.diag(np.sqrt(np.clip(np.diag(diagonal), 1e-12, None)))
-    shrunk_cor = (1.0 - anchor_weight) * correlation + anchor_weight * identity
-    covariance_tilde = std @ shrunk_cor @ std
-    inverse = np.linalg.pinv(covariance_tilde, rcond=1e-10)
-    signal = clean.mean().to_numpy(dtype=float)
     variances = np.clip(np.diag(covariance), 1e-12, None)
+    diagonal = np.diag(variances)
+    std = np.diag(np.sqrt(variances))
     anchor = (1.0 / variances) / np.sum(1.0 / variances)
+    shrunk_cor = (1.0 - anchor_weight) * correlation + anchor_weight * identity
+    shrunk_cor = 0.5 * (shrunk_cor + shrunk_cor.T)
+    covariance_tilde = std @ shrunk_cor @ std
+    if not np.all(np.isfinite(covariance_tilde)):
+        return {name: float(weight) for name, weight in zip(names, anchor, strict=True)}
+    try:
+        inverse = np.linalg.pinv(covariance_tilde, rcond=1e-10)
+    except np.linalg.LinAlgError:
+        return {name: float(weight) for name, weight in zip(names, anchor, strict=True)}
+    if not np.all(np.isfinite(inverse)):
+        return {name: float(weight) for name, weight in zip(names, anchor, strict=True)}
+    signal = np.nan_to_num(clean.mean().to_numpy(dtype=float), nan=0.0, posinf=0.0, neginf=0.0)
     denominator = float(np.sqrt(max(signal @ inverse @ covariance_tilde @ inverse @ signal, 1e-12)))
     numerator = float(np.sqrt(max(anchor @ covariance_tilde @ anchor, 1e-12)))
     gamma = numerator / denominator
     raw = inverse @ ((1.0 - anchor_weight) * gamma * signal + anchor_weight * diagonal @ anchor)
+    raw = np.nan_to_num(raw, nan=0.0, posinf=0.0, neginf=0.0)
     raw = np.clip(raw, 0.0, None)
     total = float(raw.sum())
-    if total <= 0:
+    if not np.isfinite(total) or total <= 0:
         return {name: float(weight) for name, weight in zip(names, anchor, strict=True)}
     return {name: float(weight / total) for name, weight in zip(names, raw, strict=True)}
 
@@ -326,12 +336,15 @@ def epo_simple_weights(
     np.fill_diagonal(corr, 1.0)
     shrunk_corr = (1.0 - shrinkage) * corr + shrinkage * np.eye(len(cols))
     shrunk_corr = 0.5 * (shrunk_corr + shrunk_corr.T)
-    eigvals, eigvecs = np.linalg.eigh(shrunk_corr)
-    eigvals = np.clip(eigvals, 1e-8, None)
-    shrunk_corr = (eigvecs * eigvals) @ eigvecs.T
-    cov_tilde = np.outer(std, std) * shrunk_corr
-    inv_cov = np.linalg.pinv(cov_tilde, rcond=1e-10)
     inv_var = (1.0 / var) / np.sum(1.0 / var)
+    try:
+        eigvals, eigvecs = np.linalg.eigh(shrunk_corr)
+        eigvals = np.clip(eigvals, 1e-8, None)
+        shrunk_corr = (eigvecs * eigvals) @ eigvecs.T
+        cov_tilde = np.outer(std, std) * shrunk_corr
+        inv_cov = np.linalg.pinv(cov_tilde, rcond=1e-10)
+    except np.linalg.LinAlgError:
+        return {c: float(v) for c, v in zip(cols, inv_var, strict=True) if float(v) > 1e-6}
     if signal_mode == "mean":
         sig = clean.mean().fillna(0.0).to_numpy(dtype=float)
     elif signal_mode == "momentum_vol" and momentum_scores is not None:

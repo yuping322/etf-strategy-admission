@@ -12,14 +12,64 @@ from __future__ import annotations
 
 import argparse
 import shutil
+from datetime import time as dt_time
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from etf_strategy_admission.data.bundle import write_bundle_manifest
 
-DEFAULT_SOURCE_VERSION = "etf-minute-raw+resample-30m-session-v1"
+DEFAULT_SOURCE_VERSION = "etf-minute-raw+resample-30m-session-v2"
 DEFAULT_PROVIDER = "jk2bt_quantsplaybook_minute"
+
+MORNING_START = dt_time(9, 30)
+MORNING_END = dt_time(11, 30)
+AFTERNOON_START = dt_time(13, 0)
+AFTERNOON_END = dt_time(15, 0)
+
+
+def align_a_share_session_bar_start(
+    timestamps: pd.Series,
+    *,
+    bar_minutes: int = 30,
+) -> pd.Series:
+    """Map intraday timestamps onto standard Chinese A-share session bar-start buckets.
+
+    For ``bar_minutes=30`` each trading day produces exactly 8 standard buckets:
+    morning ``09:30, 10:00, 10:30, 11:00`` (clamping ``11:30`` into ``11:00``)
+    and afternoon ``13:00, 13:30, 14:00, 14:30`` (clamping ``15:00`` into ``14:30``).
+    Timestamps outside continuous trading hours return ``NaT``.
+    """
+    if bar_minutes <= 0 or 120 % bar_minutes != 0:
+        raise ValueError(f"bar_minutes must evenly divide 120-minute session: {bar_minutes}")
+    max_bucket_idx = (120 // bar_minutes) - 1
+    ts = pd.to_datetime(timestamps, errors="coerce")
+    bar_start = pd.Series(pd.NaT, index=ts.index, dtype="datetime64[ns]")
+    valid = ts.notna()
+    if not valid.any():
+        return bar_start
+
+    times = ts.dt.time
+    session_date = ts.dt.normalize()
+
+    morning_mask = valid & (times >= MORNING_START) & (times <= MORNING_END)
+    if morning_mask.any():
+        m_anchor = session_date.loc[morning_mask] + pd.Timedelta(hours=9, minutes=30)
+        m_offset = (ts.loc[morning_mask] - m_anchor).dt.total_seconds() // 60
+        m_bucket = np.minimum((m_offset // bar_minutes).astype(int), max_bucket_idx)
+        bar_start.loc[morning_mask] = m_anchor + pd.to_timedelta(m_bucket * bar_minutes, unit="m")
+
+    afternoon_mask = valid & (times >= AFTERNOON_START) & (times <= AFTERNOON_END)
+    if afternoon_mask.any():
+        a_anchor = session_date.loc[afternoon_mask] + pd.Timedelta(hours=13, minutes=0)
+        a_offset = (ts.loc[afternoon_mask] - a_anchor).dt.total_seconds() // 60
+        a_bucket = np.minimum((a_offset // bar_minutes).astype(int), max_bucket_idx)
+        bar_start.loc[afternoon_mask] = a_anchor + pd.to_timedelta(
+            a_bucket * bar_minutes, unit="m"
+        )
+
+    return bar_start
 
 
 def build_bundle(
@@ -55,16 +105,13 @@ def build_bundle(
     if frame.empty:
         raise ValueError("minute source has no rows in requested date range")
 
-    # Align bars to the Chinese trading sessions: 09:30, 10:00, ..., 11:30,
-    # 13:00, ..., 15:00.  The source is 1-minute data; each bar uses the last
-    # observed close and preserves the source's missing-bar behavior.
-    frame["session_anchor"] = frame["trade_time"].dt.normalize() + pd.Timedelta(
-        hours=9, minutes=30
-    )
-    minutes = (frame["trade_time"] - frame["session_anchor"]).dt.total_seconds() // 60
-    frame["bar_start"] = frame["session_anchor"] + pd.to_timedelta(
-        (minutes // 30) * 30, unit="m"
-    )
+    # Align bars to the 8 standard Chinese A-share 30-minute session buckets:
+    # morning 09:30, 10:00, 10:30, 11:00 and afternoon 13:00, 13:30, 14:00, 14:30.
+    frame = frame.sort_values(["code", "trade_time"], kind="mergesort")
+    frame["bar_start"] = align_a_share_session_bar_start(frame["trade_time"], bar_minutes=30)
+    frame = frame.dropna(subset=["bar_start"])
+    if frame.empty:
+        raise ValueError("minute source produced no 30-minute bars within trading sessions")
     bars = (
         frame.groupby(["code", "bar_start"], as_index=False)["close"]
         .last()

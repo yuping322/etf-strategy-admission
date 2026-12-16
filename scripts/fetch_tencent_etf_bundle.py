@@ -32,6 +32,9 @@ from etf_strategy_admission.data.fetchers import (
     resolve_universe_symbols,
     to_tencent_symbol,
 )
+from etf_strategy_admission.data.fetchers.failover import (
+    resolve_corporate_actions_per_symbol,
+)
 from etf_strategy_admission.data.source_adapters import source_catalog
 
 SYMBOLS = {
@@ -87,7 +90,16 @@ def fetch_daily(
         if adjust == "none":
             page = data.get("day") or []
         elif adjust == "hfq":
-            page = data.get("hfqday") or data.get("day") or []
+            hfq_page = data.get("hfqday")
+            if hfq_page:
+                page = hfq_page
+            elif data.get("day"):
+                raise RuntimeError(
+                    f"Tencent missing hfqday for {symbol}; "
+                    "refusing silent fallback to unadjusted day"
+                )
+            else:
+                page = []
         else:
             page = data.get("qfqday") or data.get("day") or []
         if not page:
@@ -457,60 +469,18 @@ def write_bundle(
             if corporate_actions_fetcher is not None
             else (fetch_corporate_actions if failover_fetcher is None else None)
         )
-        ca_cols = [
-            "ex_date",
-            "security_code",
-            "action_type",
-            "cash_per_share",
-            "split_ratio",
-            "source",
-            "known_at",
-        ]
         if ca_fetcher is None:
             ca_df = derive_corporate_actions_from_adj_factor(market_df)
         else:
-            ca_frames: list[pd.DataFrame] = []
-            failed_ca_codes: list[str] = []
-            capture_ts = pd.Timestamp.now(tz="Asia/Shanghai")
-            for code in sorted(target_symbols):
-                try:
-                    part = ca_fetcher(code, start, end)
-                    if part is not None and not part.empty:
-                        part_norm = part.copy()
-                        if "source" not in part_norm.columns:
-                            part_norm["source"] = "eastmoney_corporate_actions"
-                        if "known_at" not in part_norm.columns:
-                            part_norm["known_at"] = capture_ts
-                        part_norm["_priority"] = 1
-                        ca_frames.append(part_norm)
-                except Exception:
-                    failed_ca_codes.append(code)
-            ca_parts: list[pd.DataFrame] = []
-            if failed_ca_codes:
-                failed_mkt = market_df.loc[
-                    market_df["security_code"].astype(str).isin(failed_ca_codes)
-                ]
-                derived_failed = derive_corporate_actions_from_adj_factor(failed_mkt)
-                if not derived_failed.empty:
-                    derived_failed = derived_failed.copy()
-                    derived_failed["source"] = "derived_from_adj_factor"
-                    derived_failed["known_at"] = capture_ts
-                    derived_failed["_priority"] = 0
-                    ca_parts.append(derived_failed)
-            ca_parts.extend(ca_frames)
-            if ca_parts:
-                combined_ca = pd.concat(ca_parts, ignore_index=True)
-                combined_ca["ex_date"] = pd.to_datetime(combined_ca["ex_date"]).dt.normalize()
-                combined_ca = (
-                    combined_ca.sort_values(
-                        ["_priority", "ex_date", "security_code", "action_type"]
-                    )
-                    .drop(columns=["_priority"])
-                    .reset_index(drop=True)
-                )
-                ca_df = align_corporate_actions_ex_dates(combined_ca, market_df)
-            else:
-                ca_df = pd.DataFrame(columns=ca_cols)
+            ca_df, _ca_errors = resolve_corporate_actions_per_symbol(
+                sorted(target_symbols),
+                market_df,
+                start=start,
+                end=end,
+                fetcher=ca_fetcher,
+            )
+            if not ca_df.empty:
+                ca_df = align_corporate_actions_ex_dates(ca_df, market_df)
         ca_df.to_parquet(output / "corporate_actions.parquet", index=False)
 
     benchmark_res = failover.fetch_daily(

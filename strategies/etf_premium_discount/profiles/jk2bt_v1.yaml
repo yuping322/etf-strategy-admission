@@ -6,6 +6,7 @@ required_history_sessions: {etf_market_daily: 3, etf_nav_iopv: 3}
 universe: jk2bt_fund_premium_pool
 signal:
   implementation: jk2bt_premium_discount_v1
+  price_mode: raw
   signal_instance: close_with_prior_nav
   nav_field: nav
   nav_lag_sessions: 1

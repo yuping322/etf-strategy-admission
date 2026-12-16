@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import math
 import multiprocessing
 import os
+import pickle
+import shutil
+import tempfile
+import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from queue import Empty
 from typing import Any
 
 import pandas as pd
@@ -27,6 +33,7 @@ from .data.views import StrategyDataView
 from .execution import execute_rebalance
 from .forward import (
     ForwardState,
+    ForwardStateCorruptionError,
     load_forward_state,
     read_forward_target,
     session_path,
@@ -82,6 +89,7 @@ class DailyPaperConfig:
     strategy_timeout_seconds: int = 180
     forward_start_after: str = ""
     portfolio_policy: Path | None = None
+    hard_risk_blocks: bool = True
 
 
 def _trading_date(value: object, *, timezone: str) -> pd.Timestamp:
@@ -90,6 +98,86 @@ def _trading_date(value: object, *, timezone: str) -> pd.Timestamp:
     if timestamp.tzinfo is not None:
         timestamp = timestamp.tz_convert(timezone).tz_localize(None)
     return timestamp.normalize()
+
+
+def _strict_bool(value: Any, *, field: str) -> bool:
+    if isinstance(value, bool):
+        return value
+    raise ValueError(f"configuration field '{field}' must be a boolean, got {value!r}")
+
+
+def _to_utc_series(series: pd.Series, *, default_tz: str = "Asia/Shanghai") -> pd.Series:
+    """Convert potentially mixed-timezone timestamps to UTC, localizing naive values first."""
+    converted: list[pd.Timestamp] = []
+    for raw in series:
+        if raw is None:
+            converted.append(pd.NaT)
+            continue
+        try:
+            if pd.isna(raw):
+                converted.append(pd.NaT)
+                continue
+        except (TypeError, ValueError):
+            pass
+        try:
+            ts = pd.Timestamp(raw)
+        except (ValueError, TypeError):
+            converted.append(pd.NaT)
+            continue
+        if pd.isna(ts):
+            converted.append(pd.NaT)
+            continue
+        if ts.tzinfo is None:
+            converted.append(ts.tz_localize(default_tz).tz_convert("UTC"))
+        else:
+            converted.append(ts.tz_convert("UTC"))
+    return pd.Series(converted, index=series.index, dtype="datetime64[ns, UTC]")
+
+
+@contextlib.contextmanager
+def _state_dir_lock(state_root: Path) -> Iterator[None]:
+    """Acquire a non-blocking exclusive process lock on state_root."""
+    state_root.mkdir(parents=True, exist_ok=True)
+    lock_path = state_root / ".daily_paper.lock"
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError(
+                f"another daily_paper process holds the exclusive lock: {lock_path}"
+            ) from exc
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def _atomic_publish_job_manifest(job_root: Path, payload: dict[str, Any]) -> None:
+    """Publish a job manifest atomically via a randomized staging directory."""
+    job_root.parent.mkdir(parents=True, exist_ok=True)
+    if job_root.exists():
+        manifest_path = job_root / "manifest.json"
+        tmp = job_root / f".manifest.json.{os.getpid()}.{uuid.uuid4().hex[:8]}.writing"
+        try:
+            tmp.write_text(
+                json.dumps(payload, indent=2, sort_keys=True, default=str), encoding="utf-8"
+            )
+            os.replace(tmp, manifest_path)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
+        return
+    staging = job_root.parent / f".staging_{job_root.name}_{os.getpid()}_{uuid.uuid4().hex[:8]}"
+    staging.mkdir(parents=True, exist_ok=False)
+    try:
+        write_json(staging / "manifest.json", payload)
+        os.replace(staging, job_root)
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
 
 
 def load_daily_config(path: str | Path) -> DailyPaperConfig:
@@ -116,8 +204,8 @@ def load_daily_config(path: str | Path) -> DailyPaperConfig:
             allocation=float(item.get("allocation", 0.0)),
             profile_id=str(item.get("profile_id", "jk2bt_v1")),
             run_state=str(item.get("run_state", "ACTIVE")),
-            required=bool(item.get("required", False)),
-            enabled=bool(item.get("enabled", True)),
+            required=_strict_bool(item.get("required", False), field="required"),
+            enabled=_strict_bool(item.get("enabled", True), field="enabled"),
             forward_start_after=str(item.get("forward_start_after", "")),
             forward_eligibility=_cfg_rel(item.get("forward_eligibility")),
             freeze_manifest=_cfg_rel(item.get("freeze_manifest")),
@@ -137,7 +225,9 @@ def load_daily_config(path: str | Path) -> DailyPaperConfig:
         participation_rate=float(scenario_raw.get("participation_rate", 0.02)),
         min_trade_notional=float(scenario_raw.get("min_trade_notional", 10_000.0)),
         lot_size=int(scenario_raw.get("lot_size", 100)),
-        auto_size_down_for_fees=bool(scenario_raw.get("auto_size_down_for_fees", True)),
+        auto_size_down_for_fees=_strict_bool(
+            scenario_raw.get("auto_size_down_for_fees", True), field="auto_size_down_for_fees"
+        ),
         policy_id="etf_execution_policy",
         policy_version="2.0",
     )
@@ -180,6 +270,7 @@ def load_daily_config(path: str | Path) -> DailyPaperConfig:
         strategy_timeout_seconds=int(raw.get("strategy_timeout_seconds", 180)),
         forward_start_after=str(raw.get("forward_start_after", "")),
         portfolio_policy=config_relative(raw.get("portfolio_policy")),
+        hard_risk_blocks=_strict_bool(raw.get("hard_risk_blocks", True), field="hard_risk_blocks"),
     )
 
 
@@ -310,7 +401,7 @@ def run_daily_paper(
                     f"personal forward eligibility missing for {alloc.strategy_id}/{alloc.version}"
                 )
             eligibility = json.loads(resolved_elig.read_text(encoding="utf-8"))
-            if not bool(eligibility.get("allowed")):
+            if eligibility.get("allowed") is not True:
                 raise ValueError(
                     f"automated forward eligibility is blocked for "
                     f"{alloc.strategy_id}/{alloc.version}: "
@@ -349,10 +440,36 @@ def run_daily_paper(
             )
         if not bundle_manifest.is_file():
             raise ValueError("personal forward bundle manifest is missing")
-        if policy_raw.get("bundle_manifest_sha256") != sha256_file(bundle_manifest):
-            raise ValueError("technical policy does not match the active bundle manifest")
-        if policy_raw.get("bundle_id") != bundle_receipt.get("bundle_id"):
+        manifest_raw = yaml.safe_load(bundle_manifest.read_text(encoding="utf-8")) or {}
+        policy_bundle_id = str(policy_raw.get("bundle_id") or "").strip()
+        active_bundle_id = str(
+            bundle_receipt.get("bundle_id") or manifest_raw.get("bundle_id") or ""
+        ).strip()
+        if policy_bundle_id and active_bundle_id and policy_bundle_id != active_bundle_id:
             raise ValueError("technical policy does not match the active bundle id")
+        policy_provider = str(policy_raw.get("provider") or "").strip()
+        active_provider = str(
+            bundle_receipt.get("source_provider") or manifest_raw.get("source_provider") or ""
+        ).strip()
+        if policy_provider and active_provider and policy_provider != active_provider:
+            raise ValueError("technical policy provider does not match the active bundle")
+        for meta_key in ("adjustment_policy", "known_at_policy", "pit_policy"):
+            expected_meta = str(policy_raw.get(meta_key) or "").strip()
+            actual_meta = str(manifest_raw.get(meta_key) or "").strip()
+            if expected_meta and actual_meta and expected_meta != actual_meta:
+                raise ValueError(
+                    f"technical policy {meta_key} does not match the active bundle: "
+                    f"{expected_meta} != {actual_meta}"
+                )
+        policy_schemas = policy_raw.get("dataset_schemas")
+        active_schemas = manifest_raw.get("dataset_schemas")
+        if isinstance(policy_schemas, dict) and policy_schemas and isinstance(active_schemas, dict):
+            for ds_name, expected_ver in policy_schemas.items():
+                if active_schemas.get(ds_name) != expected_ver:
+                    raise ValueError(
+                        f"technical policy dataset_schemas mismatch for {ds_name}: "
+                        f"{expected_ver} != {active_schemas.get(ds_name)}"
+                    )
     if config.evidence_mode == "official" or config.mode == "official_paper":
         missing = [
             name
@@ -388,7 +505,7 @@ def run_daily_paper(
                     f"official forward eligibility missing for {alloc.strategy_id}/{alloc.version}"
                 )
             eligibility = json.loads(resolved_elig.read_text(encoding="utf-8"))
-            if not bool(eligibility.get("allowed")):
+            if eligibility.get("allowed") is not True:
                 raise ValueError(
                     f"forward eligibility is blocked for {alloc.strategy_id}/{alloc.version}: "
                     f"{eligibility.get('hard_blocks', [])}"
@@ -423,7 +540,38 @@ def run_daily_paper(
         persist_data_policy_receipt(governance_receipt, policy_path.parent)
     state_root = (state_dir or config.state_dir).expanduser().resolve()
     reports = (report_dir or config.report_dir).expanduser().resolve()
-    state_root.mkdir(parents=True, exist_ok=True)
+    with _state_dir_lock(state_root):
+        return _run_daily_paper_locked(
+            config=config,
+            enabled_strategies=enabled_strategies,
+            automated_mode=automated_mode,
+            governance_receipt=governance_receipt,
+            strategy_eligibilities=strategy_eligibilities,
+            provider=provider,
+            registry=registry,
+            target_date=target_date,
+            state_root=state_root,
+            reports=reports,
+            job_id=job_id,
+            portfolio_policy=portfolio_policy,
+        )
+
+
+def _run_daily_paper_locked(
+    *,
+    config: DailyPaperConfig,
+    enabled_strategies: tuple[StrategyAllocation, ...],
+    automated_mode: bool,
+    governance_receipt: dict[str, Any] | None,
+    strategy_eligibilities: dict[tuple[str, str], dict[str, Any]],
+    provider: ETFDataProvider,
+    registry: StrategyRegistry,
+    target_date: str,
+    state_root: Path,
+    reports: Path,
+    job_id: str | None,
+    portfolio_policy: Path | None,
+) -> dict[str, Any]:
     _ensure_book_config(state_root, config, book_strategies=enabled_strategies)
     prices = provider.prices("1900-01-01", "2100-01-01")
     instruments = provider.instrument_master()
@@ -546,7 +694,6 @@ def run_daily_paper(
     job_root = state_root / "jobs" / f"job_id={job_id}"
     if (job_root / "manifest.json").exists():
         return json.loads((job_root / "manifest.json").read_text(encoding="utf-8"))
-    job_root.mkdir(parents=True, exist_ok=True)
     registry_hash = sha256_json(
         [
             {"strategy_id": x.strategy_id, "version": x.version, "card": str(x.card_path)}
@@ -572,7 +719,8 @@ def run_daily_paper(
     statuses = {str(row.get("status")) for row in results}
     overall = (
         "FAILED"
-        if statuses and statuses <= {"FAILED", "BLOCKED_ACCOUNTING"}
+        if statuses
+        and statuses <= {"FAILED", "BLOCKED_ACCOUNTING", "BLOCKED_DATA", "BLOCKED_SIGNAL"}
         else ("PARTIAL" if statuses - {"PASS"} else "PASS")
     )
     resolved_portfolio_policy = portfolio_policy or config.portfolio_policy
@@ -607,7 +755,7 @@ def run_daily_paper(
     }
     if portfolio_summary is not None:
         manifest["portfolio"] = portfolio_summary
-    write_json(job_root / "manifest.json", manifest)
+    _atomic_publish_job_manifest(job_root, manifest)
     return manifest
 
 
@@ -616,32 +764,53 @@ def _run_one_isolated(**kwargs: Any) -> dict[str, Any]:
     config = kwargs["config"]
     state_root = kwargs["state_root"]
     as_of = kwargs["as_of"]
-    context = multiprocessing.get_context("fork")
-    output = context.Queue(maxsize=1)
-    process = context.Process(
-        target=_strategy_process_entry,
-        args=(output, kwargs),
-        name=f"etf-paper-{allocation.strategy_id}",
-    )
-    process.start()
-    process.join(timeout=config.strategy_timeout_seconds)
-    if process.is_alive():
-        process.terminate()
-        process.join(timeout=5)
-        result = _failed_strategy_result(
-            allocation, "TimeoutError", f"strategy exceeded {config.strategy_timeout_seconds}s"
-        )
-    else:
+    child_kwargs = {k: v for k, v in kwargs.items() if k != "provider"}
+    child_kwargs["provider"] = None
+    with tempfile.TemporaryDirectory(prefix=f"etf_paper_ipc_{allocation.strategy_id}_") as ipc_dir:
+        result_file = Path(ipc_dir) / "result.json"
+        process = None
+        spawn_ctx = multiprocessing.get_context("spawn")
         try:
-            result = output.get(timeout=1)
-        except Empty:
+            process = spawn_ctx.Process(
+                target=_strategy_process_entry,
+                args=(str(result_file), child_kwargs),
+                name=f"etf-paper-{allocation.strategy_id}",
+            )
+            process.start()
+        except (pickle.PicklingError, TypeError, AttributeError):
+            fork_ctx = multiprocessing.get_context("fork")
+            process = fork_ctx.Process(
+                target=_strategy_process_entry,
+                args=(str(result_file), child_kwargs),
+                name=f"etf-paper-{allocation.strategy_id}",
+            )
+            process.start()
+
+        process.join(timeout=config.strategy_timeout_seconds)
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout=5)
+            if process.is_alive():
+                process.kill()
+                process.join(timeout=5)
+            result = _failed_strategy_result(
+                allocation, "TimeoutError", f"strategy exceeded {config.strategy_timeout_seconds}s"
+            )
+        elif result_file.exists():
+            try:
+                result = json.loads(result_file.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                result = _failed_strategy_result(
+                    allocation,
+                    "IPCDecodeError",
+                    f"failed to decode strategy result file: {exc}",
+                )
+        else:
             result = _failed_strategy_result(
                 allocation,
                 "ProcessExit",
                 f"strategy process exited with code {process.exitcode}",
             )
-    output.close()
-    output.join_thread()
     if result.get("status") in {"FAILED", "BLOCKED_ACCOUNTING"}:
         error_root = state_root / "errors" / f"trade_date={pd.Timestamp(as_of).date().isoformat()}"
         error_path = error_root / f"strategy_id={allocation.strategy_id}.json"
@@ -652,28 +821,45 @@ def _run_one_isolated(**kwargs: Any) -> dict[str, Any]:
     return result
 
 
-def _strategy_process_entry(output: Any, kwargs: dict[str, Any]) -> None:
+def _strategy_process_entry(result_file_path: str, kwargs: dict[str, Any]) -> None:
     allocation = kwargs["allocation"]
+    worker_fn = kwargs.pop("_worker_fn", None) or _run_one
     try:
-        output.put(_run_one(**kwargs))
+        payload = worker_fn(**kwargs)
+    except ForwardStateCorruptionError as exc:
+        payload = _failed_strategy_result(
+            allocation, type(exc).__name__, str(exc), is_accounting_block=True
+        )
     except Exception as exc:
-        output.put(_failed_strategy_result(allocation, type(exc).__name__, str(exc)))
+        payload = _failed_strategy_result(allocation, type(exc).__name__, str(exc))
+    target = Path(result_file_path)
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.writing")
+    tmp.write_text(json.dumps(payload, default=str), encoding="utf-8")
+    os.replace(tmp, target)
 
 
 def _failed_strategy_result(
-    allocation: StrategyAllocation, error_type: str, message: str
+    allocation: StrategyAllocation,
+    error_type: str,
+    message: str,
+    *,
+    is_accounting_block: bool = False,
 ) -> dict[str, Any]:
-    accounting_block = any(
+    accounting_block = is_accounting_block or any(
         marker in message.lower()
         for marker in (
             "forward session chain",
             "forward target hash",
+            "forward planned_orders hash",
             "forward artifact hash",
             "forward plan reference",
             "accounting invariant",
             "invariant violated",
             "unsettled plan",
             "legacy paper_session",
+            "corrupt forward",
+            "state references missing forward plan",
+            "forward recovery gap conflict",
         )
     )
     return {
@@ -766,17 +952,30 @@ def _run_one(
         session_path(book_root, allocation.strategy_id, current_date) / "plan_manifest.json"
     )
     if existing_plan.exists():
-        existing = json.loads(existing_plan.read_text(encoding="utf-8"))
+        try:
+            existing = json.loads(existing_plan.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ForwardStateCorruptionError(
+                f"corrupt forward plan manifest: {existing_plan}: {exc}"
+            ) from exc
+        existing_blocks = list(existing.get("blocks") or [])
+        existing_plan_status = str(existing.get("plan_status") or "")
+        existing_action = str(existing.get("action") or "")
         return {
             "strategy_id": allocation.strategy_id,
             "version": allocation.version,
-            "status": str(existing.get("plan_status", "PASS")),
+            "status": "BLOCKED_DATA" if existing_blocks else "PASS",
             "phase": "IDEMPOTENT",
-            "action": str(existing.get("action", "")),
-            "blocks": list(existing.get("blocks", [])),
+            "action": existing_action,
+            "blocks": existing_blocks,
             "artifact_path": str(existing_plan.parent),
+            "health": {
+                "plan_status": existing_plan_status,
+            },
             "valid_forward_session": bool(
-                config.evidence_mode in {"official", "automated"} and not existing.get("blocks")
+                config.evidence_mode in {"official", "automated"}
+                and not existing_blocks
+                and existing_action in {"REBALANCE", "HOLD_LAST_TARGET", "LIQUIDATE_TO_CASH"}
             ),
         }
 
@@ -845,14 +1044,7 @@ def _run_one(
         elif "ex_date" in frame.columns:
             cur = frame.loc[pd.to_datetime(frame["ex_date"], errors="coerce").le(as_of)].copy()
             if "known_at" in cur.columns and not cur.empty:
-                pk = pd.to_datetime(cur["known_at"], errors="coerce")
-                if pk.isna().any():
-                    pk = pd.to_datetime(cur["known_at"], errors="coerce", utc=True)
-                known_utc = (
-                    pk.dt.tz_localize("Asia/Shanghai").dt.tz_convert("UTC")
-                    if pk.dt.tz is None
-                    else pk.dt.tz_convert("UTC")
-                )
+                known_utc = _to_utc_series(cur["known_at"], default_tz="Asia/Shanghai")
                 cur = cur.loc[known_utc.le(cutoff_utc)]
             bounded[name] = cur
         else:
@@ -974,38 +1166,70 @@ def _run_one(
                 portfolio_state=p_state,
             ),
         )
-        validation = validate_intents(
-            result.intents,
-            runtime=runtime,
-            context=context,
-            instruments=view.universe(),
-            hard_risk_blocks=False,
-        )
-        if not validation.rejected.empty:
-            rule_ids = sorted(set(validation.rejected["rule_id"].astype(str)))
-            blocks.extend(f"intent_rejected:{rule_id}" for rule_id in rule_ids)
-        if (
-            allocation.strategy_id == "etf_momentum_r2"
-            and allocation.profile_id == "jk2bt_v1"
-            and not validation.valid.empty
-            and (
-                pd.to_numeric(validation.valid["target_weight"], errors="coerce") > 0.5 + 1e-12
-            ).any()
-        ):
-            blocks.append("R2_WEIGHT_ABOVE_0_5_JK2BT_V1")
-        if not blocks and result.status == "NO_REBALANCE":
+        if result.status == "DATA_BLOCKED":
+            reason_codes = (
+                tuple(result.reason_codes) if result.reason_codes else ("STRATEGY_DATA_BLOCKED",)
+            )
+            blocks.extend(f"strategy_data_blocked:{code}" for code in reason_codes)
             action = "HOLD_LAST_TARGET" if state.last_target_snapshot else "NO_POSITION"
-            plan_status = "NO_REBALANCE_HOLD"
-        elif not blocks and not validation.valid.empty:
-            valid = validation.valid
-            action = "REBALANCE"
-            plan_status = "READY"
-        elif not blocks and validation.valid.empty:
-            # Empty/no-signal is never a liquidation instruction.  Carry the
-            # last frozen target when one exists; on the first session remain
-            # uninvested rather than manufacturing an EXIT_TO_CASH intent.
-            action = "HOLD_LAST_TARGET" if state.last_target_snapshot else "NO_POSITION"
-            plan_status = "EMPTY_SIGNAL_HOLD"
+            plan_status = "BLOCKED_SIGNAL"
+        else:
+            validation = validate_intents(
+                result.intents,
+                runtime=runtime,
+                context=context,
+                instruments=view.universe(),
+                hard_risk_blocks=config.hard_risk_blocks,
+            )
+            if not validation.rejected.empty:
+                rule_ids = sorted(set(validation.rejected["rule_id"].astype(str)))
+                blocks.extend(f"intent_rejected:{rule_id}" for rule_id in rule_ids)
+            if getattr(validation, "status", "READY") == "DATA_BLOCKED" and not blocks:
+                blocks.append("intent_validation:DATA_BLOCKED")
+            if (
+                allocation.strategy_id == "etf_momentum_r2"
+                and allocation.profile_id == "jk2bt_v1"
+                and not validation.valid.empty
+                and (
+                    pd.to_numeric(validation.valid["target_weight"], errors="coerce") > 0.5 + 1e-12
+                ).any()
+            ):
+                blocks.append("R2_WEIGHT_ABOVE_0_5_JK2BT_V1")
+            if blocks:
+                action = "HOLD_LAST_TARGET" if state.last_target_snapshot else "NO_POSITION"
+                plan_status = "BLOCKED_SIGNAL"
+            elif result.status == "NO_REBALANCE":
+                action = "HOLD_LAST_TARGET" if state.last_target_snapshot else "NO_POSITION"
+                plan_status = "NO_REBALANCE_HOLD"
+            else:
+                has_positive_weights = False
+                if not validation.valid.empty and "target_weight" in validation.valid.columns:
+                    weights_num = pd.to_numeric(
+                        validation.valid["target_weight"], errors="coerce"
+                    ).fillna(0.0)
+                    if "exposure_multiplier" in validation.valid.columns:
+                        exp_num = pd.to_numeric(
+                            validation.valid["exposure_multiplier"], errors="coerce"
+                        ).fillna(1.0)
+                        weights_num = weights_num * exp_num
+                    has_positive_weights = bool((weights_num > 1e-12).any())
+                if has_positive_weights:
+                    valid = validation.valid
+                    action = "REBALANCE"
+                    plan_status = "READY"
+                elif (
+                    result.snapshot is not None and result.snapshot.is_full_snapshot
+                ) or not validation.valid.empty:
+                    # Explicit full-snapshot cash intent (or explicit all-zero weights)
+                    # cleanly liquidates holdings to cash instead of treating as no-signal.
+                    valid = pd.DataFrame()
+                    action = "LIQUIDATE_TO_CASH" if state.holdings else "NO_POSITION"
+                    plan_status = "READY"
+                else:
+                    # Ambiguous empty/no-signal without a full snapshot is never an
+                    # implicit liquidation instruction.
+                    action = "HOLD_LAST_TARGET" if state.last_target_snapshot else "NO_POSITION"
+                    plan_status = "EMPTY_SIGNAL_HOLD"
     elif not blocks and not scheduled:
         plan_status = "NOT_SCHEDULED"
 
@@ -1083,7 +1307,7 @@ def _run_one(
         "valid_forward_session": bool(
             config.evidence_mode in {"official", "automated"}
             and not blocks
-            and action in {"REBALANCE", "HOLD_LAST_TARGET"}
+            and action in {"REBALANCE", "HOLD_LAST_TARGET", "LIQUIDATE_TO_CASH"}
         ),
         **settlement,
     }
@@ -1145,12 +1369,10 @@ def _known_at(frames: dict[str, pd.DataFrame], as_of: pd.Timestamp) -> pd.Timest
     """Use an explicit provider timestamp when available, never midnight by default."""
     frame = frames.get("etf_market_daily")
     if frame is not None and "known_at" in frame.columns:
-        values = pd.to_datetime(
-            frame.loc[pd.to_datetime(frame["trade_date"]).eq(as_of), "known_at"], errors="coerce"
-        ).dropna()
+        raw_values = frame.loc[pd.to_datetime(frame["trade_date"]).eq(as_of), "known_at"]
+        values = _to_utc_series(raw_values, default_tz="Asia/Shanghai").dropna()
         if not values.empty:
-            value = pd.Timestamp(values.max())
-            return value.tz_localize("Asia/Shanghai") if value.tzinfo is None else value
+            return pd.Timestamp(values.max()).tz_convert("Asia/Shanghai")
     value = pd.Timestamp(as_of)
     if value.tzinfo is None:
         value = value.tz_localize("Asia/Shanghai")
@@ -1316,8 +1538,15 @@ def _settle_pending_and_recover_gaps(
         plan_session = session_path(root, allocation.strategy_id, plan_date.date().isoformat())
         plan_path = plan_session / "plan_manifest.json"
         if not plan_path.exists():
-            raise ValueError(f"state references missing forward plan: {plan_session}")
-        plan = json.loads(plan_path.read_text(encoding="utf-8"))
+            raise ForwardStateCorruptionError(
+                f"state references missing forward plan: {plan_session}"
+            )
+        try:
+            plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ForwardStateCorruptionError(
+                f"corrupt forward plan manifest: {plan_path}: {exc}"
+            ) from exc
         expected = pd.Timestamp(plan["expected_execution_date"])
         settlement_path = plan_session / "settlement_manifest.json"
         if expected > as_of:
@@ -1377,7 +1606,7 @@ def _settle_pending_and_recover_gaps(
             )
             current = load_forward_state(root, allocation.strategy_id, config.initial_capital)
         else:
-            raise ValueError(
+            raise ForwardStateCorruptionError(
                 f"forward recovery gap conflict: existing plan at {missing_path} "
                 "is not tracked in state"
             )
@@ -1417,28 +1646,72 @@ def _settle_one_v4(
         raise ValueError("BLOCKED_CORE_MARKET_DATA: open and close are required for settlement")
     open_prices = execution_bars.set_index("security_code")["open"].to_dict()
     close_prices = execution_bars.set_index("security_code")["close"].to_dict()
-    required_open_codes = set(state.holdings) | set(target)
-    missing_open = sorted(
-        code
-        for code in required_open_codes
-        if code not in open_prices or pd.isna(open_prices[code]) or float(open_prices[code]) <= 0
-    )
-    if missing_open:
-        raise ValueError(f"BLOCKED_CORE_MARKET_DATA: missing T+1 open for {missing_open}")
     if state.holdings and not target and plan.get("action") == "NO_POSITION":
         raise ValueError("NO_POSITION cannot clear non-empty holdings")
+
+    # Recover pre-session last_prices from historical closes (< settlement_date) so
+    # corporate actions adjust them first and suspended / zero-price bars fall back
+    # cleanly without crashing or collapsing NAV to zero.
+    hist_prices = prices.loc[prices["trade_date"].lt(settlement_date)]
+    historical_last_prices: dict[str, float] = {}
+    if not hist_prices.empty and "close" in hist_prices.columns:
+        valid_hist = hist_prices.copy()
+        valid_hist["_close_num"] = pd.to_numeric(valid_hist["close"], errors="coerce")
+        valid_hist = valid_hist.loc[valid_hist["_close_num"].gt(0) & valid_hist["_close_num"].notna()]
+        if not valid_hist.empty:
+            for sec_code, px in (
+                valid_hist.sort_values("trade_date")
+                .groupby("security_code")["_close_num"]
+                .last()
+                .items()
+            ):
+                px_val = float(px)
+                if math.isfinite(px_val) and px_val > 0:
+                    historical_last_prices[str(sec_code)] = px_val
+
     account = TargetWeightAccount(
         capital_base=config.initial_capital,
         cash=state.cash,
         holdings=dict(state.holdings),
+        last_prices=dict(historical_last_prices),
         previous_nav=state.nav,
+        avg_costs=dict(state.avg_costs),
+        holding_sessions=dict(state.holding_sessions),
+        peak_prices=dict(state.peak_prices),
+        peak_nav=state.peak_nav,
     )
     account.on_session_start()
     account.apply_corporate_actions(settlement_date, corporate_actions)
-    pretrade_nav_open = float(account.cash or 0.0) + sum(
-        shares * float(open_prices[code]) for code, shares in account.holdings.items()
+    for sec_code, raw_open in open_prices.items():
+        if raw_open is not None and pd.notna(raw_open):
+            px_open = float(raw_open)
+            if math.isfinite(px_open) and px_open > 0:
+                account.last_prices[str(sec_code)] = px_open
+
+    required_open_codes = set(account.holdings) | set(target)
+    effective_open_prices = {
+        str(code): account.effective_price(str(code), open_prices)
+        for code in (required_open_codes | set(open_prices))
+    }
+    missing_open = sorted(
+        code for code in required_open_codes if effective_open_prices.get(code, 0.0) <= 0
     )
-    if plan.get("plan_status") == "NO_REBALANCE_HOLD":
+    if missing_open:
+        raise ValueError(f"BLOCKED_CORE_MARKET_DATA: missing T+1 open for {missing_open}")
+
+    pretrade_nav_open = float(account.cash or 0.0) + sum(
+        shares * effective_open_prices[code] for code, shares in account.holdings.items()
+    )
+    plan_action = str(plan.get("action") or "")
+    plan_status = str(plan.get("plan_status") or "")
+    should_execute = (
+        (plan_action == "REBALANCE" and plan_status in {"READY", "CAPPED"})
+        or (
+            plan_action == "LIQUIDATE_TO_CASH"
+            and plan_status in {"READY", "CAPPED", "LIQUIDATE_TO_CASH"}
+        )
+    )
+    if not should_execute:
         exec_records = pd.DataFrame()
         total_fees = 0.0
         filled_notional = 0.0
@@ -1451,7 +1724,7 @@ def _settle_one_v4(
                 plan.get("intent_id") or plan.get("carried_intent_id") or plan["session_id"]
             ),
             trade_date=settlement_date,
-            current_prices=open_prices,
+            current_prices=effective_open_prices,
             execution_bars=execution_bars,
             target_weights=target,
             current_holdings=account.holdings,
@@ -1480,6 +1753,7 @@ def _settle_one_v4(
         cash=account.cash_frame(),
         daily_pnl=daily,
         operational_timeliness="ON_TIME" if planned_date < settlement_date else "LATE_SETTLEMENT",
+        corporate_actions=corporate_actions,
     )
     nav_value = float(str(row["nav"]))
     nav_open_value = float(str(row["nav_open"]))
@@ -1573,8 +1847,7 @@ def _write_terminal_job(
         "release_sha256": config.release_sha256,
         "strategies": [],
     }
-    job_root.mkdir(parents=True, exist_ok=True)
-    write_json(manifest_path, payload)
+    _atomic_publish_job_manifest(job_root, payload)
     from .daily_report import render_daily_report
 
     render_daily_report(manifest_path, report_dir)
@@ -1700,7 +1973,14 @@ def _run_portfolio_layer(
     policy_pairs = {(spec.strategy_id, spec.version) for spec in policy.strategy_weights}
     strategy_targets: dict[tuple[str, str], dict[str, float]] = {}
     failed_sub_strategies: list[str] = []
-    bad_statuses = {"FAILED", "BLOCKED_DATA", "BLOCKED_ACCOUNTING", "TIMED_OUT"}
+    bad_statuses = {
+        "FAILED",
+        "BLOCKED_DATA",
+        "BLOCKED_SIGNAL",
+        "BLOCKED_ACCOUNTING",
+        "TIMED_OUT",
+        "DATA_BLOCKED",
+    }
     for row in strategy_results:
         sid = str(row.get("strategy_id", ""))
         ver = str(row.get("version", ""))
@@ -1808,7 +2088,12 @@ def _run_portfolio_layer(
     elif aggregation.status == "REJECTED":
         action = "HOLD_LAST_TARGET" if target_rows else "NO_POSITION"
     elif aggregation.status in {"READY", "CAPPED"}:
-        action = "REBALANCE" if (target_rows or state.holdings) else "NO_POSITION"
+        if target_rows:
+            action = "REBALANCE"
+        elif state.holdings:
+            action = "LIQUIDATE_TO_CASH"
+        else:
+            action = "NO_POSITION"
     else:
         action = "HOLD_LAST_TARGET" if state.last_target_snapshot else "NO_POSITION"
     plan_blocks = (
@@ -1878,6 +2163,11 @@ def _run_portfolio_layer(
         }
         for b in aggregation.breaches
     ]
+    effective_cash_weight = (
+        max(0.0, 1.0 - sum(effective_target_weights.values()))
+        if aggregation.status == "REJECTED"
+        else aggregation.cash_weight
+    )
     portfolio_target_path = existing_plan / "portfolio_target.json"
     if not portfolio_target_path.exists():
         write_json(
@@ -1888,8 +2178,8 @@ def _run_portfolio_layer(
                 "status": effective_plan_status,
                 "policy_sha256": policy_sha,
                 "raw_weights": dict(aggregation.raw_weights),
-                "target_weights": dict(aggregation.target_weights),
-                "cash_weight": aggregation.cash_weight,
+                "target_weights": dict(effective_target_weights),
+                "cash_weight": effective_cash_weight,
                 "attribution_by_code": {
                     code: dict(contrib) for code, contrib in aggregation.attribution_by_code.items()
                 },
@@ -1928,8 +2218,8 @@ def _run_portfolio_layer(
         "target_drift": settlement.get("target_drift"),
         "settlement_date": settlement.get("settlement_date"),
         "settlement_artifact_path": settlement.get("settlement_artifact_path"),
-        "target_weights": dict(aggregation.target_weights),
-        "cash_weight": aggregation.cash_weight,
+        "target_weights": dict(effective_target_weights),
+        "cash_weight": effective_cash_weight,
         "breaches": breaches_payload,
         "blocks": plan_blocks,
         "attribution_by_code": {

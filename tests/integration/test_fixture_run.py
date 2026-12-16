@@ -44,7 +44,10 @@ def test_fixture_run_produces_immutable_outputs(tmp_path: Path) -> None:
     )
     assert not daily.empty
     assert float(daily["capital_usage"].max()) <= 1.000000001
-    assert pd.read_csv(result / "decision_table.csv").iloc[0]["admission_decision"] == "Watch"
+    decision_row = pd.read_csv(result / "decision_table.csv").iloc[0]
+    # C6 fail-closed: v1 config without v2 evaluation_rule_board yields DataBlocked
+    assert decision_row["admission_decision"] == "DataBlocked"
+    assert decision_row["hard_block_codes"] == "empty_evaluation_rule_board"
 
 
 def test_registry_discovers_strategy_bundles_without_core_strategy_list() -> None:

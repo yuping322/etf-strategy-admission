@@ -346,6 +346,7 @@ def test_f01_f02_daily_paper_runs_on_2027_trading_session(tmp_path: Path) -> Non
         ),
         universe_memberships=source / "config" / "universe_memberships.yaml",
         strategy_timeout_seconds=30,
+        hard_risk_blocks=False,
     )
     res = run_daily_paper(
         cfg,

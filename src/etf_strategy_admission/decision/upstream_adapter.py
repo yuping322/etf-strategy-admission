@@ -10,6 +10,15 @@ from ..lifecycle import LIFECYCLE_STATES
 
 UPSTREAM_SCHEMA_VERSION = "investment_platform.admission_decision/1.0"
 VALID_VERDICTS = frozenset({"Promote", "Hold", "Degrade", "Reject", "Block"})
+LOCAL_TO_UPSTREAM_VERDICT: dict[str, str] = {
+    "Promote": "Promote",
+    "Watch": "Hold",
+    "Hold": "Hold",
+    "Degrade": "Degrade",
+    "Reject": "Reject",
+    "DataBlocked": "Block",
+    "Block": "Block",
+}
 
 
 def to_upstream_admission_decision(
@@ -27,7 +36,8 @@ def to_upstream_admission_decision(
     emitted_at: datetime | None = None,
 ) -> dict[str, Any]:
     """Convert local admission outcome into upstream investment-platform contract."""
-    if verdict not in VALID_VERDICTS:
+    mapped_verdict = LOCAL_TO_UPSTREAM_VERDICT.get(verdict)
+    if mapped_verdict is None or mapped_verdict not in VALID_VERDICTS:
         raise ValueError(f"unsupported upstream verdict: {verdict}")
     ts = emitted_at or datetime.now(timezone.utc)
     valid_until_str = (
@@ -45,7 +55,7 @@ def to_upstream_admission_decision(
             "strategy_version": strategy_version,
         },
         "decision_run_id": decision_run_id,
-        "verdict": verdict,
+        "verdict": mapped_verdict,
         "lifecycle_status": lifecycle_status,
         "evidence_digests": digests,
         "valid_until": valid_until_str,

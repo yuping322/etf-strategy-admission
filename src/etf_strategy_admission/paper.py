@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
+import uuid
 from pathlib import Path
 
 import pandas as pd
@@ -56,7 +58,9 @@ def write_paper_session(
         "intent_sha256": _hash_frame(intent),
         "planned_orders_sha256": _hash_frame(planned_orders),
     }
-    manifest_hash = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
+    manifest_hash = hashlib.sha256(
+        json.dumps(manifest, sort_keys=True, allow_nan=False).encode()
+    ).hexdigest()
     manifest["session_sha256"] = manifest_hash
     if session.exists():
         existing_path = session / "manifest.json"
@@ -66,16 +70,23 @@ def write_paper_session(
         if existing.get("session_sha256") == manifest_hash:
             return session
         raise FileExistsError(f"paper session hash conflict: {session}")
-    staging = book_root / ".staging" / f"{strategy_id}_{trade_date}"
+    staging = (
+        book_root
+        / ".staging"
+        / f"{strategy_id}_{trade_date}.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    )
     staging.mkdir(parents=True, exist_ok=False)
     try:
         intent.to_parquet(staging / "target_portfolio_intent.parquet", index=False)
         planned_orders.to_parquet(staging / "planned_orders.parquet", index=False)
-        temporary = staging / ".manifest.json.writing"
-        temporary.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+        temporary = staging / f".manifest.json.{uuid.uuid4().hex[:8]}.writing"
+        temporary.write_text(
+            json.dumps(manifest, indent=2, sort_keys=True, allow_nan=False), encoding="utf-8"
+        )
         os.replace(temporary, staging / "manifest.json")
         session.parent.mkdir(parents=True, exist_ok=True)
         os.replace(staging, session)
     except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
         raise
     return session

@@ -12,6 +12,16 @@ from etf_strategy_admission.strategy_api import (
 )
 
 
+def _top_deterministic(frame: pd.DataFrame, top_n: int) -> pd.DataFrame:
+    if frame.empty:
+        return frame
+    return (
+        frame.sort_values(["score_raw", "security_code"], ascending=[False, True])
+        .head(top_n)
+        .copy()
+    )
+
+
 def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     signal = request.runtime.signal_config
     if signal.get("implementation") == "jk2bt_bbi_broad_v1":
@@ -22,22 +32,10 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     prices = request.data.history(universe["security_code"].astype(str), fields=["close"])
     ranked = get_rank(prices, universe, windows)
     if not ranked.empty:
-        ranked = ranked[ranked["score_raw"] > 0].nlargest(top_n, "score_raw")
-    cash_w: float | None = None
+        ranked = _top_deterministic(ranked[ranked["score_raw"] > 0], top_n)
     if not ranked.empty:
-        ranked = ranked.copy()
         ranked["gate_state"] = "RISK_ON"
-        cap = request.runtime.max_single_etf_weight
-        if cap is not None and 1.0 / len(ranked) > float(cap) + 1e-9:
-            ranked["target_weight"] = float(cap)
-            cash_w = max(0.0, 1.0 - float(cap) * len(ranked))
-    return make_target_portfolio(
-        request,
-        ranked,
-        observations=ranked,
-        rebalance_reason="gate",
-        cash_target_weight=cash_w,
-    )
+    return make_target_portfolio(request, ranked, observations=ranked, rebalance_reason="gate")
 
 
 def generate_jk2bt_intent(request: StrategyRequest) -> IntentBuildResult:
@@ -54,9 +52,10 @@ def generate_jk2bt_intent(request: StrategyRequest) -> IntentBuildResult:
             reason_codes=("BBI_INTRADAY_AND_INDEX_DATA_REQUIRED",),
         )
     windows = tuple(int(item) for item in signal.get("bbi_windows", [21, 34, 55, 89]))
+    gate_window = max(2, int(signal.get("market_gate_window", 20)))
     universe = request.data.universe()
     ranked = get_intraday_rank(intraday, universe, windows, str(signal.get("bar_frequency", "30m")))
-    gate = broad_market_gate(index_frame)
+    gate = broad_market_gate(index_frame, gate_window=gate_window)
     if ranked.empty:
         return make_target_portfolio(
             request,
@@ -75,9 +74,7 @@ def generate_jk2bt_intent(request: StrategyRequest) -> IntentBuildResult:
             status="NO_SIGNAL",
             reason_codes=("BROAD_MARKET_GATE_OFF",),
         )
-    ranked = ranked[ranked["score_raw"] > 0].nlargest(
-        max(1, int(signal.get("top_n", 1))), "score_raw"
-    )
+    ranked = _top_deterministic(ranked[ranked["score_raw"] > 0], max(1, int(signal.get("top_n", 1))))
     if not ranked.empty:
         ranked["gate_state"] = "RISK_ON"
         ranked["gate_id"] = "bbi_v1"
@@ -102,20 +99,35 @@ def get_intraday_rank(
     current = frame.copy()
     if "frequency" in current.columns:
         current = current.loc[current["frequency"].astype(str).eq(frequency)]
+    sort_cols = [
+        col
+        for col in ("trade_date", "bar_time", "timestamp", "datetime", "known_at")
+        if col in current.columns
+    ]
     rows: list[dict[str, object]] = []
     for _, meta in universe.iterrows():
         code = str(meta["security_code"])
+        sub = current.loc[current["security_code"].astype(str).eq(code)]
+        if sort_cols:
+            sub = sub.sort_values(sort_cols, kind="mergesort")
         values = (
-            current.loc[current["security_code"].astype(str).eq(code)]
-            .sort_values("trade_date")
-            .get("close", pd.Series(dtype=float))
+            pd.to_numeric(sub.get("close", pd.Series(dtype=float)), errors="coerce")
             .dropna()
             .astype(float)
+            .tail(required)
         )
-        if len(values) < required or values.iloc[-1] <= 0:
+        if len(values) < required:
             continue
-        bbi = float(np.mean([values.rolling(window).mean().iloc[-1] for window in windows]))
-        score = float(values.iloc[-1] / bbi - 1.0) if bbi > 0 else -1.0
+        arr = values.to_numpy(dtype=float)
+        if (arr <= 0).any() or not np.all(np.isfinite(arr)):
+            continue
+        series = pd.Series(arr)
+        bbi = float(np.mean([series.rolling(window).mean().iloc[-1] for window in windows]))
+        if not np.isfinite(bbi) or bbi <= 0:
+            continue
+        score = float(arr[-1] / bbi - 1.0)
+        if not np.isfinite(score):
+            continue
         rows.append(
             {
                 "security_code": code,
@@ -129,28 +141,55 @@ def get_intraday_rank(
     return pd.DataFrame(rows)
 
 
-def broad_market_gate(frame: pd.DataFrame) -> dict[str, object]:
+def broad_market_gate(frame: pd.DataFrame, *, gate_window: int = 20) -> dict[str, object]:
     if not {"trade_date", "security_code", "close"}.issubset(frame.columns):
         raise ValueError("index_market_daily requires trade_date, security_code and close")
-    ordered = frame.sort_values("trade_date")
-    grouped = ordered.groupby("security_code", sort=True)["close"]
-    returns = grouped.last() / grouped.first() - 1.0
-    best = float(returns.max()) if not returns.empty else float("nan")
+    if gate_window < 2:
+        raise ValueError("gate_window must be at least 2")
+    ordered = frame.sort_values("trade_date", kind="mergesort")
+    returns: list[float] = []
+    for _, group in ordered.groupby("security_code", sort=True):
+        closes = (
+            pd.to_numeric(group["close"], errors="coerce")
+            .dropna()
+            .astype(float)
+            .tail(gate_window)
+            .to_numpy(dtype=float)
+        )
+        if len(closes) < 2 or not np.all(np.isfinite(closes)) or closes[0] <= 0 or closes[-1] <= 0:
+            continue
+        ret = float(closes[-1] / closes[0] - 1.0)
+        if np.isfinite(ret):
+            returns.append(ret)
+    best = float(max(returns)) if returns else float("nan")
     return {"risk_on": bool(np.isfinite(best) and best > 0), "market_best_return": best}
 
 
 def get_rank(
     prices: pd.DataFrame, universe: pd.DataFrame, windows: tuple[int, ...]
 ) -> pd.DataFrame:
+    if not windows or min(windows) < 1:
+        raise ValueError("BBI windows must be positive")
     rows: list[dict[str, object]] = []
     required_sessions = max(windows)
     for _, meta in universe.iterrows():
         code = str(meta["security_code"])
-        values = prices.loc[prices["security_code"].astype(str).eq(code), "close"].dropna()
+        sub = prices.loc[prices["security_code"].astype(str).eq(code)]
+        if "trade_date" in sub.columns:
+            sub = sub.sort_values("trade_date", kind="mergesort")
+        values = pd.to_numeric(sub["close"], errors="coerce").dropna().astype(float).tail(required_sessions)
         if len(values) < required_sessions:
             continue
-        bbi = float(np.mean([values.rolling(window).mean().iloc[-1] for window in windows]))
-        score = float(values.iloc[-1] / bbi - 1.0) if bbi > 0 else -1.0
+        arr = values.to_numpy(dtype=float)
+        if (arr <= 0).any() or not np.all(np.isfinite(arr)):
+            continue
+        series = pd.Series(arr)
+        bbi = float(np.mean([series.rolling(window).mean().iloc[-1] for window in windows]))
+        if not np.isfinite(bbi) or bbi <= 0:
+            continue
+        score = float(arr[-1] / bbi - 1.0)
+        if not np.isfinite(score):
+            continue
         rows.append(
             {
                 "security_code": code,

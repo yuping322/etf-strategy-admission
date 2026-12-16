@@ -11,6 +11,8 @@ import pandas as pd
 
 from ..models import PortfolioStateView, PositionSnapshot
 
+ACCOUNTING_TOLERANCE = 1e-9
+
 
 @dataclass
 class TargetWeightAccount:
@@ -29,11 +31,20 @@ class TargetWeightAccount:
     locked_shares: dict[str, float] = field(default_factory=dict)
     peak_nav: float | None = None
     session_dividends: float = 0.0
+    session_other_cash_flow: float = 0.0
     session_start_cash: float | None = None
 
     def __post_init__(self) -> None:
         if self.cash is None:
             self.cash = self.capital_base
+        if not math.isfinite(float(self.cash)) or float(self.cash) < -ACCOUNTING_TOLERANCE:
+            raise ValueError(f"negative or non-finite cash is not allowed: {self.cash}")
+        if float(self.cash) < 0.0:
+            self.cash = 0.0
+        for code, shares in self.holdings.items():
+            sh = float(shares)
+            if not math.isfinite(sh) or sh < -ACCOUNTING_TOLERANCE:
+                raise ValueError(f"short position (negative shares) is not allowed for {code}: {shares}")
         if self.previous_nav is None:
             self.previous_nav = self.capital_base
         if self.previous_cash is None:
@@ -47,6 +58,7 @@ class TargetWeightAccount:
         """Clear intraday T+1 share locks and dividend accumulators on new session."""
         self.locked_shares.clear()
         self.session_dividends = 0.0
+        self.session_other_cash_flow = 0.0
         self.session_start_cash = float(self.cash or 0.0)
 
     def apply_corporate_actions(
@@ -54,7 +66,7 @@ class TargetWeightAccount:
         trade_date: pd.Timestamp,
         corporate_actions: pd.DataFrame | None,
     ) -> float:
-        """Apply ex-date cash dividends and splits before session execution (F-08)."""
+        """Apply ex-date cash dividends BEFORE splits on the same session (F-08)."""
         if corporate_actions is None or corporate_actions.empty:
             return 0.0
         target = pd.Timestamp(trade_date).normalize()
@@ -62,33 +74,79 @@ class TargetWeightAccount:
         day_actions = corporate_actions.loc[ex_dates.eq(target)]
         if day_actions.empty:
             return 0.0
+        action_rows = list(day_actions.itertuples())
+        # Enforce deterministic same-day ordering: cash_dividend strictly before split/reverse_split.
+        priority = {"cash_dividend": 0, "split": 1, "reverse_split": 1}
+        action_rows.sort(
+            key=lambda r: priority.get(str(getattr(r, "action_type", "")).strip().lower(), 2)
+        )
         dividends_received = 0.0
-        for row in day_actions.itertuples():
+        for row in action_rows:
             code = str(getattr(row, "security_code", getattr(row, "code", "")))
             shares = self.holdings.get(code, 0.0)
-            if shares <= 1e-12:
-                continue
             action_type = str(getattr(row, "action_type", "")).strip().lower()
             if action_type == "cash_dividend":
                 cash_per_share = float(getattr(row, "cash_per_share", 0.0) or 0.0)
                 if math.isfinite(cash_per_share) and cash_per_share > 0:
-                    payout = shares * cash_per_share
-                    self.cash = float(self.cash or 0.0) + payout
-                    dividends_received += payout
+                    if shares > 1e-12:
+                        payout = shares * cash_per_share
+                        self.cash = float(self.cash or 0.0) + payout
+                        dividends_received += payout
+                    if code in self.last_prices and self.last_prices[code] > 0:
+                        self.last_prices[code] = max(1e-6, self.last_prices[code] - cash_per_share)
             elif action_type in {"split", "reverse_split"}:
                 ratio = float(getattr(row, "split_ratio", 1.0) or 1.0)
                 if math.isfinite(ratio) and ratio > 0:
-                    self.holdings[code] = shares * ratio
-                    if code in self.avg_costs and self.avg_costs[code] > 0:
-                        self.avg_costs[code] /= ratio
-                    if code in self.peak_prices and self.peak_prices[code] > 0:
-                        self.peak_prices[code] /= ratio
+                    if shares > 1e-12:
+                        self.holdings[code] = shares * ratio
+                        if code in self.avg_costs and self.avg_costs[code] > 0:
+                            self.avg_costs[code] /= ratio
+                        if code in self.peak_prices and self.peak_prices[code] > 0:
+                            self.peak_prices[code] /= ratio
+                        if code in self.locked_shares and self.locked_shares[code] > 0:
+                            self.locked_shares[code] *= ratio
                     if code in self.last_prices and self.last_prices[code] > 0:
                         self.last_prices[code] /= ratio
-                    if code in self.locked_shares and self.locked_shares[code] > 0:
-                        self.locked_shares[code] *= ratio
         self.session_dividends += dividends_received
         return dividends_received
+
+    def apply_delistings(
+        self,
+        trade_date: pd.Timestamp,
+        instrument_master: pd.DataFrame | None,
+        settlement_prices: Mapping[str, float] | None = None,
+    ) -> float:
+        """Clear delisted zombie holdings at settlement/last price on or after delisting_date."""
+        if (
+            instrument_master is None
+            or instrument_master.empty
+            or "security_code" not in instrument_master.columns
+            or "delisting_date" not in instrument_master.columns
+            or not self.holdings
+        ):
+            return 0.0
+        target = pd.Timestamp(trade_date).normalize()
+        delist_dates = pd.to_datetime(instrument_master["delisting_date"], errors="coerce").dt.normalize()
+        delisted_mask = delist_dates.notna() & delist_dates.le(target)
+        if not delisted_mask.any():
+            return 0.0
+        delisted_codes = set(instrument_master.loc[delisted_mask, "security_code"].astype(str))
+        prices = settlement_prices or {}
+        proceeds_total = 0.0
+        for code in sorted(set(self.holdings) & delisted_codes):
+            shares = float(self.holdings.pop(code, 0.0))
+            if shares <= 1e-12:
+                continue
+            px = self.effective_price(code, prices)
+            proceeds = shares * px if (math.isfinite(px) and px > 0) else 0.0
+            self.cash = float(self.cash or 0.0) + proceeds
+            proceeds_total += proceeds
+            self.avg_costs.pop(code, None)
+            self.holding_sessions.pop(code, None)
+            self.peak_prices.pop(code, None)
+            self.locked_shares.pop(code, None)
+        self.session_other_cash_flow += proceeds_total
+        return proceeds_total
 
     def apply_execution(
         self,
@@ -98,12 +156,23 @@ class TargetWeightAccount:
         *,
         instrument_master: pd.DataFrame | None = None,
     ) -> None:
+        if not math.isfinite(float(cash_after)) or float(cash_after) < -ACCOUNTING_TOLERANCE:
+            raise ValueError(f"negative or non-finite cash_after is not allowed: {cash_after}")
+        clean_cash = 0.0 if float(cash_after) < 0.0 else float(cash_after)
+        clean_holdings: dict[str, float] = {}
+        for key, value in holdings_after.items():
+            sh = float(value)
+            if not math.isfinite(sh) or sh < -ACCOUNTING_TOLERANCE:
+                raise ValueError(
+                    f"short position (negative shares) is not allowed for {key}: {value}"
+                )
+            if sh > 1e-12:
+                clean_holdings[str(key)] = sh
+
         prev_holdings = dict(self.holdings)
         self.previous_cash = float(self.cash or 0.0)
-        self.cash = float(cash_after)
-        self.holdings = {
-            str(key): float(value) for key, value in holdings_after.items() if float(value) > 1e-12
-        }
+        self.cash = clean_cash
+        self.holdings = clean_holdings
 
         settlement_map: dict[str, str] = {}
         if (
@@ -215,6 +284,13 @@ class TargetWeightAccount:
         execution: pd.DataFrame,
         total_fees: float,
     ) -> dict[str, object]:
+        cash_now = float(self.cash or 0.0)
+        if not math.isfinite(cash_now) or cash_now < -ACCOUNTING_TOLERANCE:
+            raise ValueError(f"negative cash invariant violated: {cash_now}")
+        for code, sh in self.holdings.items():
+            if not math.isfinite(float(sh)) or float(sh) < -ACCOUNTING_TOLERANCE:
+                raise ValueError(f"short position (negative shares) invariant violated for {code}: {sh}")
+
         for code, raw in close_prices.items():
             if raw is not None and pd.notna(raw):
                 price = float(raw)
@@ -229,7 +305,7 @@ class TargetWeightAccount:
             shares * self.effective_price(code, close_prices)
             for code, shares in self.holdings.items()
         )
-        nav = float(self.cash or 0.0) + market_value
+        nav = cash_now + market_value
         self.peak_nav = max(float(self.peak_nav or nav), nav)
         previous = float(self.previous_nav or self.capital_base)
         net_return = nav / previous - 1.0 if previous else 0.0
@@ -261,10 +337,35 @@ class TargetWeightAccount:
                     "weight_drift": actual_weight - float(target_weights.get(code, 0.0)),
                 }
             )
+        if not execution.empty and "execution_status" in execution.columns:
+            filled_exec = execution[execution["execution_status"].isin(["FILLED", "PARTIAL"])]
+        else:
+            filled_exec = execution
+        buy_notional = (
+            float(filled_exec.loc[filled_exec["side"].eq("buy"), "filled_notional"].sum())
+            if not filled_exec.empty
+            and "side" in filled_exec.columns
+            and "filled_notional" in filled_exec.columns
+            else 0.0
+        )
+        sell_notional = (
+            float(filled_exec.loc[filled_exec["side"].eq("sell"), "filled_notional"].sum())
+            if not filled_exec.empty
+            and "side" in filled_exec.columns
+            and "filled_notional" in filled_exec.columns
+            else 0.0
+        )
         filled_notional = float(execution["filled_notional"].sum()) if not execution.empty else 0.0
         requested_notional = (
             float(execution["requested_notional"].sum()) if not execution.empty else 0.0
         )
+        start_cash = float(
+            self.session_start_cash
+            if self.session_start_cash is not None
+            else (self.previous_cash or 0.0)
+        )
+        dividends_today = float(self.session_dividends)
+        other_cf_today = float(self.session_other_cash_flow)
         row = {
             "trade_date": trade_date,
             "nav_open": previous,
@@ -292,23 +393,13 @@ class TargetWeightAccount:
             "capital_invested": invested,
             "capital_allocated": self.capital_base,
             "capital_usage": usage,
-            "cash_weight": float(self.cash or 0.0) / nav if nav else 1.0,
+            "cash_weight": cash_now / nav if nav else 1.0,
             "target_gross_exposure": target_total,
             "actual_gross_exposure": usage,
             "actual_target_drift": drift,
             "target_tracking_error": drift,
-            "entry_turnover": float(
-                execution.loc[execution["side"].eq("buy"), "filled_notional"].sum()
-            )
-            / previous
-            if not execution.empty and previous
-            else 0.0,
-            "exit_turnover": float(
-                execution.loc[execution["side"].eq("sell"), "filled_notional"].sum()
-            )
-            / previous
-            if not execution.empty and previous
-            else 0.0,
+            "entry_turnover": buy_notional / previous if previous else 0.0,
+            "exit_turnover": sell_notional / previous if previous else 0.0,
             "requested_notional": requested_notional,
             "filled_notional": filled_notional,
             "fill_ratio": (
@@ -318,35 +409,41 @@ class TargetWeightAccount:
             "active_positions": len(self.holdings),
             "is_active": bool(self.holdings),
             "nav": nav,
+            "cash_before": start_cash,
+            "cash_after": cash_now,
+            "buy_notional": buy_notional,
+            "sell_notional": sell_notional,
+            "explicit_fees": fees,
+            "dividends": dividends_today,
+            "other_cash_flow": other_cf_today,
         }
-        if usage > 1.000000001:
+        if usage > 1.0 + ACCOUNTING_TOLERANCE:
             raise ValueError("capital usage exceeds one")
         self.rows.append(row)
-        start_cash = float(
-            self.session_start_cash
-            if self.session_start_cash is not None
-            else (self.previous_cash or 0.0)
-        )
         self.cash_rows.append(
             {
                 "trade_date": trade_date,
-                "cash": float(self.cash or 0.0),
+                "cash": cash_now,
                 "session_start_cash": start_cash,
-                "cash_before_execution": start_cash + float(self.session_dividends),
-                "cash_change": float(self.cash or 0.0) - start_cash,
+                "cash_before_execution": start_cash + dividends_today + other_cf_today,
+                "cash_change": cash_now - start_cash,
+                "buy_notional": buy_notional,
+                "sell_notional": sell_notional,
                 "fees": fees,
-                "dividends": float(self.session_dividends),
-                "other_cash_flow": 0.0,
+                "explicit_fees": fees,
+                "dividends": dividends_today,
+                "other_cash_flow": other_cf_today,
                 "nav": nav,
                 "cash_weight": row["cash_weight"],
                 "capital_invested": invested,
-                "cash_reconciled": float(self.cash or 0.0) + invested - nav,
+                "cash_reconciled": cash_now + invested - nav,
             }
         )
         self.session_dividends = 0.0
+        self.session_other_cash_flow = 0.0
         self.previous_nav = nav
-        self.previous_cash = float(self.cash or 0.0)
-        self.session_start_cash = float(self.cash or 0.0)
+        self.previous_cash = cash_now
+        self.session_start_cash = cash_now
         return row
 
     def daily_pnl(self) -> pd.DataFrame:
@@ -359,7 +456,13 @@ class TargetWeightAccount:
         return pd.DataFrame(self.cash_rows)
 
 
-def assert_accounting_invariants(daily: pd.DataFrame, tolerance: float = 1e-10) -> None:
+def assert_accounting_invariants(
+    daily: pd.DataFrame,
+    tolerance: float = ACCOUNTING_TOLERANCE,
+    *,
+    cash_ledger: pd.DataFrame | None = None,
+    holdings: pd.DataFrame | None = None,
+) -> None:
     if daily.empty:
         return
     if (daily["capital_usage"] > 1.0 + tolerance).any():
@@ -375,3 +478,57 @@ def assert_accounting_invariants(daily: pd.DataFrame, tolerance: float = 1e-10) 
         exposure_sum = daily["capital_invested"] / daily["nav"] + daily["cash_weight"]
         if (exposure_sum - 1.0).abs().gt(tolerance).any():
             raise ValueError("invested weight plus cash weight does not equal one")
+    if "cash_weight" in daily.columns and (daily["cash_weight"] < -tolerance).any():
+        raise ValueError("negative cash_weight invariant violated")
+    if "cash_after" in daily.columns and (daily["cash_after"] < -tolerance).any():
+        raise ValueError("negative cash invariant violated")
+    cash_cols = {
+        "cash_before",
+        "cash_after",
+        "sell_notional",
+        "buy_notional",
+        "explicit_fees",
+        "dividends",
+    }
+    if cash_cols.issubset(daily.columns):
+        other_cf = daily["other_cash_flow"] if "other_cash_flow" in daily.columns else 0.0
+        expected_delta = (
+            daily["sell_notional"]
+            - daily["buy_notional"]
+            - daily["explicit_fees"]
+            + daily["dividends"]
+            + other_cf
+        )
+        actual_delta = daily["cash_after"] - daily["cash_before"]
+        if (actual_delta - expected_delta).abs().gt(tolerance).any():
+            raise ValueError("cash conservation invariant violated")
+    if cash_ledger is not None and not cash_ledger.empty:
+        if "cash" in cash_ledger.columns and (cash_ledger["cash"] < -tolerance).any():
+            raise ValueError("negative cash invariant violated in cash_ledger")
+        ledger_cols = {
+            "session_start_cash",
+            "cash",
+            "sell_notional",
+            "buy_notional",
+            "fees",
+            "dividends",
+        }
+        if ledger_cols.issubset(cash_ledger.columns):
+            other_cf = (
+                cash_ledger["other_cash_flow"]
+                if "other_cash_flow" in cash_ledger.columns
+                else 0.0
+            )
+            expected = (
+                cash_ledger["sell_notional"]
+                - cash_ledger["buy_notional"]
+                - cash_ledger["fees"]
+                + cash_ledger["dividends"]
+                + other_cf
+            )
+            actual = cash_ledger["cash"] - cash_ledger["session_start_cash"]
+            if (actual - expected).abs().gt(tolerance).any():
+                raise ValueError("cash conservation invariant violated in cash_ledger")
+    if holdings is not None and not holdings.empty and "shares" in holdings.columns:
+        if (holdings["shares"] < -tolerance).any():
+            raise ValueError("short position (negative shares) invariant violated in holdings")

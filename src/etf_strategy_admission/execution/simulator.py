@@ -10,6 +10,102 @@ import pandas as pd
 from ..models import ExecutionScenario, OrderIntent
 from .contracts import ExecutionResult
 
+RECORD_COLUMNS = [
+    "run_id",
+    "schema_version",
+    "scenario_id",
+    "scenario_role",
+    "strategy_id",
+    "strategy_version",
+    "intent_id",
+    "order_id",
+    "trade_date",
+    "security_code",
+    "asset_subtype",
+    "side",
+    "previous_shares",
+    "previous_weight",
+    "target_weight",
+    "requested_weight_delta",
+    "reference_price",
+    "requested_notional",
+    "requested_shares",
+    "capacity_notional",
+    "capacity_shares",
+    "filled_notional",
+    "filled_shares",
+    "fill_ratio",
+    "execution_price",
+    "commission",
+    "exchange_fee",
+    "tax",
+    "slippage_cost",
+    "impact_cost",
+    "premium_discount_cost",
+    "explicit_fees",
+    "implicit_slippage",
+    "policy_id",
+    "policy_version",
+    "execution_status",
+    "reject_reason",
+]
+
+
+def _validate_scenario(scenario: ExecutionScenario) -> None:
+    """Validate ExecutionScenario rates and bounds before simulating orders."""
+    rate_bounds = (
+        ("commission_rate", scenario.commission_rate, 0.0, 1.0),
+        ("exchange_fee_rate", scenario.exchange_fee_rate, 0.0, 1.0),
+        ("tax_rate", scenario.tax_rate, 0.0, 1.0),
+        ("participation_rate", scenario.participation_rate, 0.0, 1.0),
+        ("drift_threshold", scenario.drift_threshold, 0.0, 1.0),
+        ("cash_buffer", scenario.cash_buffer, 0.0, 1.0),
+    )
+    for name, val, lo, hi in rate_bounds:
+        if not math.isfinite(val) or val < lo or val > hi:
+            raise ValueError(f"ExecutionScenario.{name} out of bounds [{lo}, {hi}]: {val}")
+    bps_bounds = (
+        ("slippage_bps", scenario.slippage_bps, 0.0, 10_000.0),
+        ("impact_bps", scenario.impact_bps, 0.0, 10_000.0),
+        ("premium_discount_bps", scenario.premium_discount_bps, 0.0, 10_000.0),
+    )
+    for name, val, lo, hi in bps_bounds:
+        if not math.isfinite(val) or val < lo or val > hi:
+            raise ValueError(f"ExecutionScenario.{name} out of bounds [{lo}, {hi}]: {val}")
+    if not math.isfinite(scenario.min_trade_notional) or scenario.min_trade_notional < 0.0:
+        raise ValueError(
+            "ExecutionScenario.min_trade_notional must be finite and >= 0: "
+            f"{scenario.min_trade_notional}"
+        )
+    if scenario.lot_size < 1:
+        raise ValueError(f"ExecutionScenario.lot_size must be >= 1: {scenario.lot_size}")
+    if scenario.max_abs_premium_discount_bps is not None and (
+        not math.isfinite(scenario.max_abs_premium_discount_bps)
+        or scenario.max_abs_premium_discount_bps < 0.0
+    ):
+        raise ValueError(
+            "ExecutionScenario.max_abs_premium_discount_bps must be finite and >= 0: "
+            f"{scenario.max_abs_premium_discount_bps}"
+        )
+
+
+def _resolve_price_limit_pct(code: str, instrument: pd.Series, row: pd.Series) -> float:
+    """Resolve daily price limit percentage (±10% standard vs ±20% STAR/ChiNext)."""
+    for container in (row, instrument):
+        for col in ("price_limit_pct", "daily_limit_pct", "limit_pct"):
+            val = container.get(col)
+            if val is not None and pd.notna(val):
+                pct = float(val)
+                if math.isfinite(pct) and pct > 0:
+                    return pct / 100.0 if pct > 1.0 else pct
+    board = str(instrument.get("board", "") or "").strip().upper()
+    if board in {"STAR", "CHINEXT", "GEM", "KC", "CYB", "STAR_CHINEXT"}:
+        return 0.20
+    prefix = code.split(".")[0]
+    if prefix.startswith(("588", "589")):
+        return 0.20
+    return 0.10
+
 
 def execute_rebalance(
     *,
@@ -34,6 +130,7 @@ def execute_rebalance(
     Sells are processed before buys. The simulator does not silently
     renormalize rejected buys unless the scenario explicitly permits it.
     """
+    _validate_scenario(scenario)
     holdings = {
         str(key): float(value) for key, value in current_holdings.items() if float(value) > 0
     }
@@ -77,7 +174,8 @@ def execute_rebalance(
     for code in all_codes:
         if deltas[code] >= 0:
             continue
-        if nav > 0 and abs(deltas[code]) / nav < scenario.drift_threshold:
+        is_full_exit = float(target_weights.get(code, 0.0)) <= 1e-12 and holdings.get(code, 0.0) > 1e-12
+        if not is_full_exit and nav > 0 and abs(deltas[code]) / nav < scenario.drift_threshold:
             order_seq += 1
             requests.append(
                 _no_trade(
@@ -125,6 +223,8 @@ def execute_rebalance(
         )
         cash = requests[-1].pop("_cash_after")  # type: ignore[assignment]
 
+    # Collect eligible buy orders and enforce cash_buffer + pro-rata cash allocation.
+    eligible_buys: list[str] = []
     for code in all_codes:
         if deltas[code] <= 0:
             continue
@@ -150,6 +250,32 @@ def execute_rebalance(
                 )
             )
             continue
+        eligible_buys.append(code)
+
+    reserved_cash = max(0.0, float(nav) * float(scenario.cash_buffer)) if nav > 0 else 0.0
+    available_buy_cash = max(0.0, cash - reserved_cash)
+    total_buy_requested = sum(deltas[c] for c in eligible_buys)
+    buy_cost_mult = (
+        1.0 + (scenario.slippage_bps + scenario.impact_bps) / 10_000.0
+    ) * (
+        1.0
+        + scenario.commission_rate
+        + scenario.exchange_fee_rate
+        + scenario.premium_discount_bps / 10_000.0
+    )
+    use_pro_rata = (
+        len(eligible_buys) > 1
+        and total_buy_requested > 0.0
+        and total_buy_requested * buy_cost_mult > available_buy_cash + 1e-12
+    )
+
+    for code in eligible_buys:
+        remaining_buy_cash = max(0.0, cash - reserved_cash)
+        if use_pro_rata:
+            pro_rata_cap = available_buy_cash * (deltas[code] / total_buy_requested)
+            order_cash_cap = min(remaining_buy_cash, pro_rata_cap)
+        else:
+            order_cash_cap = remaining_buy_cash
         order_seq += 1
         requests.append(
             _execute_one(
@@ -172,63 +298,17 @@ def execute_rebalance(
                 nav=nav,
                 locked_shares=locked_shares,
                 order_intent=order_intents.get(code) if order_intents else None,
+                buy_cash_limit=order_cash_cap,
             )
         )
         cash = requests[-1].pop("_cash_after")  # type: ignore[assignment]
 
     records = pd.DataFrame(requests)
     if records.empty:
-        records = pd.DataFrame(
-            columns=[
-                "run_id",
-                "schema_version",
-                "scenario_id",
-                "scenario_role",
-                "strategy_id",
-                "strategy_version",
-                "intent_id",
-                "order_id",
-                "trade_date",
-                "security_code",
-                "asset_subtype",
-                "side",
-                "previous_shares",
-                "previous_weight",
-                "target_weight",
-                "requested_weight_delta",
-                "reference_price",
-                "requested_notional",
-                "requested_shares",
-                "capacity_notional",
-                "capacity_shares",
-                "filled_notional",
-                "filled_shares",
-                "fill_ratio",
-                "execution_price",
-                "commission",
-                "exchange_fee",
-                "tax",
-                "slippage_cost",
-                "impact_cost",
-                "premium_discount_cost",
-                "policy_id",
-                "policy_version",
-                "execution_status",
-                "reject_reason",
-            ]
-        )
-    fees = (
+        records = pd.DataFrame(columns=RECORD_COLUMNS)
+    explicit_fees = (
         float(
-            records[
-                [
-                    "commission",
-                    "exchange_fee",
-                    "tax",
-                    "slippage_cost",
-                    "impact_cost",
-                    "premium_discount_cost",
-                ]
-            ]
+            records[["commission", "exchange_fee", "tax", "premium_discount_cost"]]
             .sum()
             .sum()
         )
@@ -240,7 +320,7 @@ def execute_rebalance(
         records=records,
         cash_after=float(cash),
         holdings_after=holdings,
-        total_fees=fees,
+        total_fees=explicit_fees,
         total_filled_notional=filled,
     )
 
@@ -266,9 +346,16 @@ def _execute_one(
     nav: float,
     locked_shares: Mapping[str, float] | None = None,
     order_intent: OrderIntent | None = None,
+    buy_cash_limit: float | None = None,
 ) -> dict[str, object]:
     cash = float(cash_ref[0])
+    spendable_cash = max(0.0, float(buy_cash_limit)) if buy_cash_limit is not None else max(0.0, cash)
     requested_notional = abs(float(delta))
+    is_full_exit = (
+        side == "sell"
+        and float(target_weight) <= 1e-12
+        and holdings.get(code, 0.0) > 1e-12
+    )
     base = {
         "run_id": run_id,
         "schema_version": "execution_record/1.0",
@@ -301,6 +388,8 @@ def _execute_one(
         "slippage_cost": 0.0,
         "impact_cost": 0.0,
         "premium_discount_cost": 0.0,
+        "explicit_fees": 0.0,
+        "implicit_slippage": 0.0,
         "policy_id": scenario.policy_id,
         "policy_version": scenario.policy_version,
         "execution_status": "REJECTED",
@@ -328,6 +417,10 @@ def _execute_one(
         return _finish(base, "STALE_UNDERLYING_PRICE", cash)
     if _flag(row.get("limit_locked", False)):
         return _finish(base, "LIMIT_LOCKED", cash)
+    if side == "buy" and _flag(row.get("limit_up", False)):
+        return _finish(base, "LIMIT_UP_LOCKED", cash)
+    if side == "sell" and _flag(row.get("limit_down", False)):
+        return _finish(base, "LIMIT_DOWN_LOCKED", cash)
     if (
         scenario.execution_model == "intraday_trigger"
         and order_intent is not None
@@ -351,7 +444,30 @@ def _execute_one(
         price = float(row.get(price_field, row.get("close", float("nan"))))
     if not math.isfinite(price) or price <= 0:
         return _finish(base, "PRICE_MISSING", cash)
-    if requested_notional < scenario.min_trade_notional:
+
+    # Direction-aware price-limit checks (±10% standard / ±20% STAR & ChiNext).
+    limit_up_px = row.get("limit_up_price")
+    if side == "buy" and limit_up_px is not None and pd.notna(limit_up_px):
+        up_px = float(limit_up_px)
+        if math.isfinite(up_px) and up_px > 0 and price >= up_px - 1e-6:
+            return _finish(base, "LIMIT_UP_LOCKED", cash)
+    limit_down_px = row.get("limit_down_price")
+    if side == "sell" and limit_down_px is not None and pd.notna(limit_down_px):
+        dn_px = float(limit_down_px)
+        if math.isfinite(dn_px) and dn_px > 0 and price <= dn_px + 1e-6:
+            return _finish(base, "LIMIT_DOWN_LOCKED", cash)
+    prev_close_raw = row.get("prev_close", row.get("pre_close"))
+    if prev_close_raw is not None and pd.notna(prev_close_raw):
+        prev_close = float(prev_close_raw)
+        if math.isfinite(prev_close) and prev_close > 0:
+            limit_pct = _resolve_price_limit_pct(code, instrument, row)
+            pct_chg = price / prev_close - 1.0
+            if side == "buy" and pct_chg >= limit_pct - 1e-4:
+                return _finish(base, "LIMIT_UP_LOCKED", cash)
+            if side == "sell" and pct_chg <= -limit_pct + 1e-4:
+                return _finish(base, "LIMIT_DOWN_LOCKED", cash)
+
+    if not is_full_exit and requested_notional < scenario.min_trade_notional:
         return _finish(base, "MIN_NOTIONAL", cash, status="NO_TRADE_MIN_NOTIONAL")
     volume_amount = float(row.get("amount", float("inf")))
     if not math.isfinite(volume_amount) or volume_amount <= 0:
@@ -373,15 +489,19 @@ def _execute_one(
     base["reference_price"] = price
     fill_notional = min(requested_notional, capacity)
     if side == "buy":
-        fill_notional = min(fill_notional, cash)
+        fill_notional = min(fill_notional, spendable_cash)
     shares = float(math.floor(fill_notional / price / scenario.lot_size) * scenario.lot_size)
-    if side == "sell" and target_weight <= 1e-12:
+    if side == "sell":
         held_now = holdings.get(code, 0.0)
         locked_now = float(locked_shares.get(code, 0.0)) if locked_shares else 0.0
         sellable_now = max(0.0, held_now - locked_now)
-        if sellable_now > 1e-12 and sellable_now * price <= capacity + 1e-12:
+        if held_now > 0 and sellable_now <= 1e-12:
+            return _finish(base, "T_PLUS_1_LOCKED", cash)
+        if is_full_exit and sellable_now > 1e-12 and sellable_now * price <= capacity + 1e-12:
             shares = sellable_now
     if shares <= 0:
+        if side == "buy" and spendable_cash <= 1e-12:
+            return _finish(base, "INSUFFICIENT_CASH", cash)
         return _finish(base, "LOT_TOO_SMALL", cash)
     fill_notional = shares * price
     price_adjustment = (scenario.slippage_bps + scenario.impact_bps) / 10_000
@@ -394,8 +514,8 @@ def _execute_one(
     exchange_fee = traded_notional * scenario.exchange_fee_rate
     tax = traded_notional * scenario.tax_rate if side == "sell" else 0.0
     premium = traded_notional * scenario.premium_discount_bps / 10_000
-    total_cost = commission + exchange_fee + tax + premium
-    if side == "buy" and traded_notional + commission + exchange_fee + premium > cash:
+    explicit_fees = commission + exchange_fee + tax + premium
+    if side == "buy" and traded_notional + explicit_fees > spendable_cash + 1e-12:
         if not scenario.auto_size_down_for_fees:
             return _finish(base, "INSUFFICIENT_CASH", cash)
         fee_mult = (
@@ -404,21 +524,21 @@ def _execute_one(
             + scenario.exchange_fee_rate
             + scenario.premium_discount_bps / 10_000
         )
-        max_lots = math.floor(cash / (scenario.lot_size * execution_price * fee_mult))
+        max_lots = math.floor(spendable_cash / (scenario.lot_size * execution_price * fee_mult))
         while max_lots > 0:
             cand_shares = float(max_lots * scenario.lot_size)
             cand_traded = cand_shares * execution_price
             cand_comm = cand_traded * scenario.commission_rate
             cand_exch = cand_traded * scenario.exchange_fee_rate
             cand_prem = cand_traded * scenario.premium_discount_bps / 10_000
-            if cand_traded + cand_comm + cand_exch + cand_prem <= cash:
+            if cand_traded + cand_comm + cand_exch + cand_prem <= spendable_cash + 1e-12:
                 shares = cand_shares
                 fill_notional = shares * price
                 traded_notional = cand_traded
                 commission = cand_comm
                 exchange_fee = cand_exch
                 premium = cand_prem
-                total_cost = commission + exchange_fee + tax + premium
+                explicit_fees = commission + exchange_fee + tax + premium
                 break
             max_lots -= 1
         if max_lots <= 0:
@@ -427,7 +547,7 @@ def _execute_one(
             return _finish(base, "MIN_NOTIONAL", cash, status="NO_TRADE_MIN_NOTIONAL")
     if side == "buy":
         holdings[code] = holdings.get(code, 0.0) + shares
-        cash -= traded_notional + total_cost
+        cash -= traded_notional + explicit_fees
     else:
         held = holdings.get(code, 0.0)
         locked = float(locked_shares.get(code, 0.0)) if locked_shares else 0.0
@@ -438,16 +558,20 @@ def _execute_one(
         if actual <= 0:
             return _finish(base, "NO_HOLDING", cash)
         shares = float(actual)
+        fill_notional = shares * price
         traded_notional = shares * execution_price
         commission = traded_notional * scenario.commission_rate
         exchange_fee = traded_notional * scenario.exchange_fee_rate
         tax = traded_notional * scenario.tax_rate
         premium = traded_notional * scenario.premium_discount_bps / 10_000
-        total_cost = commission + exchange_fee + tax + premium
+        explicit_fees = commission + exchange_fee + tax + premium
         holdings[code] = holdings.get(code, 0.0) - shares
         if holdings[code] <= 1e-12:
             holdings.pop(code, None)
-        cash += traded_notional - total_cost
+        cash += traded_notional - explicit_fees
+    slippage_cost = fill_notional * scenario.slippage_bps / 10_000
+    impact_cost = fill_notional * scenario.impact_bps / 10_000
+    implicit_slippage = slippage_cost + impact_cost
     requested_shares = (
         math.floor(requested_notional / price / scenario.lot_size) * scenario.lot_size
     )
@@ -461,9 +585,11 @@ def _execute_one(
             "commission": commission,
             "exchange_fee": exchange_fee,
             "tax": tax,
-            "slippage_cost": traded_notional * scenario.slippage_bps / 10_000,
-            "impact_cost": traded_notional * scenario.impact_bps / 10_000,
+            "slippage_cost": slippage_cost,
+            "impact_cost": impact_cost,
             "premium_discount_cost": premium,
+            "explicit_fees": explicit_fees,
+            "implicit_slippage": implicit_slippage,
             "execution_status": "FILLED" if shares >= requested_shares else "PARTIAL",
         }
     )
@@ -534,6 +660,8 @@ def _no_trade(
         "slippage_cost": 0.0,
         "impact_cost": 0.0,
         "premium_discount_cost": 0.0,
+        "explicit_fees": 0.0,
+        "implicit_slippage": 0.0,
         "policy_id": scenario.policy_id,
         "policy_version": scenario.policy_version,
         "execution_status": f"NO_TRADE_{reason}",
@@ -585,6 +713,8 @@ def _rejected_target(
         "slippage_cost": 0.0,
         "impact_cost": 0.0,
         "premium_discount_cost": 0.0,
+        "explicit_fees": 0.0,
+        "implicit_slippage": 0.0,
         "policy_id": scenario.policy_id,
         "policy_version": scenario.policy_version,
         "execution_status": "REJECTED",

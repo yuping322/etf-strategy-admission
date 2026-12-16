@@ -5,7 +5,7 @@ set -euo pipefail
 # output directory and refresh strategy_wheels.lock.yaml + strategy_registry.lock.yaml.
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT_DIR="${1:-$REPO_ROOT/var/evidence/strategy_wheels_release_$(date +%Y%m%d)}"
+OUT_DIR="${1:-$REPO_ROOT/var/evidence/strategy_wheels_release_$(TZ=Asia/Shanghai date +%Y%m%d)}"
 CLI="${ETF_ADMISSION_CLI:-etf-admission}"
 
 if [ -e "$OUT_DIR" ] && [ -n "$(ls -A "$OUT_DIR" 2>/dev/null || true)" ]; then

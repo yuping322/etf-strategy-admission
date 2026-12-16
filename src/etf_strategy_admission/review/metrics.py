@@ -8,13 +8,20 @@ import pandas as pd
 
 def max_drawdown(nav: pd.Series) -> float:
     values = pd.to_numeric(nav, errors="coerce").dropna()
-    values = values[values > 0]
     if values.empty:
         return 0.0
-    return float((values / values.cummax() - 1.0).min())
+    if (values <= 0.0).any():
+        return -1.0
+    series = pd.concat([pd.Series([1.0]), values.reset_index(drop=True)], ignore_index=True)
+    return float((series / series.cummax() - 1.0).min())
 
 
-def metrics(daily: pd.DataFrame, periods_per_year: int = 252) -> dict[str, float]:
+def metrics(
+    daily: pd.DataFrame,
+    periods_per_year: int = 252,
+    *,
+    risk_free_rate: float = 0.0,
+) -> dict[str, float]:
     if daily.empty or "net_return" not in daily:
         return {
             "total_return": 0.0,
@@ -38,13 +45,15 @@ def metrics(daily: pd.DataFrame, periods_per_year: int = 252) -> dict[str, float
         else float((1.0 + total) ** (periods_per_year / max(len(returns), 1)) - 1.0)
     )
     volatility = float(returns.std(ddof=1) * np.sqrt(periods_per_year)) if len(returns) > 1 else 0.0
-    sharpe = float(annual / volatility) if volatility > 0 else 0.0
+    sharpe = float((annual - risk_free_rate) / volatility) if volatility > 0 else 0.0
+    rf_per_period = float(risk_free_rate) / max(periods_per_year, 1)
+    downside_diff = np.minimum(returns.to_numpy(dtype=float) - rf_per_period, 0.0)
     downside = (
-        float(returns.where(returns < 0, 0.0).std(ddof=1) * np.sqrt(periods_per_year))
+        float(np.sqrt(np.mean(downside_diff**2)) * np.sqrt(periods_per_year))
         if len(returns) > 1
         else 0.0
     )
-    sortino = float(annual / downside) if downside > 0 else 0.0
+    sortino = float((annual - risk_free_rate) / downside) if downside > 0 else 0.0
     drawdown = max_drawdown(nav)
     calmar = float(annual / abs(drawdown)) if drawdown < 0 else 0.0
     return {

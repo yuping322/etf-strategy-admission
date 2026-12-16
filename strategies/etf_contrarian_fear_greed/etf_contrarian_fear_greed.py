@@ -13,6 +13,20 @@ from etf_strategy_admission.strategy_api import (
 )
 
 
+def _code_aliases(code: str) -> set[str]:
+    clean = str(code).strip().upper()
+    aliases = {clean}
+    if clean.endswith(".XSHG"):
+        aliases.add(clean[:-5] + ".SH")
+    elif clean.endswith(".SH"):
+        aliases.add(clean[:-3] + ".XSHG")
+    elif clean.endswith(".XSHE"):
+        aliases.add(clean[:-5] + ".SZ")
+    elif clean.endswith(".SZ"):
+        aliases.add(clean[:-3] + ".XSHE")
+    return aliases
+
+
 def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     """Switch from bond ETF to equity ETF on consecutive panic drops; hold N sessions."""
     signal = request.runtime.signal_config
@@ -32,7 +46,10 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             status="DATA_BLOCKED",
             reason_codes=("INDEX_MARKET_DATA_REQUIRED",),
         )
-    idx_sub = index_frame.loc[index_frame["security_code"].astype(str).eq(ref_index)].copy()
+    ref_aliases = _code_aliases(ref_index)
+    idx_sub = index_frame.loc[
+        index_frame["security_code"].astype(str).str.strip().str.upper().isin(ref_aliases)
+    ].copy()
     if idx_sub.empty:
         return make_target_portfolio(
             request,
@@ -42,8 +59,10 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         )
     idx_sub["trade_date"] = pd.to_datetime(idx_sub["trade_date"])
     idx_close = (
-        idx_sub.sort_values("trade_date")
-        .drop_duplicates(subset=["trade_date"], keep="last")["close"]
+        pd.to_numeric(
+            idx_sub.sort_values("trade_date", kind="mergesort")["close"],
+            errors="coerce",
+        )
         .dropna()
         .astype(float)
         .tail(3)
@@ -75,7 +94,8 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     holding_equity = equity_pos is not None and equity_pos.shares > 0
     if holding_equity:
         assert equity_pos is not None
-        if equity_pos.holding_sessions >= hold_sessions:
+        held_sessions = max(0, int(equity_pos.holding_sessions))
+        if held_sessions >= hold_sessions:
             return _single_target(
                 request,
                 meta_by_code[bond_code],
@@ -84,7 +104,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
                 gate_state="RISK_OFF",
                 r_prev=r_prev,
                 r_now=r_now,
-                holding_sessions=equity_pos.holding_sessions,
+                holding_sessions=held_sessions,
             )
         return make_target_portfolio(
             request,
@@ -93,10 +113,10 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
                 [
                     {
                         "security_code": equity_code,
-                        "gate_state": "RISK_ON_HOLD",
+                        "gate_state": "RISK_ON",
                         "r_prev": r_prev,
                         "r_now": r_now,
-                        "holding_sessions": equity_pos.holding_sessions,
+                        "holding_sessions": held_sessions,
                     }
                 ]
             ),
@@ -137,10 +157,10 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             [
                 {
                     "security_code": bond_code,
-                    "gate_state": "RISK_OFF_HOLD",
+                    "gate_state": "RISK_OFF",
                     "r_prev": r_prev,
                     "r_now": r_now,
-                    "holding_sessions": bond_pos.holding_sessions if bond_pos else 0,
+                    "holding_sessions": max(0, int(bond_pos.holding_sessions)) if bond_pos else 0,
                 }
             ]
         ),
@@ -160,9 +180,8 @@ def _single_target(
     r_now: float,
     holding_sessions: int,
 ) -> IntentBuildResult:
-    cap = request.runtime.max_single_etf_weight
-    tw = min(1.0, float(cap)) if cap is not None and 0.0 < float(cap) < 1.0 else 1.0
-    cash_target = max(0.0, 1.0 - tw) if tw < 1.0 - 1e-9 else None
+    if gate_state not in {"RISK_ON", "RISK_OFF", "NEUTRAL"}:
+        raise ValueError(f"unsupported gate_state: {gate_state!r}")
     row = pd.DataFrame(
         [
             {
@@ -171,7 +190,7 @@ def _single_target(
                 "tracking_index_id": meta["tracking_index_id"],
                 "clone_group_id": meta["clone_group_id"],
                 "score_raw": 1.0,
-                "target_weight": tw,
+                "target_weight": 1.0,
                 "gate_state": gate_state,
                 "r_prev": r_prev,
                 "r_now": r_now,
@@ -184,5 +203,4 @@ def _single_target(
         row,
         observations=row,
         rebalance_reason=reason,
-        cash_target_weight=cash_target,
     )

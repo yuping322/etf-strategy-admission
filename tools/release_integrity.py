@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -16,7 +17,23 @@ CONFIG_SCHEMA_SPECS: tuple[tuple[str, str, str], ...] = (
     ("source_locks.yaml", "source_locks/1.0", "source_locks"),
     ("instrument_catalog.yaml", "instrument_catalog/1.0", "instrument_catalog"),
     ("portfolio_policy.yaml", "portfolio_policy/1.0", "portfolio_policy"),
+    ("portfolio_policy_combo_a.yaml", "portfolio_policy/1.0", "portfolio_policy_combo_a"),
+    ("portfolio_policy_combo_b.yaml", "portfolio_policy/1.0", "portfolio_policy_combo_b"),
+    ("portfolio_policy_combo_c.yaml", "portfolio_policy/1.0", "portfolio_policy_combo_c"),
+    ("data_sources.yaml", "etf_data_sources/1.0", "data_sources"),
+    ("data_catalog.yaml", "etf_data_catalog/1.0", "data_catalog"),
+    ("universe_memberships.yaml", "universe_registry/1.0", "universe_memberships"),
+    ("daily_paper.yaml", "etf_daily_paper/1.0", "daily_paper"),
+    ("personal_forward.yaml", "etf_daily_paper/1.0", "personal_forward"),
 )
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"non-standard JSON constant is not allowed: {token}")
+
+
+def _load_strict_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
 
 
 def _config_dir(root: Path) -> Path:
@@ -52,7 +69,10 @@ def _config_file_digest(cfg_dir: Path, filename: str, expected_schema: str) -> s
     path = cfg_dir / filename
     if not path.is_file():
         return None
-    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return "INVALID_SCHEMA"
     if not isinstance(raw, dict) or raw.get("schema_version") != expected_schema:
         return "INVALID_SCHEMA"
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -82,11 +102,11 @@ def verify(root: Path) -> dict[str, object]:
     if not manifest_path.exists():
         return {"status": "BLOCK", "issues": ["release_manifest_missing"]}
     try:
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+        raw = _load_strict_json(manifest_path)
+    except (OSError, ValueError, json.JSONDecodeError):
         return {"status": "BLOCK", "issues": ["release_manifest_invalid_json"]}
     if not isinstance(raw, dict):
-        return {"status": "BLOCK", "issues": ["release_manifest_invalid_json"]}
+        return {"status": "BLOCK", "issues": ["release_manifest_not_object"]}
     actual = release_hash(root)
     expected = str(raw.get("release_sha256", ""))
     issues: list[str] = [] if actual == expected else ["release_sha256_mismatch"]
@@ -106,9 +126,10 @@ def verify(root: Path) -> dict[str, object]:
             issues.append(f"{key_prefix}_invalid_schema")
         elif digest is not None:
             result[digest_key] = digest
-        expected_digest = raw.get(digest_key)
-        if expected_digest and digest != str(expected_digest):
-            issues.append(f"{key_prefix}_sha256_mismatch")
+        if digest_key in raw:
+            expected_digest = raw.get(digest_key)
+            if not isinstance(expected_digest, str) or not expected_digest or digest != expected_digest:
+                issues.append(f"{key_prefix}_sha256_mismatch")
     result["status"] = "PASS" if not issues else "BLOCK"
     return result
 
@@ -123,10 +144,10 @@ def main() -> None:
         print(release_hash(resolved))
         return
     if args.command == "digests":
-        print(json.dumps(config_digests(resolved), indent=2, sort_keys=True))
+        print(json.dumps(config_digests(resolved), indent=2, sort_keys=True, allow_nan=False))
         return
     receipt = verify(resolved)
-    print(json.dumps(receipt, indent=2, sort_keys=True))
+    print(json.dumps(receipt, indent=2, sort_keys=True, allow_nan=False))
     raise SystemExit(0 if receipt["status"] == "PASS" else 1)
 
 

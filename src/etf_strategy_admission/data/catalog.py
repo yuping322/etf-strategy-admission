@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import dataclass
 from pathlib import Path
 
 import pandas as pd
 import yaml
 
+from ..artifacts import sha256_json
 from ..models import DataSnapshot
+from ..primitives import canonical_frame_sha256, parse_strict_bool
 from .contracts import ETFDataProvider, validate_instrument_master, validate_price_panel
 
 
@@ -45,7 +45,7 @@ def load_dataset_specs(path: str | Path) -> tuple[DatasetSpec, ...]:
                 producer=str(item.get("producer", "analysis_v2")),
                 uri=str(item.get("uri", "")),
                 required_columns=tuple(str(column) for column in item.get("required_columns", [])),
-                optional=bool(item.get("optional", False)),
+                optional=parse_strict_bool(item.get("optional", False), field_name="optional"),
             )
         )
     return tuple(result)
@@ -144,9 +144,7 @@ class DataCatalog:
             "datasets": dataset_records,
             "provider_snapshot": provider_snapshot,
         }
-        fingerprint = hashlib.sha256(
-            json.dumps(payload, sort_keys=True, default=str).encode()
-        ).hexdigest()
+        fingerprint = sha256_json(payload)
         return DataSnapshot(
             snapshot_id=f"snapshot_{fingerprint[:12]}",
             datasets=dataset_records,
@@ -157,16 +155,4 @@ class DataCatalog:
 
 
 def _frame_hash(frame: pd.DataFrame) -> str:
-    pandas_frame = frame.copy()
-    if "trade_date" in pandas_frame:
-        pandas_frame["trade_date"] = pandas_frame["trade_date"].astype(str)
-    if "listing_date" in pandas_frame:
-        pandas_frame["listing_date"] = pandas_frame["listing_date"].astype(str)
-    pandas_frame = (
-        pandas_frame.sort_index(axis=1)
-        .sort_values(list(pandas_frame.columns))
-        .reset_index(drop=True)
-    )
-    return hashlib.sha256(
-        pd.util.hash_pandas_object(pandas_frame, index=True).values.tobytes()
-    ).hexdigest()
+    return canonical_frame_sha256(frame)

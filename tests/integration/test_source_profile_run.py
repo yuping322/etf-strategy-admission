@@ -114,4 +114,6 @@ def test_source_profiles_run_through_parquet_catalog(tmp_path: Path) -> None:
         "etf_industry_rotation",
         "etf_premium_discount",
     }
-    assert set(decisions["admission_decision"]) == {"Watch"}
+    # C6 fail-closed: v1 config without v2 evaluation_rule_board yields DataBlocked
+    assert set(decisions["admission_decision"]) == {"DataBlocked"}
+    assert set(decisions["hard_block_codes"]) == {"empty_evaluation_rule_board"}

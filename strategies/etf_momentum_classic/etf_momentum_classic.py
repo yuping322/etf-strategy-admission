@@ -16,6 +16,16 @@ from etf_strategy_admission.strategy_api import (
 )
 
 
+def _top_deterministic(frame: pd.DataFrame, top_n: int) -> pd.DataFrame:
+    if frame.empty:
+        return frame
+    return (
+        frame.sort_values(["score_raw", "security_code"], ascending=[False, True])
+        .head(top_n)
+        .copy()
+    )
+
+
 def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     signal = request.runtime.signal_config
     if signal.get("implementation") == "jk2bt_classic_v1":
@@ -25,29 +35,17 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     universe = request.data.universe()
     prices = request.data.history(universe["security_code"].astype(str), fields=["close"])
     ranked = get_rank(prices, universe, lookback)
-    cash_w: float | None = None
     if not ranked.empty:
-        ranked = ranked[ranked["score_raw"] > 0].nlargest(top_n, "score_raw").copy()
-        cap = request.runtime.max_single_etf_weight
-        if not ranked.empty and cap is not None and 1.0 / len(ranked) > float(cap) + 1e-9:
-            ranked["target_weight"] = float(cap)
-            cash_w = max(0.0, 1.0 - float(cap) * len(ranked))
-    return make_target_portfolio(
-        request,
-        ranked,
-        observations=ranked,
-        rebalance_reason="signal",
-        cash_target_weight=cash_w,
-    )
+        ranked = _top_deterministic(ranked[ranked["score_raw"] > 0], top_n)
+    return make_target_portfolio(request, ranked, observations=ranked, rebalance_reason="signal")
 
 
 def generate_jk2bt_intent(request: StrategyRequest) -> IntentBuildResult:
-    """Reproduce the daily rank/entry rule from JK2BT script 81.
+    """Reproduce the daily rank/entry/exit rule from JK2BT script 81.
 
-    The original uses the current price against a three-session average around
-    the 21-session reference point.  This implementation uses the latest
-    available close because admission's primary execution is T+1 open; it does
-    not pretend to have an intraday quote.
+    Uses the latest available close against the ``reference_average_days``
+    window ending ``lookback_days`` sessions earlier, with entry/exit
+    hysteresis controlled by ``entry_threshold`` and ``exit_threshold``.
     """
     signal = request.runtime.signal_config
     lookback = int(signal.get("lookback_days", 21))
@@ -55,20 +53,75 @@ def generate_jk2bt_intent(request: StrategyRequest) -> IntentBuildResult:
     top_n = max(1, int(signal.get("top_n", 1)))
     entry_threshold = float(signal.get("entry_threshold", 0.001))
     exit_threshold = float(signal.get("exit_threshold", -0.001))
+    if exit_threshold > entry_threshold:
+        raise ValueError("exit_threshold must be <= entry_threshold")
     universe = request.data.universe()
     prices = request.data.history(universe["security_code"].astype(str), fields=["close"])
-    ranked = get_jk2bt_rank(prices, universe, lookback, reference_days)
-    if not ranked.empty:
-        ranked = ranked[ranked["score_raw"] > entry_threshold].nlargest(top_n, "score_raw")
-    warnings: tuple[str, ...] = ()
-    if ranked.empty:
-        warnings = (f"jk2bt_exit_threshold={exit_threshold}",)
+    ranked_all = get_jk2bt_rank(prices, universe, lookback, reference_days)
+    if ranked_all.empty:
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=ranked_all,
+            rebalance_reason="jk2bt_rank",
+            status="NO_SIGNAL",
+            reason_codes=("CLASSIC_HISTORY_INSUFFICIENT",),
+        )
+
+    entered = _top_deterministic(ranked_all[ranked_all["score_raw"] > entry_threshold], top_n)
+    if not entered.empty:
+        return make_target_portfolio(
+            request,
+            entered,
+            observations=ranked_all,
+            rebalance_reason="jk2bt_rank",
+        )
+
+    p_state = request.portfolio_state
+    held_codes = (
+        sorted(code for code, pos in p_state.positions.items() if pos.shares > 0)
+        if p_state is not None and p_state.positions
+        else []
+    )
+    if held_codes:
+        score_map = dict(
+            zip(
+                ranked_all["security_code"].astype(str),
+                ranked_all["score_raw"].astype(float),
+                strict=True,
+            )
+        )
+        still_above_exit = [
+            code for code in held_codes if code in score_map and score_map[code] > exit_threshold
+        ]
+        if len(still_above_exit) == len(held_codes):
+            return make_target_portfolio(
+                request,
+                pd.DataFrame(),
+                observations=ranked_all,
+                rebalance_reason="jk2bt_hysteresis_hold",
+                status="NO_REBALANCE",
+                reason_codes=("WITHIN_EXIT_HYSTERESIS_BAND",),
+            )
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=ranked_all,
+            rebalance_reason="jk2bt_exit_to_cash",
+            status="READY",
+            cash_target_weight=1.0,
+            reason_codes=("BELOW_EXIT_THRESHOLD",),
+            warnings=(f"jk2bt_exit_threshold={exit_threshold}",),
+        )
+
     return make_target_portfolio(
         request,
-        ranked,
-        observations=ranked,
+        pd.DataFrame(),
+        observations=ranked_all,
         rebalance_reason="jk2bt_rank",
-        warnings=warnings,
+        status="NO_SIGNAL",
+        reason_codes=("BELOW_ENTRY_THRESHOLD",),
+        warnings=(f"jk2bt_exit_threshold={exit_threshold}",),
     )
 
 
@@ -81,18 +134,24 @@ def get_jk2bt_rank(
     if lookback < 1 or reference_days < 1:
         raise ValueError("JK2BT lookback and reference_average_days must be positive")
     rows: list[dict[str, object]] = []
-    required = lookback + reference_days + 2
+    required = lookback + reference_days
     for _, meta in universe.iterrows():
         code = str(meta["security_code"])
-        values = (
-            prices.loc[prices["security_code"].astype(str).eq(code), "close"].dropna().astype(float)
-        )
-        if len(values) < required or float(values.iloc[-1]) <= 0:
+        sub = prices.loc[prices["security_code"].astype(str).eq(code)]
+        if "trade_date" in sub.columns:
+            sub = sub.sort_values("trade_date", kind="mergesort")
+        values = pd.to_numeric(sub["close"], errors="coerce").dropna().astype(float)
+        if len(values) < required:
             continue
-        reference = values.iloc[-(lookback + reference_days) : -lookback].mean()
+        arr = values.tail(required).to_numpy(dtype=float)
+        if (arr <= 0).any() or not np.all(np.isfinite(arr)):
+            continue
+        reference = float(np.mean(arr[:reference_days]))
         if not np.isfinite(reference) or reference <= 0:
             continue
-        score = float(values.iloc[-1] / reference - 1.0)
+        score = float(arr[-1] / reference - 1.0)
+        if not np.isfinite(score):
+            continue
         rows.append(
             {
                 "security_code": code,
@@ -100,22 +159,29 @@ def get_jk2bt_rank(
                 "tracking_index_id": meta["tracking_index_id"],
                 "clone_group_id": meta["clone_group_id"],
                 "score_raw": score,
-                "reference_price": float(reference),
+                "reference_price": reference,
             }
         )
     return pd.DataFrame(rows)
 
 
 def get_rank(prices: pd.DataFrame, universe: pd.DataFrame, lookback: int) -> pd.DataFrame:
+    if lookback < 2:
+        return pd.DataFrame()
     rows: list[dict[str, object]] = []
     for _, meta in universe.iterrows():
         code = str(meta["security_code"])
-        values = (
-            prices.loc[prices["security_code"].astype(str).eq(code), "close"]
-            .dropna()
-            .tail(lookback)
-        )
-        if len(values) < lookback or float(values.iloc[0]) <= 0:
+        sub = prices.loc[prices["security_code"].astype(str).eq(code)]
+        if "trade_date" in sub.columns:
+            sub = sub.sort_values("trade_date", kind="mergesort")
+        values = pd.to_numeric(sub["close"], errors="coerce").dropna().tail(lookback)
+        if len(values) < lookback:
+            continue
+        arr = values.to_numpy(dtype=float)
+        if (arr <= 0).any() or not np.all(np.isfinite(arr)):
+            continue
+        score = float(arr[-1] / arr[0] - 1.0)
+        if not np.isfinite(score):
             continue
         rows.append(
             {
@@ -123,7 +189,7 @@ def get_rank(prices: pd.DataFrame, universe: pd.DataFrame, lookback: int) -> pd.
                 "sleeve": meta["sleeve"],
                 "tracking_index_id": meta["tracking_index_id"],
                 "clone_group_id": meta["clone_group_id"],
-                "score_raw": float(values.iloc[-1] / values.iloc[0] - 1.0),
+                "score_raw": score,
             }
         )
     return pd.DataFrame(rows)

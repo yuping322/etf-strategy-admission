@@ -11,7 +11,35 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from .metrics import max_drawdown
 from .overfitting import trial_census
+
+
+def _parse_bool_series(values: pd.Series) -> pd.Series:
+    """Strictly parse booleans; NaN, 'false', '0', 'no', '' evaluate to False."""
+
+    def _one(value: Any) -> bool:
+        if pd.isna(value):
+            return False
+        if isinstance(value, (bool, np.bool_)):
+            return bool(value)
+        if isinstance(value, (int, np.integer, float, np.floating)):
+            return bool(value != 0)
+        text = str(value).strip().lower()
+        if text in {"true", "1", "yes", "y", "t"}:
+            return True
+        if text in {"false", "0", "no", "n", "f", "", "none", "nan", "null"}:
+            return False
+        return False
+
+    return pd.Series([_one(v) for v in values], index=values.index, dtype=bool)
+
+
+def _normalize_trade_date(values: pd.Series) -> pd.Series:
+    parsed = pd.to_datetime(values, errors="coerce")
+    if isinstance(parsed.dtype, pd.DatetimeTZDtype):
+        parsed = parsed.dt.tz_convert("Asia/Shanghai").dt.tz_localize(None)
+    return parsed.dt.normalize()
 
 
 def tracking_error_board(
@@ -50,7 +78,7 @@ def tracking_error_board(
         benchmark_columns.insert(1, code_column)
         join_on.insert(0, code_column)
     benchmark = benchmark_returns[benchmark_columns].copy()
-    benchmark[date_column] = pd.to_datetime(benchmark[date_column])
+    benchmark[date_column] = _normalize_trade_date(benchmark[date_column])
     rows: list[dict[str, Any]] = []
     not_applicable_codes = {str(code) for code in (not_applicable_codes or set())}
     for code, group in etf_returns.groupby(code_column):
@@ -66,7 +94,7 @@ def tracking_error_board(
             )
             continue
         frame = group[[date_column, return_column]].copy()
-        frame[date_column] = pd.to_datetime(frame[date_column])
+        frame[date_column] = _normalize_trade_date(frame[date_column])
         if code_column in benchmark.columns:
             frame[code_column] = str(code)
         joined = frame.merge(benchmark, on=join_on, how="inner")
@@ -113,7 +141,7 @@ def premium_discount_board(
     )
     reference_column = nav_column if nav_column in frame.columns else "iopv"
     required = {code_column, date_column, effective_close, reference_column}
-    if not required.issubset(frame.columns):
+    if frame.empty or not required.issubset(frame.columns):
         return pd.DataFrame(
             [
                 {
@@ -134,14 +162,33 @@ def premium_discount_board(
         - 1.0
     )
     rows: list[dict[str, Any]] = []
-    for code, group in data.groupby(code_column):
+    for code, group in data.groupby(code_column, dropna=False):
         reference_values = pd.to_numeric(group[reference_column], errors="coerce")
+        close_values = pd.to_numeric(group[effective_close], errors="coerce")
         values = group["premium_discount"].replace([np.inf, -np.inf], np.nan).dropna()
-        invalid_reference = reference_values.le(0).fillna(True).any()
+        invalid_reference = bool(reference_values.le(0).fillna(True).any())
+        invalid_close = bool(close_values.le(0).fillna(False).any())
+        missing_close = bool(close_values.isna().any())
         coverage = float(reference_values.gt(0).mean()) if len(reference_values) else 0.0
+        if invalid_reference or invalid_close:
+            evidence_status = "blocked"
+            anomaly_code = "INVALID_NAV_IOPV" if invalid_reference else "INVALID_CLOSE"
+            anomaly_count = int(invalid_reference) + int(invalid_close)
+        elif missing_close:
+            evidence_status = "data_missing"
+            anomaly_code = ""
+            anomaly_count = 0
+        elif len(values) < 2:
+            evidence_status = "insufficient_sample"
+            anomaly_code = ""
+            anomaly_count = 0
+        else:
+            evidence_status = "ok"
+            anomaly_code = ""
+            anomaly_count = 0
         rows.append(
             {
-                "security_code": str(code),
+                "security_code": "" if pd.isna(code) else str(code),
                 "mean_premium_discount": float(values.mean()) if not values.empty else np.nan,
                 "max_abs_premium_discount": (
                     float(values.abs().max()) if not values.empty else np.nan
@@ -149,11 +196,9 @@ def premium_discount_board(
                 "nav_iopv_coverage": coverage,
                 "observations": int(len(values)),
                 "reference_type": reference_column,
-                "evidence_status": "blocked"
-                if invalid_reference
-                else ("ok" if len(values) >= 2 else "insufficient_sample"),
-                "anomaly_code": "INVALID_NAV_IOPV" if invalid_reference else "",
-                "unresolved_anomaly_count": int(invalid_reference),
+                "evidence_status": evidence_status,
+                "anomaly_code": anomaly_code,
+                "unresolved_anomaly_count": anomaly_count,
             }
         )
     return pd.DataFrame(rows)
@@ -195,6 +240,8 @@ def product_quality_board(
         frame["product_type"] = "domestic_equity"
     if "cross_border" not in frame:
         frame["cross_border"] = False
+    else:
+        frame["cross_border"] = _parse_bool_series(frame["cross_border"])
     if "underlying_market_id" not in frame:
         frame["underlying_market_id"] = frame.get(
             "tracking_index_id", pd.Series("", index=frame.index)
@@ -214,20 +261,29 @@ def product_quality_board(
         ("stale_ratio", stale),
     ):
         if not source.empty and "security_code" in source and name in source:
+            src = source.copy()
+            src["security_code"] = src["security_code"].astype(str)
             extra: list[str] = []
             if name == "stale_ratio":
                 extra.extend(
                     column
                     for column in ("max_stale_days", "stale_threshold_status")
-                    if column in source
+                    if column in src
                 )
             frame = frame.merge(
-                source[["security_code", name, "evidence_status", *extra]].rename(
+                src[["security_code", name, "evidence_status", *extra]].rename(
                     columns={"evidence_status": f"{name}_evidence_status"}
                 ),
                 on="security_code",
                 how="left",
             )
+            frame[f"{name}_evidence_status"] = frame[f"{name}_evidence_status"].fillna(
+                "data_missing"
+            )
+            if "stale_threshold_status" in extra:
+                frame["stale_threshold_status"] = frame["stale_threshold_status"].fillna(
+                    "data_missing"
+                )
         else:
             frame[name] = float("nan")
             frame[f"{name}_evidence_status"] = "data_missing"
@@ -236,14 +292,16 @@ def product_quality_board(
     # reference feed from a healthy feed with no premium anomaly.
     if "nav_iopv_coverage" not in frame:
         if not premium.empty and "security_code" in premium and "nav_iopv_coverage" in premium:
+            prem_src = premium.copy()
+            prem_src["security_code"] = prem_src["security_code"].astype(str)
             frame = frame.merge(
-                premium[
+                prem_src[
                     [
                         "security_code",
                         "nav_iopv_coverage",
                         *(
                             ["unresolved_anomaly_count"]
-                            if "unresolved_anomaly_count" in premium
+                            if "unresolved_anomaly_count" in prem_src
                             else []
                         ),
                     ]
@@ -261,8 +319,10 @@ def product_quality_board(
     if "stale_threshold_status" not in frame:
         frame["stale_threshold_status"] = "data_missing"
     if not selected.empty and "security_code" in selected and "actual_weight" in selected:
+        sel = selected.copy()
+        sel["security_code"] = sel["security_code"].astype(str)
         weights = (
-            selected.groupby("security_code", dropna=False)["actual_weight"]
+            sel.groupby("security_code", dropna=False)["actual_weight"]
             .sum()
             .rename("selected_exposure")
         )
@@ -274,18 +334,21 @@ def product_quality_board(
     frame["strategy_version"] = strategy_version
     frame["reference_age"] = frame.get("reference_age", float("nan"))
     status_columns = [column for column in frame.columns if column.endswith("evidence_status")]
-    frame["evidence_status"] = frame[status_columns].apply(
-        lambda row: (
-            "blocked"
-            if row.astype(str).eq("blocked").any()
-            else (
-                "data_missing"
-                if row.astype(str).isin({"data_missing", "insufficient_sample"}).any()
-                else "ok"
-            )
-        ),
-        axis=1,
-    )
+
+    def _aggregate_status(row: pd.Series) -> str:
+        normalized = [
+            "data_missing"
+            if pd.isna(v) or not str(v).strip() or str(v).strip().lower() == "nan"
+            else str(v).strip()
+            for v in row
+        ]
+        if any(s == "blocked" for s in normalized):
+            return "blocked"
+        if any(s not in {"ok", "not_applicable"} for s in normalized):
+            return "data_missing"
+        return "ok"
+
+    frame["evidence_status"] = frame[status_columns].apply(_aggregate_status, axis=1)
     return frame[
         [
             "strategy_id",
@@ -344,7 +407,16 @@ def gate_counterfactual_board(
         )
     left = daily[["trade_date", "net_return"]].copy()
     right = always_on_daily[["trade_date", "net_return"]].copy()
-    joined = left.merge(right, on="trade_date", suffixes=("_gated", "_always_on"))
+    left["trade_date"] = _normalize_trade_date(left["trade_date"])
+    right["trade_date"] = _normalize_trade_date(right["trade_date"])
+    left = left.dropna(subset=["trade_date"])
+    right = right.dropna(subset=["trade_date"])
+    joined = left.merge(
+        right,
+        on="trade_date",
+        suffixes=("_gated", "_always_on"),
+        validate="one_to_one",
+    )
     if joined.empty:
         return pd.DataFrame(
             [
@@ -357,8 +429,8 @@ def gate_counterfactual_board(
         )
     gated_nav = (1.0 + joined["net_return_gated"].fillna(0.0)).cumprod()
     always_nav = (1.0 + joined["net_return_always_on"].fillna(0.0)).cumprod()
-    gate_dd = float((gated_nav / gated_nav.cummax() - 1.0).min())
-    always_dd = float((always_nav / always_nav.cummax() - 1.0).min())
+    gate_dd = max_drawdown(gated_nav)
+    always_dd = max_drawdown(always_nav)
     gate_sharpe = _annualized_sharpe(joined["net_return_gated"])
     always_sharpe = _annualized_sharpe(joined["net_return_always_on"])
     if intents is not None and "gate_state" in intents:
@@ -390,6 +462,18 @@ def gate_counterfactual_board(
         if not states.empty
         else 0
     )
+    always_terminal = float((1.0 + joined["net_return_always_on"].fillna(0.0)).prod())
+    gated_terminal = float((1.0 + joined["net_return_gated"].fillna(0.0)).prod())
+    always_ann = (
+        -1.0
+        if always_terminal <= 0.0
+        else float(always_terminal ** (252 / max(len(joined), 1)) - 1.0)
+    )
+    gated_ann = (
+        -1.0
+        if gated_terminal <= 0.0
+        else float(gated_terminal ** (252 / max(len(joined), 1)) - 1.0)
+    )
     return pd.DataFrame(
         [
             {
@@ -397,12 +481,7 @@ def gate_counterfactual_board(
                 "strategy_version": strategy_version,
                 "delta_sharpe": gate_sharpe - always_sharpe,
                 "delta_max_drawdown": gate_dd - always_dd,
-                "annual_return_sacrifice": float(
-                    (1.0 + joined["net_return_always_on"].fillna(0.0)).prod()
-                    ** (252 / max(len(joined), 1))
-                    - (1.0 + joined["net_return_gated"].fillna(0.0)).prod()
-                    ** (252 / max(len(joined), 1))
-                ),
+                "annual_return_sacrifice": float(always_ann - gated_ann),
                 "risk_off_days": risk_off,
                 "risk_off_episodes": episodes,
                 "risk_off_mean_exposure_multiplier": multiplier,
@@ -587,11 +666,8 @@ def cross_border_stale_board(
                 }
             ]
         )
-    cross_codes = set(
-        instruments.loc[instruments["cross_border"].fillna(False).astype(bool), code_column].astype(
-            str
-        )
-    )
+    cb_mask = _parse_bool_series(instruments["cross_border"])
+    cross_codes = set(instruments.loc[cb_mask, code_column].astype(str))
     if not cross_codes:
         return pd.DataFrame(
             [
@@ -619,9 +695,9 @@ def cross_border_stale_board(
             ]
         )
     frame = prices[prices[code_column].astype(str).isin(cross_codes)].copy()
-    frame[date_column] = pd.to_datetime(frame[date_column])
+    frame[date_column] = _normalize_trade_date(frame[date_column])
     calendar = underlying_calendar[[date_column, "market_open"]].copy()
-    calendar[date_column] = pd.to_datetime(calendar[date_column])
+    calendar[date_column] = _normalize_trade_date(calendar[date_column])
     frame = frame.merge(calendar, on=date_column, how="left", validate="many_to_one")
     if frame["market_open"].isna().any():
         status = "data_missing"
@@ -631,7 +707,8 @@ def cross_border_stale_board(
     for code, group in frame.groupby(code_column):
         closes = pd.to_numeric(group["close"], errors="coerce")
         unchanged = closes.diff().abs().fillna(0.0).le(1e-12)
-        stale = unchanged & group["market_open"].eq(False)
+        market_open = _parse_bool_series(group["market_open"])
+        stale = unchanged & (~market_open)
         stale_runs = stale.astype(int).groupby((~stale).cumsum()).sum()
         maximum_stale = int(stale_runs.max() or 0)
         rows.append(
@@ -721,9 +798,13 @@ def regime_review_board(
         return pd.DataFrame([{"regime": "", "observations": 0, "evidence_status": "data_missing"}])
     if "trade_date" not in daily or "trade_date" not in regime or regime_column not in regime:
         return pd.DataFrame([{"regime": "", "observations": 0, "evidence_status": "data_missing"}])
-    joined = daily[["trade_date", "net_return"]].merge(
-        regime[["trade_date", regime_column]], on="trade_date", how="inner"
-    )
+    left = daily[["trade_date", "net_return"]].copy()
+    right = regime[["trade_date", regime_column]].copy()
+    left["trade_date"] = _normalize_trade_date(left["trade_date"])
+    right["trade_date"] = _normalize_trade_date(right["trade_date"])
+    left = left.dropna(subset=["trade_date"])
+    right = right.dropna(subset=["trade_date"])
+    joined = left.merge(right, on="trade_date", how="inner", validate="many_to_one")
     if joined.empty:
         return pd.DataFrame([{"regime": "", "observations": 0, "evidence_status": "data_missing"}])
     return (
@@ -749,7 +830,8 @@ def trial_census_board(
     evidence = card.raw.get("evidence", {})
     status = str(evidence.get("trial_census_status", "missing"))
     trial_count = evidence.get("trial_count_total", 0)
-    explicit = trial_census(trial_matrix)
+    obs_count = len(observations) if observations is not None and not observations.empty else None
+    explicit = trial_census(trial_matrix, observations=obs_count)
     if trial_matrix is not None and not trial_matrix.empty:
         status = str(explicit["trial_census_status"])
         trial_count = int(explicit["trial_count_total"])

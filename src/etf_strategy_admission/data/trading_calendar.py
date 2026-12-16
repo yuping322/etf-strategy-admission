@@ -125,6 +125,8 @@ def calendar_coverage_bounds(
 
 def _normalize_ts(value: str | pd.Timestamp) -> pd.Timestamp:
     ts = pd.Timestamp(value)
+    if pd.isna(ts):
+        raise ValueError(f"invalid calendar timestamp: {value!r}")
     if ts.tzinfo is not None:
         ts = ts.tz_convert("Asia/Shanghai").tz_localize(None)
     return ts.normalize()
@@ -165,23 +167,31 @@ def sessions(
         parts.append(base_idx.normalize())
 
     if overrides is not None:
-        ov_start = max(start_ts, overrides.coverage_start)
-        ov_end = min(end_ts, overrides.coverage_end)
-        if ov_start <= ov_end:
-            weekdays = pd.bdate_range(ov_start, ov_end)
+        # Extrapolate weekdays via bdate_range strictly AFTER base_last so
+        # historical statutory holidays in exchange_calendars are never resurrected.
+        ext_start = max(start_ts, overrides.coverage_start, base_last + pd.Timedelta(days=1))
+        ext_end = min(end_ts, overrides.coverage_end)
+        if ext_start <= ext_end:
+            weekdays = pd.bdate_range(ext_start, ext_end)
             session_set = set(weekdays) - set(overrides.extra_holidays)
-            for extra in overrides.extra_sessions:
-                if ov_start <= extra <= ov_end:
-                    session_set.add(extra)
             if session_set:
                 parts.append(pd.DatetimeIndex(sorted(session_set)))
+
+        ov_start = max(start_ts, overrides.coverage_start)
+        ov_end = min(end_ts, overrides.coverage_end)
+        if ov_start <= ov_end and overrides.extra_sessions:
+            explicit_extra = [
+                extra for extra in overrides.extra_sessions if ov_start <= extra <= ov_end
+            ]
+            if explicit_extra:
+                parts.append(pd.DatetimeIndex(sorted(explicit_extra)))
 
     if not parts:
         return pd.DatetimeIndex([])
     combined = parts[0]
     for part in parts[1:]:
         combined = combined.union(part)
-    # Apply explicit extra_holidays even if overlapping base_last..coverage_end
+    # Apply explicit extra_holidays even if overlapping base_first..coverage_end
     if overrides is not None and overrides.extra_holidays:
         combined = combined.difference(pd.DatetimeIndex(sorted(overrides.extra_holidays)))
     return pd.DatetimeIndex(sorted(combined))
@@ -201,10 +211,26 @@ def session_on_or_before(
     value: pd.Timestamp,
     *,
     overrides_path: str | Path | None = None,
-) -> pd.Timestamp | None:
+) -> pd.Timestamp:
     ts = _normalize_ts(value)
-    candidates = sessions(ts - pd.Timedelta(days=14), ts, overrides_path=overrides_path)
-    return pd.Timestamp(candidates[-1]) if len(candidates) else None
+    first_covered, max_covered = calendar_coverage_bounds(overrides_path)
+    if ts < first_covered or ts > max_covered:
+        raise CalendarCoverageError(
+            f"requested XSHG session {ts.date()} is outside calendar coverage "
+            f"[{first_covered.date()}, {max_covered.date()}]"
+        )
+    candidates = sessions(
+        max(ts - pd.Timedelta(days=21), first_covered),
+        ts,
+        overrides_path=overrides_path,
+        strict_coverage=True,
+    )
+    if len(candidates) == 0:
+        raise CalendarCoverageError(
+            f"no XSHG session on or before {ts.date()} within calendar coverage "
+            f"[{first_covered.date()}, {max_covered.date()}]"
+        )
+    return pd.Timestamp(candidates[-1])
 
 
 def next_session(

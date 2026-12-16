@@ -22,7 +22,9 @@ INSTRUMENT_CATALOG="${ETF_ADMISSION_INSTRUMENT_CATALOG:-$RELEASE_ROOT/source/con
 STATE_ROOT="${ETF_ADMISSION_STATE_ROOT:-/Users/yuping/.etf-strategy-admission/state-v4}"
 REPORT_ROOT="${ETF_ADMISSION_REPORT_ROOT:-/Users/yuping/.etf-strategy-admission/reports}"
 ALERT_DIR="$STATE_ROOT/alerts"
+LOCK_FILE="$STATE_ROOT/daily-paper.flock"
 LOCK_DIR="$STATE_ROOT/daily-paper.lock"
+LOCK_MODE=""
 mkdir -p "$STATE_ROOT/logs" "$ALERT_DIR"
 
 alert() {
@@ -32,27 +34,43 @@ alert() {
     "$reason" "$code" "$(date -Iseconds)" > "$ALERT_DIR/$(date +%Y-%m-%dT%H%M%S)-daily-paper.json"
 }
 
-if ! mkdir "$LOCK_DIR" 2>/dev/null; then
-  if [ -f "$LOCK_DIR/pid" ]; then
-    owner="$(sed -n '1p' "$LOCK_DIR/pid")"
-    if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
-      echo "daily paper already running as pid $owner" >&2
-      exit 0
-    fi
-  fi
-  /bin/rm -f "$LOCK_DIR/pid" 2>/dev/null || true
-  rmdir "$LOCK_DIR" 2>/dev/null || true
-  if ! mkdir "$LOCK_DIR" 2>/dev/null; then
-    alert "stale_or_conflicting_lock" 2
-    exit 2
-  fi
-fi
-printf '%s\n' "$$" > "$LOCK_DIR/pid"
 cleanup_lock() {
-  /bin/rm -f "$LOCK_DIR/pid"
-  rmdir "$LOCK_DIR" 2>/dev/null || true
+  if [ "$LOCK_MODE" = "mkdir" ]; then
+    /bin/rm -f "$LOCK_DIR/pid"
+    rmdir "$LOCK_DIR" 2>/dev/null || true
+  elif [ "$LOCK_MODE" = "flock" ]; then
+    exec 9>&- 2>/dev/null || true
+  fi
 }
 trap cleanup_lock EXIT INT TERM
+
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$LOCK_FILE"
+  if ! flock -n 9; then
+    echo "daily paper already running (flock held: $LOCK_FILE)" >&2
+    exit 0
+  fi
+  LOCK_MODE="flock"
+  printf '%s\n' "$$" >&9
+else
+  if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+    if [ -f "$LOCK_DIR/pid" ]; then
+      owner="$(sed -n '1p' "$LOCK_DIR/pid" | tr -cd '0-9')"
+      if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
+        echo "daily paper already running as pid $owner" >&2
+        exit 0
+      fi
+      /bin/rm -f "$LOCK_DIR/pid" 2>/dev/null || true
+    fi
+    rmdir "$LOCK_DIR" 2>/dev/null || true
+    if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+      alert "stale_or_conflicting_lock" 2
+      exit 2
+    fi
+  fi
+  LOCK_MODE="mkdir"
+  printf '%s\n' "$$" > "$LOCK_DIR/pid"
+fi
 
 if [ ! -x "$PYTHON" ] || [ ! -x "$CLI" ] || [ ! -f "$CONFIG" ]; then
   alert "release_runtime_incomplete" 2

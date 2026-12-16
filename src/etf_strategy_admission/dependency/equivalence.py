@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
+
+from ..primitives import atomic_write_text, load_strict_json
 
 SCHEMA_VERSION = "etf_strategy_equivalence/1.0"
 
@@ -93,20 +94,15 @@ def write_equivalence_report(report: dict[str, Any], output: str | Path) -> Path
     """Write one immutable JSON-compatible comparison report."""
     destination = Path(output)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True)
+    payload = json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False)
     if destination.exists():
-        existing = json.loads(destination.read_text(encoding="utf-8"))
+        existing = load_strict_json(destination)
         if existing != report:
             raise ValueError(
                 f"equivalence report already exists with different content: {destination}"
             )
         return destination
-    temporary = destination.with_name(f".{destination.name}.writing")
-    temporary.write_text(payload, encoding="utf-8")
-    if destination.exists():
-        temporary.unlink(missing_ok=True)
-        raise FileExistsError(f"equivalence report was created concurrently: {destination}")
-    os.replace(temporary, destination)
+    atomic_write_text(destination, payload)
     return destination
 
 
@@ -121,7 +117,7 @@ def verify_equivalence_claim(
     path = Path(report_path)
     if not path.exists():
         raise FileNotFoundError(f"equivalence report not found: {path}")
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw = load_strict_json(path)
     required = {
         "schema_version": SCHEMA_VERSION,
         "strategy_id": strategy_id,

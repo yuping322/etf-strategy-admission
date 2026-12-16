@@ -12,6 +12,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import math
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ from .ai_judge import run_structured_judge
 from .artifacts import sha256_file, sha256_json, write_json
 from .data.bundle import verify_bundle_manifest
 from .data.source_adapters import load_source_config
+from .primitives import load_strict_json
 
 DATA_POLICY_SCHEMA = "data_technical_policy/1.0"
 EQUIVALENCE_SCHEMA = "equivalence_audit/2.0"
@@ -41,7 +43,7 @@ def _now() -> str:
 
 
 def _read_json(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    return load_strict_json(path)
 
 
 def _read_yaml(path: Path) -> dict[str, Any]:
@@ -280,6 +282,18 @@ def build_ai_audit(
         in {"populated", "complete", "ok"}
         else "BLOCK"
     )
+    if (
+        candidate_report.get("strategy_id")
+        and trial_census.get("strategy_id")
+        and candidate_report.get("strategy_id") != trial_census.get("strategy_id")
+    ):
+        checks["trial_census_strategy_id_mismatch"] = "BLOCK"
+    if (
+        candidate_report.get("strategy_version")
+        and trial_census.get("strategy_version")
+        and candidate_report.get("strategy_version") != trial_census.get("strategy_version")
+    ):
+        checks["trial_census_strategy_version_mismatch"] = "BLOCK"
     trial_matrix_sha256 = ""
     if trial_matrix is not None:
         trial_matrix_sha256, matrix_issues = _trial_matrix_receipt(trial_matrix, trial_census)
@@ -337,7 +351,19 @@ def build_ai_audit(
         technical_blocks=sorted(set(hard_blocks)),
     )
     hard_blocks.extend(str(item) for item in model.get("findings", []))
-    status = "PASS" if technical_status == "PASS" and model.get("decision") == "PASS" else "BLOCK"
+    raw_confidence = model.get("confidence", 0.0)
+    try:
+        confidence_value = (
+            float("nan") if isinstance(raw_confidence, bool) else float(raw_confidence)
+        )
+    except (TypeError, ValueError):
+        confidence_value = float("nan")
+    if not math.isfinite(confidence_value) or not 0.0 <= confidence_value <= 1.0:
+        confidence_value = 0.0
+        hard_blocks.append("ai_judge_confidence_invalid")
+        status = "BLOCK"
+    else:
+        status = "PASS" if technical_status == "PASS" and model.get("decision") == "PASS" else "BLOCK"
     attestation.update(
         {
             "engine": model.get("engine", ""),
@@ -358,7 +384,7 @@ def build_ai_audit(
         "checks": checks,
         "hard_blocks": sorted(set(hard_blocks)),
         "recommendation": "CONTINUE" if status == "PASS" else "BLOCK",
-        "confidence": float(model.get("confidence", 0.0)),
+        "confidence": confidence_value,
         "model_findings": list(model.get("findings", [])),
         "adapter_status": model.get("adapter_status", ""),
         "created_at": _now(),
@@ -384,15 +410,38 @@ def build_equivalence_audit(
     strategy_version: str,
     source_evidence_id: str,
 ) -> dict[str, Any]:
-    deterministic_status = candidate_report.get("status") == "PASS"
-    allowed = deterministic_status and ai_audit.get("audit_status") == "PASS"
+    candidate_sha = sha256_json(candidate_report)
+    hard_blocks: list[str] = []
+    if candidate_report.get("status") != "PASS":
+        hard_blocks.append("candidate_report_not_pass")
+    if ai_audit.get("audit_status") != "PASS":
+        hard_blocks.append("ai_audit_not_pass")
+    if (
+        candidate_report.get("strategy_id") is not None
+        and candidate_report.get("strategy_id") != strategy_id
+    ):
+        hard_blocks.append("candidate_strategy_id_mismatch")
+    if (
+        candidate_report.get("strategy_version") is not None
+        and candidate_report.get("strategy_version") != strategy_version
+    ):
+        hard_blocks.append("candidate_strategy_version_mismatch")
+    if (
+        candidate_report.get("source_evidence_id") is not None
+        and candidate_report.get("source_evidence_id") != source_evidence_id
+    ):
+        hard_blocks.append("candidate_source_evidence_mismatch")
+    ai_input_hashes = ai_audit.get("input_hashes")
+    if not isinstance(ai_input_hashes, dict) or ai_input_hashes.get("candidate_report") != candidate_sha:
+        hard_blocks.append("ai_audit_candidate_report_hash_mismatch")
+    allowed = not hard_blocks
     payload = {
         "schema_version": EQUIVALENCE_SCHEMA,
         "audit_id": "",
         "strategy_id": strategy_id,
         "strategy_version": strategy_version,
         "source_evidence_id": source_evidence_id,
-        "candidate_report_sha256": sha256_json(candidate_report),
+        "candidate_report_sha256": candidate_sha,
         "candidate_status": candidate_report.get("status", "BLOCK"),
         "decision": "verified" if allowed else "rejected",
         "equivalence_status": "verified" if allowed else "rejected",
@@ -408,7 +457,7 @@ def build_equivalence_audit(
         "ai_audit_status": ai_audit.get("audit_status", "BLOCK"),
         "human_review_required": False,
         "generation_mode": "automatic",
-        "hard_blocks": [] if allowed else ["candidate_or_ai_audit_failed"],
+        "hard_blocks": hard_blocks,
         "created_at": _now(),
     }
     identity = {
@@ -450,6 +499,18 @@ def build_automated_freeze(
         blocks.append("data_technical_policy_blocked")
     if equivalence.get("decision") != "verified":
         blocks.append("equivalence_audit_blocked")
+    if equivalence.get("strategy_id") != strategy_id:
+        blocks.append("equivalence_strategy_id_mismatch")
+    if equivalence.get("strategy_version") != strategy_version:
+        blocks.append("equivalence_strategy_version_mismatch")
+    if trial.get("strategy_id") and trial.get("strategy_id") != strategy_id:
+        blocks.append("trial_census_strategy_id_mismatch")
+    if trial.get("strategy_version") and trial.get("strategy_version") != strategy_version:
+        blocks.append("trial_census_strategy_version_mismatch")
+    if baseline.get("strategy_id") and baseline.get("strategy_id") != strategy_id:
+        blocks.append("baseline_strategy_id_mismatch")
+    if baseline.get("strategy_version") and baseline.get("strategy_version") != strategy_version:
+        blocks.append("baseline_strategy_version_mismatch")
     if trial.get("trial_census_status", trial.get("status")) not in {"populated", "complete", "ok"}:
         blocks.append("trial_census_incomplete")
     if trial_matrix is not None:
@@ -531,6 +592,10 @@ def build_automated_eligibility(
         blocks.append("equivalence_strategy_id_mismatch")
     if equivalence_raw.get("strategy_version") != strategy_version:
         blocks.append("equivalence_strategy_version_mismatch")
+    if trial_raw.get("strategy_id") and trial_raw.get("strategy_id") != strategy_id:
+        blocks.append("trial_census_strategy_id_mismatch")
+    if trial_raw.get("strategy_version") and trial_raw.get("strategy_version") != strategy_version:
+        blocks.append("trial_census_strategy_version_mismatch")
     if freeze_raw.get("technical_status") != "PASS":
         blocks.append("freeze_blocked")
     if policy_raw.get("technical_status") != "PASS":
@@ -539,6 +604,29 @@ def build_automated_eligibility(
         blocks.append("equivalence_blocked")
     if ai_raw.get("audit_status") != "PASS":
         blocks.append("ai_audit_blocked")
+    if (
+        not equivalence_raw.get("ai_audit_id")
+        or equivalence_raw.get("ai_audit_id") != ai_raw.get("audit_id")
+    ):
+        blocks.append("equivalence_ai_audit_id_mismatch")
+    ai_input_hashes = ai_raw.get("input_hashes")
+    if not isinstance(ai_input_hashes, dict):
+        blocks.append("ai_audit_input_hashes_missing")
+    else:
+        if ai_input_hashes.get("data_policy") != sha256_json(policy_raw):
+            blocks.append("ai_audit_data_policy_hash_mismatch")
+        if ai_input_hashes.get("trial_census") != sha256_json(trial_raw):
+            blocks.append("ai_audit_trial_census_hash_mismatch")
+        if ai_input_hashes.get("release_manifest") != sha256_json(release_raw):
+            blocks.append("ai_audit_release_manifest_hash_mismatch")
+        if ai_input_hashes.get("candidate_report") != equivalence_raw.get(
+            "candidate_report_sha256"
+        ):
+            blocks.append("ai_audit_candidate_report_hash_mismatch")
+        if trial_matrix is not None and ai_input_hashes.get("trial_matrix") != _file_sha256(
+            trial_matrix
+        ):
+            blocks.append("ai_audit_trial_matrix_hash_mismatch")
     if trial_raw.get("trial_census_status", trial_raw.get("status")) not in {
         "populated",
         "complete",
@@ -559,6 +647,17 @@ def build_automated_eligibility(
         blocks.append("freeze_trial_matrix_hash_mismatch")
     if freeze_raw.get("release_manifest_sha256") != _file_sha256(release_manifest):
         blocks.append("freeze_release_hash_mismatch")
+    try:
+        start_value = datetime.fromisoformat(valid_from.replace("Z", "+00:00"))
+        end_value = datetime.fromisoformat(valid_until.replace("Z", "+00:00"))
+        if start_value.tzinfo is None:
+            start_value = start_value.replace(tzinfo=timezone.utc)
+        if end_value.tzinfo is None:
+            end_value = end_value.replace(tzinfo=timezone.utc)
+        if start_value >= end_value:
+            blocks.append("invalid_validity_window")
+    except ValueError:
+        blocks.append("invalid_validity_window")
     payload = {
         "schema_version": ELIGIBILITY_SCHEMA,
         "eligibility_id": "",
@@ -709,6 +808,36 @@ def load_technical_evidence_set(path: Path) -> tuple[dict[str, Any], dict[str, P
         resolved[name] = artifact
     if evidence.get("status") != "PASS":
         raise ValueError(f"technical evidence set is blocked: {evidence.get('hard_blocks', [])}")
+    eligibility_raw = _read_json(resolved["eligibility"])
+    freeze_raw = _read_json(resolved["freeze"])
+    equiv_raw = _read_json(resolved["equivalence_audit"])
+    ai_raw = _read_json(resolved["ai_audit"])
+    candidate_raw = _read_json(resolved["candidate_report"])
+    policy_raw = _read_json(resolved["data_policy"])
+    trial_raw = _read_json(resolved["trial_census"])
+    release_raw = _read_json(resolved["release_manifest"])
+    ev_sid = evidence.get("strategy_id", "")
+    ev_ver = evidence.get("strategy_version", "")
+    for label, record in (
+        ("eligibility", eligibility_raw),
+        ("freeze", freeze_raw),
+        ("equivalence_audit", equiv_raw),
+    ):
+        if record.get("strategy_id") != ev_sid or record.get("strategy_version") != ev_ver:
+            raise ValueError(f"technical evidence cross-strategy identity mismatch: {label}")
+    ai_hashes = ai_raw.get("input_hashes")
+    if not isinstance(ai_hashes, dict):
+        raise ValueError("technical evidence ai_audit missing input_hashes")
+    expected_ai_hashes = {
+        "candidate_report": sha256_json(candidate_raw),
+        "data_policy": sha256_json(policy_raw),
+        "trial_census": sha256_json(trial_raw),
+        "release_manifest": sha256_json(release_raw),
+        "trial_matrix": _file_sha256(resolved["trial_matrix"]),
+    }
+    for key, expected_hash in expected_ai_hashes.items():
+        if ai_hashes.get(key) != expected_hash:
+            raise ValueError(f"technical evidence ai_audit input_hashes mismatch: {key}")
     return evidence, resolved
 
 

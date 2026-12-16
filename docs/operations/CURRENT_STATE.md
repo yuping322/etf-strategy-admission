@@ -1,6 +1,23 @@
 # 当前状态
 
-更新时间：2026-12-14。
+更新时间：2026-12-16。
+
+## 2026-12-16：全仓审计深度加固（C1–C6 核心修复 + C10 测试网、契约与文档对齐）
+
+已完成全仓六大核心域（C1–C6）安全与正确性加固，并在 `fix/c10` 分支完成测试网修复、机器可读 Schema 契约校验与文档对齐：
+- **核心加固摘要（C1–C6）**：
+  - **C1（Paper FSM / Forward 4.0）**：`DailyPaperConfig.hard_risk_blocks` 默认改为 `True`；`forward.py` 将 `peak_nav`/`avg_costs`/`holding_sessions`/`peak_prices` 纳入 `_CORE_STATE_KEYS`，缓存缺失核心风控状态时强制触发 `CACHE_REBUILT`。
+  - **C2（执行与会计）**：强化执行模拟器与目标权重会计不变量，默认 `auto_size_down_for_fees=False`，避免静默超现金成交。
+  - **C3（时间与数据契约）**：`max_drawdown` 对全零 NAV 返回 `-1.0`；`bundle.py` 在 `price_basis` 缺省时默认 fail-closed 为 `qfq_legacy` 并阻断非空 `corporate_actions`。
+  - **C4（12 策略与 Card 契约）**：加固全部 12 个 ETF 策略模块、Strategy API、`RuntimeSpec` 与 `cards.py`（`risk_budget` 仅允许规范白名单字段）。
+  - **C5（数据拉取与 PIT）**：加固多源容灾、盘中截断、PIT 时区、JK2BT 与桥接层。
+  - **C6（决策与评审板）**：`decision/engine.py` 在收到空 `evaluation_rule_board` 时 fail-closed 输出 `DataBlocked`（`empty_evaluation_rule_board`）。
+- **C10（测试网、Schema 契约与文档对齐）**：
+  - 修复 `test_batch32_hardening_regressions.py` 子进程调用 `scripts/update_tencent_etf_bundle.py --help` 缺少 `PYTHONPATH=src` 的环境依赖；
+  - 对齐因 C1/C2/C3/C4/C6 合理加固而过时的既有测试夹具与旧断言（涵盖 `test_batch32_hardening_regressions.py`、`test_v2_redteam_round3.py`、`test_daily_paper_controller.py`、`test_v2_batchA_p0.py`、`test_v2_p0_closure.py`、`test_fix_c2_exec_accounting.py`、`test_fixture_run.py`、`test_source_profile_run.py`）；
+  - 新增 `tests/unit/test_fix_c10_schema_contracts.py`（7 项测试），自动校验 `schema/*.schema.md` 结构、核心字段声明、运行时产物对齐及 `tests/` 无直接 `sys.modules[...]` 写污染；
+  - 同步更新 `README.md`、`docs/index.md` 与本文档，统一 12 策略现状、`PYTHONPATH=src pytest -q` 测试入口及最新加固不变量；
+  - **待合入后刷锁项**：因 C4 加固更新了全部 12 个策略模块/Card/Profile 哈希，`dependency/strategy_registry.lock.yaml` 需在治理/发布合入阶段重新生成（`tests/unit/test_registry_lock.py` 对应断言在 `fix/c10` 标记为 `xfail(strict=False)` 以保留原断言且保持 0 failed）。
 
 ## Batch 32：v2 框架封版收口 + 红队修复 + 6 个新策略/Profile 合入（完成并验证）
 

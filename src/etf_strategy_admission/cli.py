@@ -8,6 +8,7 @@ import os
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -26,7 +27,7 @@ from .automated_governance import (
     persist_data_technical_policy,
     persist_equivalence_audit,
 )
-from .config import load_config
+from .config import load_config, normalize_daily_config_paths
 from .daily_paper import load_daily_config, run_daily_paper
 from .daily_report import render_daily_report
 from .data.analysis_v2_provider import AnalysisV2ETFProvider
@@ -43,7 +44,11 @@ from .dependency.source_evidence import verify_source_evidence
 from .dependency.wheel_lock import verify_wheel_lock
 from .dependency.wheel_lock import write_wheel_lock as write_strategy_wheel_lock
 from .evaluation import build_evaluation_freeze, persist_evaluation_freeze
-from .forward import load_forward_daily_pnl, rebuild_forward_state
+from .forward import (
+    ForwardStateCorruptionError,
+    load_forward_daily_pnl,
+    rebuild_forward_state,
+)
 from .governance import (
     build_data_governance_policy,
     build_equivalence_approval,
@@ -519,6 +524,53 @@ def _bind_calendar_overrides(project_root: Path | None) -> None:
         os.environ["ETF_XSHG_CALENDAR_OVERRIDES"] = str(candidate)
 
 
+_DAILY_BLOCKED_STATUSES = frozenset(
+    {
+        "FAILED",
+        "DATA_BLOCKED",
+        "BLOCKED_DATA",
+        "BLOCKED_ACCOUNTING",
+        "BLOCKED_SIGNAL",
+        "BLOCKED_SUBSTRATEGY",
+        "REJECTED",
+        "REJECTED_RISK_LIMIT",
+        "BLOCK",
+    }
+)
+
+
+def _daily_paper_exit_code(daily_manifest: dict[str, Any]) -> int:
+    status = str(daily_manifest.get("status", "")).upper()
+    if status not in {"PASS", "NO_NEW_SESSION"}:
+        return 1
+    strategies = daily_manifest.get("strategies")
+    if isinstance(strategies, list) and strategies:
+        strat_statuses = [str(row.get("status", "")).upper() for row in strategies]
+        if all(st in _DAILY_BLOCKED_STATUSES for st in strat_statuses):
+            return 1
+    portfolio = daily_manifest.get("portfolio")
+    if isinstance(portfolio, dict) and portfolio:
+        p_status = str(portfolio.get("status", "")).upper()
+        if p_status in _DAILY_BLOCKED_STATUSES:
+            return 1
+    return 0
+
+
+def _resolve_baseline_run(path: Path) -> Path:
+    """Resolve --baseline-run whether given a manifest file or a run directory."""
+    if path.is_file():
+        return path
+    if path.is_dir():
+        for candidate_name in ("manifest.json", "run_manifest.json", "baseline.json"):
+            candidate = path / candidate_name
+            if candidate.is_file():
+                return candidate
+        raise FileNotFoundError(
+            f"baseline run directory contains no manifest.json / run_manifest.json: {path}"
+        )
+    return path
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     _bind_calendar_overrides(getattr(args, "project_root", None))
@@ -544,6 +596,11 @@ def main(argv: list[str] | None = None) -> int:
                 min_sessions=args.min_sessions,
             )
             print(run_path)
+            result_path = run_path / "result.json"
+            if result_path.is_file():
+                result_payload = json.loads(result_path.read_text(encoding="utf-8"))
+                if result_payload.get("recommendation") in {"Kill", "Degrade"}:
+                    return 1
             return 0
         periodic_result = review_strategy_periodically(
             daily,
@@ -556,7 +613,7 @@ def main(argv: list[str] | None = None) -> int:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             periodic_result.board.to_csv(args.output, index=False)
         print(periodic_result.board.to_json(orient="records"))
-        return 0
+        return 0 if periodic_result.recommendation not in {"Kill", "Degrade"} else 1
     if args.command == "paper-session":
         session = write_t_session(
             args.book_root,
@@ -582,8 +639,9 @@ def main(argv: list[str] | None = None) -> int:
         print(session)
         return 0
     if args.command == "paper-replay":
-        print(json.dumps(replay_paper_book(args.book_root), indent=2, sort_keys=True))
-        return 0
+        replay_receipt = replay_paper_book(args.book_root)
+        print(json.dumps(replay_receipt, indent=2, sort_keys=True))
+        return 0 if replay_receipt.get("status") == "PASS" else 1
     if args.command == "daily-paper-report":
         print(render_daily_report(args.job_manifest, args.report_dir))
         return 0
@@ -610,7 +668,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     if args.command == "daily-paper-run":
-        daily_config = load_daily_config(args.config)
+        daily_config = normalize_daily_config_paths(load_daily_config(args.config), args.config)
         if args.evidence_set:
             daily_config = replace(daily_config, evidence_set_id=args.evidence_set)
         project_root = args.project_root.resolve()
@@ -648,6 +706,7 @@ def main(argv: list[str] | None = None) -> int:
             data_bundle_root=args.parquet_root or configured_bundle_root,
             technical_evidence_set=args.technical_evidence_set,
             strategy_filter=tuple(args.strategy) if args.strategy else None,
+            portfolio_policy=args.portfolio_policy,
         )
         job_manifest = (
             (args.state_dir or daily_config.state_dir)
@@ -660,7 +719,7 @@ def main(argv: list[str] | None = None) -> int:
         if job_manifest is not None and job_manifest.exists():
             render_daily_report(job_manifest, args.report_dir or daily_config.report_dir)
         print(json.dumps(daily_manifest, indent=2, sort_keys=True, ensure_ascii=False, default=str))
-        return 0 if daily_manifest.get("status") in {"PASS", "PARTIAL", "NO_NEW_SESSION"} else 1
+        return _daily_paper_exit_code(daily_manifest)
     if args.command == "lifecycle-approve":
         record = create_approval(
             strategy_id=args.strategy_id,
@@ -687,7 +746,9 @@ def main(argv: list[str] | None = None) -> int:
         print(persist_lockbox(lockbox_record, args.root))
         return 0
     if args.command == "evaluation-freeze":
-        period_spec = json.loads(args.period_spec.read_text(encoding="utf-8"))
+        period_spec = yaml.safe_load(args.period_spec.read_text(encoding="utf-8"))
+        if not isinstance(period_spec, dict):
+            raise ValueError("period_spec must be a mapping")
         evaluation_record = build_evaluation_freeze(
             run_id=args.run_id,
             strategy_id=args.strategy_id,
@@ -842,7 +903,7 @@ def main(argv: list[str] | None = None) -> int:
             equivalence_approval=args.equivalence_approval,
             trial_census=args.trial_census,
             data_policy=args.data_policy,
-            baseline_run=args.baseline_run,
+            baseline_run=_resolve_baseline_run(args.baseline_run),
             observed_through=args.observed_through,
             forward_start_after=args.forward_start_after,
             execution_policy_id=args.execution_policy_id,
@@ -866,7 +927,7 @@ def main(argv: list[str] | None = None) -> int:
             evidence_class=args.evidence_class,
         )
         print(persist_forward_eligibility(eligibility_record, args.output_root))
-        return 0 if eligibility_record.allowed else 1
+        return 0 if eligibility_record.allowed is True else 1
     if args.command == "golden-forward-prepare":
         output_root = args.output_root.resolve()
         output_root.mkdir(parents=True, exist_ok=True)
@@ -917,7 +978,7 @@ def main(argv: list[str] | None = None) -> int:
             equivalence_audit=equivalence_path,
             trial_census=args.trial_census,
             trial_matrix=trial_matrix,
-            baseline_run=args.baseline_run,
+            baseline_run=_resolve_baseline_run(args.baseline_run),
             release_manifest=args.release_manifest,
             observed_through=args.observed_through,
             forward_start_after=args.forward_start_after,
@@ -954,7 +1015,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             json.dumps(
                 {
-                    "status": "PASS" if eligibility.get("allowed") else "BLOCK",
+                    "status": "PASS" if eligibility.get("allowed") is True else "BLOCK",
                     "data_policy": str(data_policy_path),
                     "ai_audit": str(ai_audit_path),
                     "equivalence_audit": str(equivalence_path),
@@ -967,9 +1028,64 @@ def main(argv: list[str] | None = None) -> int:
                 sort_keys=True,
             )
         )
-        return 0 if eligibility.get("allowed") else 1
+        return 0 if eligibility.get("allowed") is True else 1
     if args.command == "forward-book-replay":
-        state = rebuild_forward_state(args.book_root, args.strategy_id, args.capital_base)
+        strategy_id = str(args.strategy_id)
+        if (
+            not strategy_id
+            or "/" in strategy_id
+            or "\\" in strategy_id
+            or ".." in strategy_id
+            or strategy_id in {".", ".."}
+        ):
+            print(
+                json.dumps(
+                    {
+                        "status": "BLOCK",
+                        "reason": "invalid_strategy_id",
+                        "strategy_id": strategy_id,
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
+            return 1
+        book_root = args.book_root
+        strategy_root = book_root / f"strategy_id={strategy_id}"
+        if (
+            not book_root.is_dir()
+            or not strategy_root.is_dir()
+            or not any(strategy_root.glob("trade_date=*/plan_manifest.json"))
+        ):
+            print(
+                json.dumps(
+                    {
+                        "status": "BLOCK",
+                        "reason": "empty_forward_book",
+                        "book_root": str(book_root),
+                        "strategy_id": strategy_id,
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
+            return 1
+        try:
+            state = rebuild_forward_state(book_root, strategy_id, args.capital_base)
+        except ForwardStateCorruptionError as exc:
+            print(
+                json.dumps(
+                    {
+                        "status": "BLOCK",
+                        "reason": "forward_state_corruption",
+                        "error": str(exc),
+                        "strategy_id": strategy_id,
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
+            return 1
         print(
             json.dumps({"status": "PASS", **state.__dict__}, indent=2, sort_keys=True, default=str)
         )
@@ -1018,7 +1134,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             if (
                 id_mismatch
-                or not bool(eligibility.get("allowed"))
+                or eligibility.get("allowed") is not True
                 or eligibility.get("evidence_class") != "automated"
             ):
                 raise SystemExit("technical evidence set is not eligible for this personal review")

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import shutil
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -28,7 +30,6 @@ from .data.contracts import (
     validate_price_panel,
 )
 from .data.requirements import load_data_requirements
-from .data.universe import build_membership, load_universe_definition
 from .data.views import StrategyDataView
 from .decision import build_decision_table
 from .dependency.equivalence import verify_equivalence_claim
@@ -86,6 +87,10 @@ def evaluate_config(
     output_root = config.output_root
     if not output_root.is_absolute():
         output_root = project_root / output_root
+    resolved_root = output_root.resolve()
+    resolved_final = (resolved_root / config.run_id).resolve()
+    if not resolved_final.is_relative_to(resolved_root) or resolved_final == resolved_root:
+        raise ValueError(f"run_id escapes output_root: {config.run_id}")
     staging, final = prepare_run(output_root, config.run_id)
     config_hash = sha256_json(asdict(config))
     try:
@@ -131,6 +136,9 @@ def evaluate_config(
         prices = data_frames["etf_market_daily"]
         validate_instrument_master(instruments, version="2.0" if rules is not None else "1.0")
         validate_price_panel(prices)
+        prices = prices.copy()
+        prices["trade_date"] = pd.to_datetime(prices["trade_date"])
+        data_frames["etf_market_daily"] = prices
         snapshot = catalog.freeze(config.start, config.end, frames=data_frames)
         write_json(staging / "data_snapshot.json", asdict(snapshot))
         write_json(staging / "config_snapshot.json", asdict(config))
@@ -363,26 +371,6 @@ def evaluate_config(
                     },
                 )
 
-            uni_id: str | None = None
-            uni_frame: pd.DataFrame | None = None
-            if profile is not None and config.universe_memberships_path is not None:
-                raw_uni = str(profile.raw.get("universe", "")).strip()
-                if raw_uni and config.universe_memberships_path.is_file():
-                    try:
-                        defn = load_universe_definition(config.universe_memberships_path, raw_uni)
-                        uni_frame = build_membership(
-                            instruments,
-                            universe_id=raw_uni,
-                            tradable_codes=defn["tradable_codes"],
-                            signal_only_codes=defn["signal_only_codes"],
-                            source_evidence_id=defn["source_evidence_id"],
-                            effective_from=defn["effective_from"],
-                        )
-                        uni_id = raw_uni
-                    except (KeyError, ValueError):
-                        uni_id = None
-                        uni_frame = None
-
             primary_board: pd.DataFrame | None = None
             primary_execution_board: pd.DataFrame | None = None
             primary_scenario_daily: pd.DataFrame | None = None
@@ -400,6 +388,7 @@ def evaluate_config(
                     runtime=runtime,
                     strategy=registered.strategy,
                     strategy_family=card.family,
+                    contract_profile_id=contract.profile_id,
                     provider=provider,
                     instruments=instruments,
                     prices=prices,
@@ -411,8 +400,6 @@ def evaluate_config(
                     scenario=scenario,
                     benchmark=benchmark,
                     rejection_path=scenario_dir / "intent_rejections.parquet",
-                    universe_id=uni_id,
-                    universe_frame=uni_frame,
                 )
                 if not result.holdings.empty:
                     result.holdings = result.holdings.merge(
@@ -693,20 +680,16 @@ def evaluate_config(
             }
             manifest["instrument_master_schema"] = "etf_instrument_master/2.0"
         manifest["decisions"] = decisions
-        write_json(staging / "manifest.json", manifest)
         write_json(
             staging / "run_status.json",
             {"run_id": config.run_id, "status": "COMPLETE", "errors": []},
         )
+        manifest["artifacts"] = artifact_hashes(staging)
+        write_json(staging / "manifest.json", manifest)
         publish_run(staging, final)
-        manifest["artifacts"] = artifact_hashes(final)
-        write_json(final / "manifest.json", manifest)
         return final
-    except Exception as exc:
-        write_json(
-            staging / "run_status.json",
-            {"run_id": config.run_id, "status": "FAILED", "errors": [str(exc)]},
-        )
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
         raise
 
 
@@ -737,12 +720,40 @@ class _ScenarioResult:
         self.blocked_reason_codes = blocked_reason_codes
 
 
+def _parse_known_at_utc(series: pd.Series) -> pd.Series:
+    """Parse possibly mixed naive/tz-aware known_at values, localizing naive to Asia/Shanghai before UTC."""
+    if series.empty:
+        return pd.Series(dtype="datetime64[ns, UTC]", index=series.index)
+    if pd.api.types.is_datetime64_any_dtype(series):
+        if series.dt.tz is None:
+            return series.dt.tz_localize("Asia/Shanghai").dt.tz_convert("UTC")
+        return series.dt.tz_convert("UTC")
+    parsed = pd.to_datetime(series, errors="coerce")
+    if not parsed.isna().any() and pd.api.types.is_datetime64_any_dtype(parsed):
+        if parsed.dt.tz is None:
+            return parsed.dt.tz_localize("Asia/Shanghai").dt.tz_convert("UTC")
+        return parsed.dt.tz_convert("UTC")
+
+    def _one(val: object) -> pd.Timestamp:
+        if val is None or pd.isna(val):
+            return pd.NaT
+        ts = pd.Timestamp(val)
+        if pd.isna(ts):
+            return pd.NaT
+        if ts.tzinfo is None:
+            return ts.tz_localize("Asia/Shanghai").tz_convert("UTC")
+        return ts.tz_convert("UTC")
+
+    return pd.Series([_one(v) for v in series], index=series.index, dtype="datetime64[ns, UTC]")
+
+
 def _run_strategy_scenario(
     *,
     allocation: StrategyAllocation,
     runtime: RuntimeSpec,
     strategy: object,
     strategy_family: str = "",
+    contract_profile_id: str = "",
     provider: ETFDataProvider,
     instruments: pd.DataFrame,
     prices: pd.DataFrame,
@@ -754,11 +765,12 @@ def _run_strategy_scenario(
     scenario: ExecutionScenario,
     benchmark: dict[str, object],
     rejection_path: Path | None = None,
-    universe_id: str | None = None,
-    universe_frame: pd.DataFrame | None = None,
 ) -> _ScenarioResult:
+    prices = prices.copy()
+    prices["trade_date"] = pd.to_datetime(prices["trade_date"])
     account = TargetWeightAccount(capital_base=1_000_000.0)
     intent_frames: list[pd.DataFrame] = []
+    rejected_frames: list[pd.DataFrame] = []
     execution_frames: list[pd.DataFrame] = []
     rebalance_rows: list[dict[str, object]] = []
     risk_boards: list[pd.DataFrame] = []
@@ -778,7 +790,9 @@ def _run_strategy_scenario(
         if explicit_price_mode in {"raw", "hfq"}
         else (
             "raw"
-            if strategy_family == "relative_value" or runtime.strategy_id == "etf_premium_discount"
+            if contract_profile_id == "relative_value"
+            or strategy_family == "relative_value"
+            or runtime.strategy_id == "etf_premium_discount"
             else "hfq"
         )
     )
@@ -796,46 +810,6 @@ def _run_strategy_scenario(
             snapshot_id=snapshot_id,
             known_cutoff=known_cutoffs[pd.Timestamp(as_of).normalize()],
         )
-        bounded_prices = prices[prices["trade_date"].le(pd.Timestamp(context.as_of_date))]
-        bounded_frames: dict[str, pd.DataFrame] = {}
-        cutoff_ts = pd.Timestamp(context.known_cutoff)
-        cutoff_utc = (
-            cutoff_ts.tz_localize("Asia/Shanghai").tz_convert("UTC")
-            if cutoff_ts.tzinfo is None
-            else cutoff_ts.tz_convert("UTC")
-        )
-        as_of_ts = pd.Timestamp(context.as_of_date)
-        for name, frame in data_frames.items():
-            current = frame.copy()
-            if "trade_date" in current.columns:
-                current["trade_date"] = pd.to_datetime(current["trade_date"])
-                current = current.loc[current["trade_date"].le(as_of_ts)]
-            elif "ex_date" in current.columns:
-                ex_dt = pd.to_datetime(current["ex_date"], errors="coerce")
-                current = current.loc[ex_dt.le(as_of_ts)]
-                if "known_at" in current.columns and not current.empty:
-                    pk = pd.to_datetime(current["known_at"], errors="coerce")
-                    if pk.isna().any():
-                        pk = pd.to_datetime(current["known_at"], errors="coerce", utc=True)
-                    known_utc = (
-                        pk.dt.tz_localize("Asia/Shanghai").dt.tz_convert("UTC")
-                        if pk.dt.tz is None
-                        else pk.dt.tz_convert("UTC")
-                    )
-                    current = current.loc[known_utc.le(cutoff_utc)]
-            bounded_frames[name] = current
-        if universe_frame is not None:
-            bounded_frames["universe_membership"] = universe_frame
-        data_view = StrategyDataView(
-            bounded_prices,
-            instruments,
-            pd.Timestamp(context.as_of_date),
-            pd.Timestamp(context.known_cutoff),
-            _dataset_frames=bounded_frames,
-            _allowed_fields=allowed_fields,
-            universe_id=universe_id,
-            price_mode=view_price_mode,
-        )
         scheduled = _should_rebalance(
             runtime,
             pd.Timestamp(as_of),
@@ -843,9 +817,39 @@ def _run_strategy_scenario(
             calendar=calendar,
         )
         if scheduled:
+            as_of_ts = pd.Timestamp(context.as_of_date)
+            bounded_prices = prices[prices["trade_date"].le(as_of_ts)]
+            bounded_frames: dict[str, pd.DataFrame] = {}
+            cutoff_ts = pd.Timestamp(context.known_cutoff)
+            cutoff_utc = (
+                cutoff_ts.tz_localize("Asia/Shanghai").tz_convert("UTC")
+                if cutoff_ts.tzinfo is None
+                else cutoff_ts.tz_convert("UTC")
+            )
+            for name, frame in data_frames.items():
+                current = frame.copy()
+                if "trade_date" in current.columns:
+                    current["trade_date"] = pd.to_datetime(current["trade_date"])
+                    current = current.loc[current["trade_date"].le(as_of_ts)]
+                elif "ex_date" in current.columns:
+                    ex_dt = pd.to_datetime(current["ex_date"], errors="coerce")
+                    current = current.loc[ex_dt.le(as_of_ts)]
+                    if "known_at" in current.columns and not current.empty:
+                        known_utc = _parse_known_at_utc(current["known_at"])
+                        current = current.loc[known_utc.le(cutoff_utc)]
+                bounded_frames[name] = current
+            data_view = StrategyDataView(
+                bounded_prices,
+                instruments,
+                as_of_ts,
+                pd.Timestamp(context.known_cutoff),
+                _dataset_frames=bounded_frames,
+                _allowed_fields=allowed_fields,
+                price_mode=view_price_mode,
+            )
             last_scheduled_rebalance = pd.Timestamp(as_of)
             as_of_close_map = (
-                bounded_prices[bounded_prices["trade_date"].eq(pd.Timestamp(context.as_of_date))]
+                bounded_prices[bounded_prices["trade_date"].eq(as_of_ts)]
                 .set_index("security_code")["close"]
                 .to_dict()
             )
@@ -908,10 +912,14 @@ def _run_strategy_scenario(
                 previous_intents=previous_intents,
                 hard_risk_blocks=config.decision_rule_set == "etf_decision_rules/2.0",
             )
-        if not validation.rejected.empty:
+        intent_rejected_today = not validation.rejected.empty
+        if intent_rejected_today:
+            rejected_frames.append(validation.rejected.copy())
             if rejection_path is not None:
                 rejection_path.parent.mkdir(parents=True, exist_ok=True)
-                validation.rejected.to_parquet(rejection_path, index=False)
+                pd.concat(rejected_frames, ignore_index=True).to_parquet(
+                    rejection_path, index=False
+                )
             if config.decision_rule_set != "etf_decision_rules/2.0":
                 raise ValueError(
                     "intent validation rejected rows for "
@@ -929,7 +937,7 @@ def _run_strategy_scenario(
                 reason_codes=validation.reason_codes,
                 risk_board=validation.risk_board,
             )
-            current_target = {}
+            # Rules v2 rejection: HOLD existing target/positions; never clear to empty target.
         intent_frames.append(validation.valid)
         if not validation.valid.empty:
             non_empty_prev = [f for f in (previous_intents, validation.valid) if not f.empty]
@@ -938,7 +946,12 @@ def _run_strategy_scenario(
                 if non_empty_prev
                 else empty_intent_frame()
             )
-        if result is not None and result.status == "READY" and validation.valid.empty:
+        if (
+            result is not None
+            and result.status == "READY"
+            and validation.valid.empty
+            and not intent_rejected_today
+        ):
             # An empty READY snapshot is an explicit clear-all instruction.
             current_target = {}
             current_intent_id = f"{runtime.strategy_id}_{context.as_of_date.isoformat()}"
@@ -966,26 +979,50 @@ def _run_strategy_scenario(
             if ca_frame is not None and not ca_frame.empty:
                 ex_dates = pd.to_datetime(ca_frame["ex_date"]).dt.normalize()
                 day_ca = ca_frame.loc[ex_dates.eq(pd.Timestamp(effective).normalize())]
-                for ca_row in day_ca.itertuples():
+                ca_priority = {"cash_dividend": 0, "split": 1, "reverse_split": 1}
+                ca_rows = sorted(
+                    day_ca.itertuples(),
+                    key=lambda r: ca_priority.get(
+                        str(getattr(r, "action_type", "")).strip().lower(), 2
+                    ),
+                )
+                for ca_row in ca_rows:
                     ca_code = str(getattr(ca_row, "security_code", getattr(ca_row, "code", "")))
                     if ca_code not in current_close or pd.isna(current_close[ca_code]):
                         continue
                     base_px = float(current_close[ca_code])
-                    if not (base_px > 0 and base_px == base_px and base_px != float("inf")):
+                    if not (base_px > 0 and math.isfinite(base_px)):
                         continue
                     atype = str(getattr(ca_row, "action_type", "")).strip().lower()
                     if atype == "cash_dividend":
                         div_ps = float(getattr(ca_row, "cash_per_share", 0.0) or 0.0)
-                        if div_ps == div_ps and div_ps > 0:
+                        if math.isfinite(div_ps) and div_ps > 0:
                             current_close[ca_code] = max(1e-6, base_px - div_ps)
                     elif atype in {"split", "reverse_split"}:
                         ratio = float(getattr(ca_row, "split_ratio", 1.0) or 1.0)
-                        if ratio == ratio and ratio > 0:
+                        if math.isfinite(ratio) and ratio > 0:
                             current_close[ca_code] = base_px / ratio
-        should_execute = scheduled and result is not None and result.status == "READY"
+        account.apply_delistings(pd.Timestamp(effective), instruments, current_close)
+        should_execute = (
+            scheduled
+            and result is not None
+            and result.status == "READY"
+            and not intent_rejected_today
+        )
         if should_execute:
+            if scenario.execution_model == "next_open":
+                next_open_prices = {
+                    str(r.security_code): float(r.open)
+                    for r in next_bars.itertuples(index=False)
+                    if pd.notna(getattr(r, "open", None))
+                    and math.isfinite(float(getattr(r, "open")))
+                    and float(getattr(r, "open")) > 0
+                }
+                exec_valuation_prices = {**current_close, **next_open_prices}
+            else:
+                exec_valuation_prices = current_close
             current_nav = float(account.cash or 0.0) + sum(
-                shares * account.effective_price(code, current_close)
+                shares * account.effective_price(code, exec_valuation_prices)
                 for code, shares in account.holdings.items()
             )
             execution = execute_rebalance(
@@ -994,7 +1031,7 @@ def _run_strategy_scenario(
                 strategy_version=runtime.strategy_version,
                 intent_id=intent_id,
                 trade_date=pd.Timestamp(effective),
-                current_prices=current_close,
+                current_prices=exec_valuation_prices,
                 execution_bars=next_bars,
                 target_weights=target,
                 current_holdings=account.holdings,
@@ -1062,11 +1099,18 @@ def _run_strategy_scenario(
         daily["capital_allocated"] = account.capital_base
         daily["capital_matched_excess"] = daily["full_benchmark_excess"]
         daily["target_tracking_error"] = daily["actual_target_drift"]
-    assert_accounting_invariants(daily)
+    assert_accounting_invariants(
+        daily,
+        cash_ledger=account.cash_frame(),
+        holdings=account.holdings_frame(),
+    )
     execution_frame = (
         pd.concat([f for f in execution_frames if not f.empty], ignore_index=True)
         if any(not f.empty for f in execution_frames)
         else pd.DataFrame()
+    )
+    rejected_frame = (
+        pd.concat(rejected_frames, ignore_index=True) if rejected_frames else pd.DataFrame()
     )
     return _ScenarioResult(
         intents=(
@@ -1079,7 +1123,7 @@ def _run_strategy_scenario(
         holdings=account.holdings_frame(),
         cash=account.cash_frame(),
         rebalance=pd.DataFrame(rebalance_rows),
-        rejected=pd.DataFrame(),
+        rejected=rejected_frame,
         risk_board=pd.concat(risk_boards, ignore_index=True) if risk_boards else pd.DataFrame(),
         snapshots=pd.DataFrame(snapshot_rows),
         blocked_reason_codes=tuple(dict.fromkeys(blocked_reason_codes)),

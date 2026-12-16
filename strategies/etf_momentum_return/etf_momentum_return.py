@@ -7,14 +7,33 @@ semantics, ranking horizon, and falsification question are different.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import numpy as np
 import pandas as pd
 
 from etf_strategy_admission.strategy_api import (
     IntentBuildResult,
     StrategyRequest,
+    cap_weights_with_cash,
     make_target_portfolio,
 )
+
+
+def _resolve_allocation_max_weight(request: StrategyRequest) -> float:
+    signal = request.runtime.signal_config
+    raw_cap = signal.get("allocation_max_weight")
+    if raw_cap is None:
+        alloc = signal.get("allocation")
+        if isinstance(alloc, Mapping) and alloc.get("max_weight") is not None:
+            raw_cap = alloc.get("max_weight")
+    cap = float(raw_cap) if raw_cap is not None else 0.5
+    runtime_cap = request.runtime.max_single_etf_weight
+    if runtime_cap is not None:
+        cap = min(cap, float(runtime_cap))
+    if not np.isfinite(cap) or not (0.0 < cap <= 1.0):
+        raise ValueError("allocation_max_weight must be in (0, 1]")
+    return cap
 
 
 def generate_intent(request: StrategyRequest) -> IntentBuildResult:
@@ -32,6 +51,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         raise ValueError("lookback_days must be positive and volatility windows >= 2")
     if return_weight < 0 or low_vol_weight < 0 or return_weight + low_vol_weight <= 0:
         raise ValueError("momentum rank weights must be non-negative and non-zero")
+    max_weight = _resolve_allocation_max_weight(request)
     universe = request.data.universe()
     prices = request.data.history(universe["security_code"].astype(str), fields=["close"])
     ranked = rank_momentum_return(
@@ -44,31 +64,31 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         low_vol_rank_weight=low_vol_weight,
         rank_scope=rank_scope,
     )
-    cash_target_weight: float | None = None
+    cash_target: float | None = None
     if not ranked.empty:
         ranked = (
             ranked.sort_values(["score_raw", "security_code"], ascending=[False, True])
             .drop_duplicates("clone_group_id", keep="first")
             .head(top_n)
+            .copy()
         )
-        if len(ranked) == 1:
-            # A single selected risk asset cannot satisfy the source allocator's
-            # 50% cap without an explicit cash row; fail closed to no-signal.
-            ranked = ranked.iloc[0:0]
-        else:
-            raw_weights = 1.0 / ranked["allocation_volatility"].clip(lower=1e-8)
-            ranked["target_weight"] = _cap_and_normalize(
-                raw_weights, float(signal.get("allocation_max_weight", 0.5))
+        raw_weights = dict(
+            zip(
+                ranked["security_code"].astype(str),
+                (1.0 / ranked["allocation_volatility"].clip(lower=1e-8)).astype(float),
+                strict=True,
             )
-            total_w = float(ranked["target_weight"].sum())
-            if total_w < 1.0 - 1e-9:
-                cash_target_weight = max(0.0, 1.0 - total_w)
+        )
+        capped, cash_w = cap_weights_with_cash(raw_weights, max_weight)
+        ranked["target_weight"] = ranked["security_code"].astype(str).map(capped).fillna(0.0)
+        ranked = ranked.loc[ranked["target_weight"] > 0].copy()
+        cash_target = cash_w if cash_w > 0.0 else None
     return make_target_portfolio(
         request,
         ranked,
         observations=ranked,
         rebalance_reason="analysis_v2_momentum_return_rank",
-        cash_target_weight=cash_target_weight,
+        cash_target_weight=cash_target,
     )
 
 
@@ -89,35 +109,50 @@ def rank_momentum_return(
     if prices.empty:
         return pd.DataFrame()
     # analysis_v2 computes inverse-volatility inputs from a date×symbol panel.
-    # Preserve that calendar alignment and the pandas-version-pinned
-    # pct_change convention on temporarily missing bars.
+    # Explicit ffill() + pct_change(fill_method=None) preserves shared-calendar
+    # alignment without triggering pandas FutureWarning.
+    cleaned_prices = prices.assign(
+        trade_date=pd.to_datetime(prices["trade_date"]),
+        security_code=prices["security_code"].astype(str),
+        close=pd.to_numeric(prices["close"], errors="coerce"),
+    )
+    cleaned_prices.loc[
+        (~np.isfinite(cleaned_prices["close"])) | (cleaned_prices["close"] <= 0), "close"
+    ] = np.nan
     price_panel = (
-        prices.assign(
-            trade_date=pd.to_datetime(prices["trade_date"]),
-            security_code=prices["security_code"].astype(str),
+        cleaned_prices.pivot_table(
+            index="trade_date", columns="security_code", values="close", aggfunc="last"
         )
-        .pivot_table(index="trade_date", columns="security_code", values="close", aggfunc="last")
         .sort_index()
     )
-    allocation_returns_panel = price_panel.pct_change().tail(allocation_volatility_window)
+    allocation_returns_panel = (
+        price_panel.ffill().pct_change(fill_method=None).tail(allocation_volatility_window)
+    )
     rows: list[dict[str, object]] = []
+    required = max(
+        lookback + 1,
+        volatility_window + 1,
+        allocation_volatility_window + 1,
+    )
     for _, meta in universe.iterrows():
         code = str(meta["security_code"])
-        values = (
-            prices.loc[prices["security_code"].astype(str).eq(code), "close"].dropna().astype(float)
-        )
-        required = max(
-            lookback + 1,
-            volatility_window + 1,
-            allocation_volatility_window + 1,
-        )
-        if len(values) < required or (values <= 0).any():
+        sub = prices.loc[prices["security_code"].astype(str).eq(code)]
+        if "trade_date" in sub.columns:
+            sub = sub.sort_values("trade_date", kind="mergesort")
+        values = pd.to_numeric(sub["close"], errors="coerce").dropna().astype(float)
+        if len(values) < required:
             continue
-        window = values.tail(required).to_numpy()
+        window = values.tail(required).to_numpy(dtype=float)
+        if (window <= 0).any() or not np.all(np.isfinite(window)):
+            continue
         trailing_return = float(window[-1] / window[-(lookback + 1)] - 1.0)
         log_returns = np.diff(np.log(window[-(volatility_window + 1) :]))
         volatility = float(np.std(log_returns, ddof=1) * np.sqrt(252.0))
-        allocation_series = allocation_returns_panel[code].dropna()
+        if code not in allocation_returns_panel.columns:
+            continue
+        allocation_series = (
+            allocation_returns_panel[code].replace([np.inf, -np.inf], np.nan).dropna()
+        )
         if len(allocation_series) < 2:
             continue
         allocation_volatility = float(allocation_series.std())
@@ -163,22 +198,8 @@ def rank_momentum_return(
 def _cap_and_normalize(weights: pd.Series, cap: float) -> pd.Series:
     if not 0 < cap <= 1:
         raise ValueError("allocation_max_weight must be in (0, 1]")
-    values = weights.astype(float).clip(lower=0.0)
-    if values.empty or float(values.sum()) <= 0:
+    mapping = {str(idx): float(val) for idx, val in weights.items()}
+    capped, _ = cap_weights_with_cash(mapping, cap)
+    if not capped:
         raise ValueError("inverse volatility weights must be positive")
-    values = values / float(values.sum())
-    for _ in range(len(values) + 1):
-        over = values > cap + 1e-12
-        if not over.any():
-            break
-        excess = float((values[over] - cap).sum())
-        values.loc[over] = cap
-        free = ~over
-        if not free.any():
-            break
-        free_total = float(values[free].sum())
-        if free_total <= 0:
-            values.loc[free] = excess / int(free.sum())
-        else:
-            values.loc[free] += excess * values[free] / free_total
-    return values
+    return pd.Series({idx: capped.get(str(idx), 0.0) for idx in weights.index}, dtype=float)

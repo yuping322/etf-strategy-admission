@@ -6,7 +6,7 @@ status: registered
 family: premium_discount
 hypothesis: {economic_logic: stale NAV and secondary-market price dislocations mean-revert, expected_edge: buy liquid ETFs at a sufficiently large discount to known NAV, falsification: discount does not close after costs or is explained by stale NAV/corporate actions}
 universe: {sleeves: [broad_style, sector_theme, defensive, diversifier], universe_policy: catalog_liquid_etf, min_listing_days: 20, min_adv_20d_cny: 10000000, clone_policy: best_liquidity_tracking_cost}
-signal_definition: {premium_formula: close_t_div_known_nav_t_minus_1_minus_1, top_n: 2, score: negative_premium, selection: {type: threshold_then_top_n}, allocation: {type: equal_weight}, rebalance: {type: daily}}
+signal_definition: {price_mode: raw, premium_formula: close_t_div_known_nav_t_minus_1_minus_1, top_n: 2, score: negative_premium, selection: {type: threshold_then_top_n}, allocation: {type: equal_weight}, rebalance: {type: daily}}
 execution: {decision_time: T_close, effective_from: T_plus_1_open, primary_model: next_open, alternatives: [], max_participation: 0.02, min_trade_notional_cny: 10000, allow_renormalize_after_reject: false}
 data:
   sources: [{logical_name: etf_market_daily, known_at: T_close}, {logical_name: etf_nav_iopv, known_at: T_minus_1_close}, {logical_name: etf_instrument_master, known_at: effective_interval}]

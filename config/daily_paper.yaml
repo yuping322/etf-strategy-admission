@@ -4,8 +4,8 @@ mode: experimental_paper
 book_id: forward_paper_daily_v4_20260801
 initial_capital: 1000000
 paths:
-  state: /Users/yuping/.etf-strategy-admission/state-v4
-  reports: /Users/yuping/.etf-strategy-admission/reports
+  state: ../var/forward/daily_paper_state
+  reports: ../var/forward/daily_paper_reports
   universe_memberships: universe_memberships.yaml
 execution:
   scenario_id: paper_next_open_v1

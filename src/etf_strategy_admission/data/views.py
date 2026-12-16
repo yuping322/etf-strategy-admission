@@ -8,6 +8,8 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from ..primitives import normalize_shanghai_utc
+
 
 @dataclass(frozen=True)
 class StrategyDataView:
@@ -34,12 +36,12 @@ class StrategyDataView:
         if "etf_instrument_master" not in raw_frames:
             raw_frames["etf_instrument_master"] = self._instrument_frame
         as_of = pd.Timestamp(self.as_of)
+        if pd.isna(as_of):
+            raise ValueError("strategy data view as_of cannot be NaT")
         cutoff_ts = pd.Timestamp(self.known_cutoff)
-        cutoff_utc = (
-            cutoff_ts.tz_localize("Asia/Shanghai").tz_convert("UTC")
-            if cutoff_ts.tzinfo is None
-            else cutoff_ts.tz_convert("UTC")
-        )
+        if pd.isna(cutoff_ts):
+            raise ValueError("strategy data view known_cutoff cannot be NaT")
+        cutoff_utc = normalize_shanghai_utc(cutoff_ts)
         frames: dict[str, pd.DataFrame] = {}
         for name, frame in raw_frames.items():
             if not isinstance(frame, pd.DataFrame):
@@ -47,29 +49,37 @@ class StrategyDataView:
             current = frame.copy()
             if name == "etf_market_daily" and "trade_date" not in current.columns:
                 raise ValueError("strategy data view requires trade_date")
-            if "trade_date" in current.columns:
+            if "trade_date" in current.columns and not current.empty:
                 if not pd.api.types.is_datetime64_any_dtype(current["trade_date"]):
-                    current["trade_date"] = pd.to_datetime(current["trade_date"])
+                    current["trade_date"] = pd.to_datetime(current["trade_date"], errors="coerce")
+                if current["trade_date"].isna().any():
+                    raise ValueError(f"strategy data dataset contains invalid trade_date rows: {name}")
                 if current["trade_date"].gt(as_of).any():
                     if name == "etf_market_daily":
                         raise ValueError("strategy data view contains future prices")
                     raise ValueError(f"strategy data dataset contains future rows: {name}")
             if "known_at" in current.columns and not current.empty:
-                known_col = current["known_at"]
-                if pd.api.types.is_datetime64_any_dtype(known_col):
-                    parsed_known = known_col
-                else:
-                    parsed_known = pd.to_datetime(known_col, errors="coerce")
-                    if parsed_known.isna().any():
-                        parsed_known = pd.to_datetime(known_col, errors="coerce", utc=True)
-                if parsed_known.isna().any():
-                    raise ValueError(f"strategy data dataset contains future known_at rows: {name}")
-                if parsed_known.dt.tz is None:
-                    known_at = parsed_known.dt.tz_localize("Asia/Shanghai").dt.tz_convert("UTC")
-                else:
-                    known_at = parsed_known.dt.tz_convert("UTC")
+                known_at = normalize_shanghai_utc(current["known_at"], errors="coerce")
+                if known_at.isna().any():
+                    raise ValueError(
+                        f"strategy data dataset contains invalid/NaT known_at rows: {name}"
+                    )
                 if known_at.gt(cutoff_utc).any():
                     raise ValueError(f"strategy data dataset contains future known_at rows: {name}")
+            if "ex_date" in current.columns and not current.empty:
+                ex_dates = pd.to_datetime(current["ex_date"], errors="coerce")
+                if ex_dates.isna().any():
+                    raise ValueError(
+                        f"strategy data dataset contains invalid/NaT ex_date rows: {name}"
+                    )
+                if ex_dates.gt(as_of).any():
+                    raise ValueError(f"strategy data dataset contains future ex_date rows: {name}")
+            if "effective_from" in current.columns and not current.empty:
+                effective_from = pd.to_datetime(current["effective_from"], errors="coerce")
+                if effective_from.isna().any():
+                    raise ValueError(
+                        f"strategy data dataset contains invalid/NaT effective_from rows: {name}"
+                    )
             frames[name] = current
         object.__setattr__(self, "_price_frame", frames["etf_market_daily"])
         object.__setattr__(self, "_instrument_frame", frames["etf_instrument_master"])
@@ -142,9 +152,11 @@ class StrategyDataView:
 
     def instrument_master(self) -> pd.DataFrame:
         frame = self.dataset("etf_instrument_master")
-        if "effective_from" in frame and frame["effective_from"].notna().any():
+        if "effective_from" in frame and not frame.empty:
             effective_from = self._as_dt(frame["effective_from"])
-            frame = frame.loc[effective_from.isna() | effective_from.le(self.as_of)]
+            if effective_from.isna().any():
+                raise ValueError("etf_instrument_master contains invalid/NaT effective_from")
+            frame = frame.loc[effective_from.le(self.as_of)]
         if "effective_to" in frame and frame["effective_to"].notna().any():
             effective_to = self._as_dt(frame["effective_to"])
             frame = frame.loc[effective_to.isna() | effective_to.gt(self.as_of)]
@@ -162,6 +174,8 @@ class StrategyDataView:
         if membership is not None and self.universe_id:
             membership = membership.loc[membership["universe_id"].eq(self.universe_id)]
             start = self._as_dt(membership["effective_from"])
+            if start.isna().any():
+                raise ValueError("universe_membership contains invalid/NaT effective_from")
             if "effective_to" in membership and membership["effective_to"].notna().any():
                 end = self._as_dt(membership["effective_to"])
                 mask = start.le(self.as_of) & (end.isna() | end.gt(self.as_of))

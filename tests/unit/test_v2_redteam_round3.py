@@ -323,7 +323,8 @@ def test_r3_9_views_naive_shanghai_known_at_and_calendar_tz() -> None:
 
 def test_r3_11_metrics_zero_nav_and_bundle_corporate_actions(tmp_path: Path) -> None:
     """R3-11: metrics handles single-row/zero-NAV safely; bundle validates corporate_actions."""
-    assert max_drawdown(pd.Series([0.0, 0.0])) == 0.0
+    # C3: zero-NAV series represents 100% wipeout (-1.0), not 0.0 drawdown
+    assert max_drawdown(pd.Series([0.0, 0.0])) == -1.0
     m = metrics(
         pd.DataFrame(
             [
@@ -379,5 +380,25 @@ def test_r3_11_metrics_zero_nav_and_bundle_corporate_actions(tmp_path: Path) -> 
     assert "corporate_actions" in names
     from etf_strategy_admission.data.bundle import write_bundle_manifest
 
+    # C3: omitting price_basis defaults fail-closed to qfq_legacy and blocks corporate_actions
     write_bundle_manifest(tmp_path)
+    blocked = verify_bundle_manifest(tmp_path)
+    assert blocked["status"] == "BLOCK"
+    assert "qfq_legacy_conflicts_with_corporate_actions" in blocked["issues"]
+
+    # Explicit raw_with_adj_factor + adj_factor column passes verification
+    pd.DataFrame(
+        [
+            {
+                "trade_date": pd.Timestamp("2026-08-03"),
+                "security_code": "510300.SH",
+                "open": 4.0,
+                "close": 4.1,
+                "amount": 1e8,
+                "adj_factor": 1.0,
+            }
+        ]
+    ).to_parquet(tmp_path / "etf_market_daily.parquet", index=False)
+    (tmp_path / "bundle_manifest.yaml").unlink()
+    write_bundle_manifest(tmp_path, price_basis="raw_with_adj_factor")
     assert verify_bundle_manifest(tmp_path)["status"] == "PASS"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 from etf_strategy_admission.strategy_api import (
@@ -11,6 +12,20 @@ from etf_strategy_admission.strategy_api import (
 )
 
 
+def _code_aliases(code: str) -> set[str]:
+    clean = str(code).strip().upper()
+    aliases = {clean}
+    if clean.endswith(".XSHG"):
+        aliases.add(clean[:-5] + ".SH")
+    elif clean.endswith(".SH"):
+        aliases.add(clean[:-3] + ".XSHG")
+    elif clean.endswith(".XSHE"):
+        aliases.add(clean[:-5] + ".SZ")
+    elif clean.endswith(".SZ"):
+        aliases.add(clean[:-3] + ".XSHE")
+    return aliases
+
+
 def completed_monthly_macd_pos(
     series: pd.Series,
     as_of: pd.Timestamp,
@@ -18,10 +33,11 @@ def completed_monthly_macd_pos(
     fast: int = 12,
     slow: int = 26,
     signal: int = 9,
-    min_months: int = 2,
+    min_months: int | None = None,
 ) -> bool:
     """Return True if completed-month MACD histogram is positive (excludes current month)."""
-    s = series.loc[:as_of].dropna().astype(float)
+    s = pd.to_numeric(series.loc[:as_of], errors="coerce").dropna().astype(float)
+    s = s[np.isfinite(s) & (s > 0)]
     if s.empty:
         return False
     idx = pd.DatetimeIndex(s.index)
@@ -30,12 +46,13 @@ def completed_monthly_macd_pos(
         return False
     prev_idx = pd.DatetimeIndex(s_prev.index)
     m_close = s_prev.groupby([prev_idx.year, prev_idx.month]).last()
-    if len(m_close) < max(2, int(min_months)):
+    required_months = max(2, int(min_months) if min_months is not None else max(2, fast))
+    if len(m_close) < required_months:
         return False
     dif = m_close.ewm(span=fast, adjust=False).mean() - m_close.ewm(span=slow, adjust=False).mean()
     dea = dif.ewm(span=signal, adjust=False).mean()
     hist = 2.0 * float((dif - dea).iloc[-1])
-    return bool(hist > 0.0)
+    return bool(np.isfinite(hist) and hist > 0.0)
 
 
 def generate_intent(request: StrategyRequest) -> IntentBuildResult:
@@ -44,10 +61,10 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     fast = int(signal.get("macd_fast", 12))
     slow = int(signal.get("macd_slow", 26))
     sig_span = int(signal.get("macd_signal", 9))
-    min_macd_months = int(signal.get("min_macd_months", 2))
+    min_months_cfg = signal.get("min_macd_months")
+    min_months = int(min_months_cfg) if min_months_cfg is not None else max(2, fast)
     div_ytd_floor = float(signal.get("div_ytd_floor_pct", -6.0))
     ref_index = str(signal.get("reference_index", "000300.XSHG"))
-    sleeve3_fallback = str(signal.get("sleeve3_fallback", "bond")).strip().lower()
 
     growth_code = str(signal.get("growth_code", "159949.SZ"))
     overseas_code = str(signal.get("overseas_code", "513100.SH"))
@@ -65,7 +82,10 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             status="DATA_BLOCKED",
             reason_codes=("INDEX_MARKET_DATA_REQUIRED",),
         )
-    idx_sub = index_frame.loc[index_frame["security_code"].astype(str).eq(ref_index)].copy()
+    ref_aliases = _code_aliases(ref_index)
+    idx_sub = index_frame.loc[
+        index_frame["security_code"].astype(str).str.strip().str.upper().isin(ref_aliases)
+    ].copy()
     if idx_sub.empty:
         return make_target_portfolio(
             request,
@@ -86,21 +106,43 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             reason_codes=("MISSING_UNIVERSE_SLEEVE_CODES",),
         )
 
-    prices = request.data.history(required_codes, fields=["close"])
+    try:
+        prices = request.data.history(required_codes, fields=["close", "amount"])
+    except KeyError:
+        prices = request.data.history(required_codes, fields=["close"])
     as_of = pd.Timestamp(request.context.as_of_date)
 
-    def _series(code: str) -> pd.Series:
+    def _sub(code: str) -> pd.DataFrame:
         sub = prices.loc[prices["security_code"].astype(str).eq(code)].copy()
         if sub.empty:
-            return pd.Series(dtype=float)
+            return sub
         sub["trade_date"] = pd.to_datetime(sub["trade_date"])
-        return (
-            sub.sort_values("trade_date")
-            .drop_duplicates(subset=["trade_date"], keep="last")
-            .set_index("trade_date")["close"]
-            .dropna()
-            .astype(float)
-        )
+        return sub.sort_values("trade_date", kind="mergesort")
+
+    def _series(code: str) -> pd.Series:
+        sub = _sub(code)
+        if sub.empty:
+            return pd.Series(dtype=float)
+        s = pd.to_numeric(sub.set_index("trade_date")["close"], errors="coerce").dropna().astype(float)
+        return s[np.isfinite(s) & (s > 0)]
+
+    def _is_tradable(code: str) -> bool:
+        sub = _sub(code)
+        if sub.empty:
+            return False
+        latest = sub.iloc[-1]
+        if pd.Timestamp(latest["trade_date"]).normalize() != as_of.normalize():
+            return False
+        close_val = pd.to_numeric(latest.get("close"), errors="coerce")
+        if not np.isfinite(close_val) or float(close_val) <= 0.0:
+            return False
+        if "is_suspended" in sub.columns and bool(latest.get("is_suspended")):
+            return False
+        if "amount" in sub.columns:
+            amt = pd.to_numeric(latest.get("amount"), errors="coerce")
+            if pd.notna(amt) and (not np.isfinite(amt) or float(amt) <= 0.0):
+                return False
+        return True
 
     s_div = _series(dividend_code)
     if s_div.empty:
@@ -112,47 +154,49 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         )
     div_idx = pd.DatetimeIndex(s_div.index)
     prev_yr = s_div[div_idx.year == as_of.year - 1]
-    cur_yr = s_div[div_idx.year == as_of.year]
-    if not prev_yr.empty and float(prev_yr.iloc[-1]) > 0:
-        ytd_base = float(prev_yr.iloc[-1])
-    elif len(cur_yr) >= 20 and float(cur_yr.iloc[0]) > 0:
-        # Fallback to first available price in current year so year-1 doesn't sit 100% cash.
-        ytd_base = float(cur_yr.iloc[0])
-    else:
+    if prev_yr.empty or float(prev_yr.iloc[-1]) <= 0:
         return make_target_portfolio(
             request,
             pd.DataFrame(),
             status="NO_REBALANCE",
             reason_codes=("INSUFFICIENT_YTD_HISTORY",),
         )
-    div_ytd_pct = (float(s_div.iloc[-1]) / ytd_base - 1.0) * 100.0
-    div_ok = div_ytd_pct > div_ytd_floor
+    div_ytd_pct = (float(s_div.iloc[-1]) / float(prev_yr.iloc[-1]) - 1.0) * 100.0
+    div_ok = bool(np.isfinite(div_ytd_pct) and div_ytd_pct > div_ytd_floor and _is_tradable(dividend_code))
 
     idx_sub["trade_date"] = pd.to_datetime(idx_sub["trade_date"])
     s_idx = (
-        idx_sub.sort_values("trade_date")
-        .drop_duplicates(subset=["trade_date"], keep="last")
-        .set_index("trade_date")["close"]
+        pd.to_numeric(
+            idx_sub.sort_values("trade_date", kind="mergesort").set_index("trade_date")["close"],
+            errors="coerce",
+        )
         .dropna()
         .astype(float)
     )
-    m_cyb = completed_monthly_macd_pos(
-        _series(growth_code), as_of, fast=fast, slow=slow, signal=sig_span, min_months=min_macd_months
+    m_cyb = _is_tradable(growth_code) and completed_monthly_macd_pos(
+        _series(growth_code), as_of, fast=fast, slow=slow, signal=sig_span, min_months=min_months
     )
-    m_ndx = completed_monthly_macd_pos(
-        _series(overseas_code), as_of, fast=fast, slow=slow, signal=sig_span, min_months=min_macd_months
+    m_ndx = _is_tradable(overseas_code) and completed_monthly_macd_pos(
+        _series(overseas_code), as_of, fast=fast, slow=slow, signal=sig_span, min_months=min_months
     )
-    m_gld = completed_monthly_macd_pos(
-        _series(gold_code), as_of, fast=fast, slow=slow, signal=sig_span, min_months=min_macd_months
+    m_gld = _is_tradable(gold_code) and completed_monthly_macd_pos(
+        _series(gold_code), as_of, fast=fast, slow=slow, signal=sig_span, min_months=min_months
     )
     m_300 = completed_monthly_macd_pos(
-        s_idx, as_of, fast=fast, slow=slow, signal=sig_span, min_months=min_macd_months
+        s_idx, as_of, fast=fast, slow=slow, signal=sig_span, min_months=min_months
     )
 
     weights: dict[str, float] = {}
+    cash_weight = 0.0
 
     def _add(code: str, val: float) -> None:
-        weights[code] = weights.get(code, 0.0) + val
+        nonlocal cash_weight
+        if _is_tradable(code):
+            weights[code] = weights.get(code, 0.0) + val
+        elif _is_tradable(cash_code):
+            weights[cash_code] = weights.get(cash_code, 0.0) + val
+        else:
+            cash_weight += val
 
     # Sleeve 1 (12.5%): growth -> overseas -> dividend -> bond
     _add(
@@ -163,31 +207,22 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     )
     # Sleeve 2 (12.5%): dividend -> bond
     _add(dividend_code if div_ok else bond_code, 0.125)
-    # Sleeve 3 (25.0%): gold -> (dividend if CSI300 & div_ok) -> bond (fixed from gold)
-    s3_defensive = bond_code if sleeve3_fallback == "bond" else gold_code
-    _add(gold_code if m_gld else (dividend_code if (m_300 and div_ok) else s3_defensive), 0.25)
+    # Sleeve 3 (25.0%): gold -> (dividend if CSI300 & div_ok) -> gold
+    _add(gold_code if m_gld else (dividend_code if (m_300 and div_ok) else gold_code), 0.25)
     # Sleeve 4 (25.0%): bond
     _add(bond_code, 0.25)
     # Sleeve 5 (25.0%): money market / cash ETF
     _add(cash_code, 0.25)
 
-    # Enforce runtime max_single_etf_weight: overflow excess defensive bond into cash ETF,
-    # and park any remaining excess in cash via cash_target_weight so validate_intents never rejects.
-    cap = request.runtime.max_single_etf_weight
-    if cap is not None and 0.0 < float(cap) < 1.0:
-        cap_val = float(cap)
-        for code in sorted(list(weights)):
-            if weights[code] > cap_val + 1e-12:
-                excess = weights[code] - cap_val
-                weights[code] = cap_val
-                if code != cash_code:
-                    room = max(0.0, cap_val - weights.get(cash_code, 0.0))
-                    take = min(excess, room)
-                    if take > 1e-12:
-                        weights[cash_code] = weights.get(cash_code, 0.0) + take
-
-    invested = sum(weights.values())
-    cash_target = max(0.0, 1.0 - invested) if invested < 1.0 - 1e-9 else None
+    if not weights:
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=pd.DataFrame(),
+            status="READY" if cash_weight > 0.0 else "NO_REBALANCE",
+            cash_target_weight=1.0 if cash_weight > 0.0 else None,
+            reason_codes=("ALL_SLEEVES_SUSPENDED",),
+        )
 
     rows: list[dict[str, object]] = []
     for code, weight in sorted(weights.items()):
@@ -215,5 +250,5 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         frame,
         observations=frame,
         rebalance_reason="multi_sleeve_monthly_macd",
-        cash_target_weight=cash_target,
+        cash_target_weight=cash_weight if cash_weight > 1e-12 else None,
     )

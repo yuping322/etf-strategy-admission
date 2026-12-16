@@ -39,6 +39,12 @@
 - [Execution Record](../schema/execution_record.schema.md)
 - [Daily Portfolio PnL](../schema/daily_pnl.schema.md)
 - [Review Outputs](../schema/review_outputs.schema.md)
+- [Evaluation Rule Board 2.0](../schema/evaluation_rule_board.schema.md)
+- [Forward Session 4.0 / State 3.0](../schema/forward_session.schema.md)
+- [Dataset Readiness & Bundle Manifest](../schema/dataset_readiness.schema.md)
+- [Instrument Catalog](../schema/instrument_catalog.schema.md)
+- [Corporate Actions](../schema/corporate_actions.schema.md)
+- [Portfolio Policy](../schema/portfolio_policy.schema.md)
 - [JK2BT 信号等价性复核](evidence/JK2BT_EQUIVALENCE_RUN.md)
 - [JK2BT ETF 研究库存与迁移边界](evidence/JK2BT_ETF_INVENTORY.md)
 - [外部机器运行与数据 Bundle](guides/EXTERNAL_DATA_RUN.md)
@@ -46,6 +52,20 @@
 ## 决策与计划
 
 - [ADR-001：独立项目与依赖方向](decisions/ADR-001-project-boundary.md)
+- [ADR-007：策略分类与评价合同](decisions/ADR-007-strategy-taxonomy-evaluation-contracts.md)
+- [ADR-008：Forward 4.0 会话状态机](decisions/ADR-008-forward-session-state-machine.md)
+- [ADR-010：Admission Rules v2](decisions/ADR-010-admission-rules-v2.md)
+- [ADR-012：个人全自动 Forward 流水线](decisions/ADR-012-personal-automated-forward.md)
+- [ADR-013：个人 Forward 决策时点（post_bundle_known_at/v1）](decisions/ADR-013-personal-forward-decision-timing.md)
+- [ADR-014：历史回测 known_at 时点契约](decisions/ADR-014-historical-backtest-known-at-timing.md)
+- [ADR-016：核心与可选数据就绪分级](decisions/ADR-016-core-and-optional-data-readiness.md)
+- [ADR-017：原始价、复权因子与公司行为](decisions/ADR-017-raw-price-adj-factor-and-corporate-actions.md)
+- [ADR-018：多策略组合账本与风控上限](decisions/ADR-018-multi-strategy-portfolio-ledger-and-risk-caps.md)
 - [实施计划](plans/IMPLEMENTATION_PLAN.md)
 - [Admission 配置示例](../config/admission.example.yaml)
 - [analysis_v2 plain-return 基线 fixture](../config/admission.analysis_v2.fixture.yaml)
+
+## 测试与质量门禁
+
+- 全量测试入口：`PYTHONPATH=src pytest -q`
+- 机器 Schema 契约测试：`tests/unit/test_fix_c10_schema_contracts.py`（覆盖 `daily_pnl`、`evaluation_rule_board`、`forward_session`、`dataset_readiness`、`strategy_card`、`execution_record`、`target_portfolio_intent` 与 `sys.modules` 污染守卫）

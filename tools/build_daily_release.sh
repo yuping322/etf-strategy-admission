@@ -4,6 +4,10 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RELEASE_ROOT="${ETF_ADMISSION_RELEASE_ROOT:-/Users/yuping/.etf-strategy-admission/releases}"
 RELEASE_ID="${ETF_ADMISSION_RELEASE_ID:-$(date -u +%Y%m%dT%H%M%SZ)-workspace}"
+if [[ ! "$RELEASE_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || [[ "$RELEASE_ID" == *..* ]]; then
+  echo "invalid ETF_ADMISSION_RELEASE_ID (allowed [A-Za-z0-9._-], no '..'): $RELEASE_ID" >&2
+  exit 2
+fi
 TARGET="$RELEASE_ROOT/$RELEASE_ID"
 LATEST_WHEEL_DIR="$(ls -1d "$REPO_ROOT"/var/evidence/strategy_wheels_release_* 2>/dev/null | sort -r | sed -n '1p' || true)"
 STRATEGY_WHEEL_SOURCE="${ETF_ADMISSION_STRATEGY_WHEEL_DIR:-${LATEST_WHEEL_DIR:-$REPO_ROOT/var/evidence/strategy_wheels_release_20260801}}"

@@ -51,9 +51,11 @@ def _config(tmp_path: Path, source: Path) -> DailyPaperConfig:
             lot_size=100,
             policy_id="etf_execution_policy",
             policy_version="2.0",
+            auto_size_down_for_fees=True,
         ),
         universe_memberships=source / "config" / "universe_memberships.yaml",
         strategy_timeout_seconds=30,
+        hard_risk_blocks=False,
     )
 
 

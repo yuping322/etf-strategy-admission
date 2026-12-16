@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import math
 import os
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -147,14 +149,65 @@ def settle_t1_session(
     return session
 
 
+def _verify_book_config(root: Path, issues: list[str]) -> None:
+    config_path = root / "book_config.json"
+    if not config_path.exists():
+        return
+    try:
+        raw = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        issues.append(f"corrupt_book_config:{config_path}")
+        return
+    expected = sha256_json(
+        {
+            "book_id": raw.get("book_id"),
+            "strategy_ids": list(raw.get("strategy_ids") or []),
+            "profile_sha256": raw.get("profile_sha256"),
+            "runtime_sha256": raw.get("runtime_sha256"),
+            "execution_contract": raw.get("execution_contract"),
+            "first_trade_date": raw.get("first_trade_date"),
+            "schema_version": raw.get("schema_version"),
+        }
+    )
+    if raw.get("config_sha256") != expected:
+        issues.append(f"book_config_hash_mismatch:{config_path}")
+
+
 def replay_paper_book(root: Path) -> dict[str, Any]:
-    """Replay settled daily PnL per strategy in date order and reconcile NAV."""
+    """Replay settled daily PnL per strategy in date order and reconcile NAV, cash, config & chain."""
     sessions = sorted(root.glob("strategy_id=*/trade_date=*/manifest.json"))
     rows_by_strategy: dict[str, list[pd.DataFrame]] = {}
+    config_hash_by_strategy: dict[str, str] = {}
+    prev_session_hash_by_strategy: dict[str, str | None] = {}
     settled_count = 0
     issues: list[str] = []
+    _verify_book_config(root, issues)
+
     for manifest_path in sessions:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            issues.append(f"corrupt_manifest:{manifest_path.parent}")
+            continue
+        sid = str(
+            manifest.get("strategy_id")
+            or manifest_path.parent.parent.name.removeprefix("strategy_id=")
+        )
+        cfg_hash = manifest.get("config_sha256")
+        if not cfg_hash or not isinstance(cfg_hash, str):
+            issues.append(f"missing_config_sha256:{manifest_path.parent}")
+        else:
+            prev_cfg = config_hash_by_strategy.get(sid)
+            if prev_cfg is None:
+                config_hash_by_strategy[sid] = cfg_hash
+            elif prev_cfg != cfg_hash:
+                issues.append(f"config_sha256_mismatch:{manifest_path.parent}")
+
+        if "previous_session_sha256" in manifest:
+            expected_prev = prev_session_hash_by_strategy.get(sid)
+            if manifest.get("previous_session_sha256") != expected_prev:
+                issues.append(f"session_hash_chain_mismatch:{manifest_path.parent}")
+
         if manifest.get("phase") != "T1_SETTLED":
             issues.append(f"unsettled:{manifest_path.parent}")
             continue
@@ -177,13 +230,32 @@ def replay_paper_book(root: Path) -> dict[str, Any]:
                 issues.append(f"missing_{filename}:{manifest_path.parent}")
             elif _hash_frame(pd.read_parquet(path)) != manifest.get(key):
                 issues.append(f"{key}_mismatch:{manifest_path.parent}")
+
+        # Verify cash.parquet integrity and non-negative finite cash when present/expected
+        cash_path = manifest_path.parent / "cash.parquet"
+        if "cash_sha256" in manifest or cash_path.exists():
+            if not cash_path.exists():
+                issues.append(f"missing_cash.parquet:{manifest_path.parent}")
+            else:
+                cash_frame = pd.read_parquet(cash_path)
+                if "cash_sha256" in manifest and _hash_frame(cash_frame) != manifest.get(
+                    "cash_sha256"
+                ):
+                    issues.append(f"cash_sha256_mismatch:{manifest_path.parent}")
+                if "cash" in cash_frame.columns and not cash_frame.empty:
+                    cash_vals = pd.to_numeric(cash_frame["cash"], errors="coerce")
+                    if (
+                        cash_vals.isna().any()
+                        or not cash_vals.map(math.isfinite).all()
+                        or (cash_vals < -1e-9).any()
+                    ):
+                        issues.append(f"invalid_cash:{manifest_path.parent}")
+
+        prev_session_hash_by_strategy[sid] = sha256_json(manifest)
         if not frame.empty:
-            sid = str(
-                manifest.get("strategy_id")
-                or manifest_path.parent.parent.name.removeprefix("strategy_id=")
-            )
             rows_by_strategy.setdefault(sid, []).append(frame)
             settled_count += 1
+
     if not rows_by_strategy:
         return {
             "status": "BLOCK" if issues else "EMPTY",
@@ -196,12 +268,74 @@ def replay_paper_book(root: Path) -> dict[str, Any]:
     for sid, strat_rows in sorted(rows_by_strategy.items()):
         combined = pd.concat(strat_rows, ignore_index=True)
         combined["trade_date"] = pd.to_datetime(combined["trade_date"])
-        combined = combined.sort_values("trade_date")
-        returns = pd.to_numeric(combined["net_return"], errors="coerce").fillna(0.0)
-        replay_nav = float((1.0 + returns).prod())
-        nav_open_first = float(combined.iloc[0]["nav_open"])
+        combined = combined.sort_values("trade_date").reset_index(drop=True)
+        returns = pd.to_numeric(combined["net_return"], errors="coerce")
+        nav_opens = pd.to_numeric(combined["nav_open"], errors="coerce")
+        navs = pd.to_numeric(combined["nav"], errors="coerce")
+
+        has_invalid_return = bool(
+            returns.isna().any() or not returns.map(lambda v: math.isfinite(float(v))).all()
+        )
+        if has_invalid_return:
+            issues.append(
+                f"invalid_net_return:{sid}" if len(rows_by_strategy) > 1 else "invalid_net_return"
+            )
+        if (
+            nav_opens.isna().any()
+            or navs.isna().any()
+            or not nav_opens.map(lambda v: math.isfinite(float(v))).all()
+            or not navs.map(lambda v: math.isfinite(float(v))).all()
+            or (nav_opens <= 0).any()
+        ):
+            issues.append(
+                f"invalid_nav_values:{sid}" if len(rows_by_strategy) > 1 else "invalid_nav_values"
+            )
+        else:
+            if not has_invalid_return:
+                prev_nav: float | None = None
+                for idx in range(len(combined)):
+                    n_open = float(nav_opens.iloc[idx])
+                    n_close = float(navs.iloc[idx])
+                    ret = float(returns.iloc[idx])
+                    expected_nav = n_open * (1.0 + ret)
+                    step_tol = max(tolerance, tolerance * abs(n_open))
+                    if abs(n_close - expected_nav) > step_tol:
+                        issues.append(
+                            f"nav_step_recursion_mismatch:{sid}"
+                            if len(rows_by_strategy) > 1
+                            else "nav_step_recursion_mismatch"
+                        )
+                        break
+                    if prev_nav is not None and abs(n_open - prev_nav) > max(
+                        tolerance, tolerance * abs(prev_nav)
+                    ):
+                        issues.append(
+                            f"nav_continuity_mismatch:{sid}"
+                            if len(rows_by_strategy) > 1
+                            else "nav_continuity_mismatch"
+                        )
+                        break
+                    prev_nav = n_close
+
+        if "cash" in combined.columns:
+            pnl_cash = pd.to_numeric(combined["cash"], errors="coerce")
+            if (
+                pnl_cash.isna().any()
+                or not pnl_cash.map(lambda v: math.isfinite(float(v))).all()
+                or (pnl_cash < -1e-9).any()
+            ):
+                issues.append(
+                    f"invalid_daily_pnl_cash:{sid}"
+                    if len(rows_by_strategy) > 1
+                    else "invalid_daily_pnl_cash"
+                )
+
+        replay_nav = float("nan") if has_invalid_return else float((1.0 + returns).prod())
+        nav_open_first = float(nav_opens.iloc[0]) if not nav_opens.empty else float("nan")
         reported_nav = (
-            float(combined.iloc[-1]["nav"] / nav_open_first) if nav_open_first > 0 else float("nan")
+            float(navs.iloc[-1] / nav_open_first)
+            if pd.notna(nav_open_first) and nav_open_first > 0 and pd.notna(navs.iloc[-1])
+            else float("nan")
         )
         diff = abs(replay_nav - reported_nav)
         if not pd.notna(diff) or diff > tolerance:
@@ -236,16 +370,28 @@ def _session_path(root: Path, trade_date: str, strategy_id: str) -> Path:
 
 
 def _atomic_frame(frame: pd.DataFrame, path: Path) -> None:
-    temporary = path.with_name(f".{path.name}.writing")
-    frame.to_parquet(temporary, index=False)
-    os.replace(temporary, path)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.writing")
+    try:
+        frame.to_parquet(temporary, index=False)
+        os.replace(temporary, path)
+    except Exception:
+        if temporary.exists():
+            temporary.unlink(missing_ok=True)
+        raise
 
 
 # Forward paper uses a separate schema and state machine.  The historical
 # replay functions above remain read-only compatible with paper_session/2.0.
 def forward_state(root: Path, strategy_id: str) -> dict[str, Any]:
-    path = root / f"strategy_id={strategy_id}" / "state.json"
+    strategy_root = root / f"strategy_id={strategy_id}"
+    path = strategy_root / "state.json"
     if not path.exists():
+        existing_sessions = list(strategy_root.glob("trade_date=*/manifest.json"))
+        if existing_sessions:
+            raise FileNotFoundError(
+                f"paper book state.json is missing for strategy with existing sessions: "
+                f"{strategy_root}"
+            )
         return {
             "schema_version": "paper_book_state/2.0",
             "cash": 1_000_000.0,
@@ -284,7 +430,8 @@ def write_forward_plan(
     manifest_path = session / "manifest.json"
     intent_hash = _hash_frame(intent)
     orders_hash = _hash_frame(planned_orders)
-    previous = forward_state(root, strategy_id).get("last_session_hash")
+    state = forward_state(root, strategy_id)
+    previous = state.get("last_session_hash")
     payload = {
         "schema_version": "paper_session/3.0",
         "trade_date": trade_date,
@@ -310,7 +457,6 @@ def write_forward_plan(
     _atomic_frame(intent, session / "target_portfolio_intent.parquet")
     _atomic_frame(planned_orders, session / "planned_orders.parquet")
     write_json(manifest_path, payload)
-    state = forward_state(root, strategy_id)
     # Planning is deliberately not settlement: cash/holdings remain unchanged.
     state["last_planned_date"] = trade_date
     write_forward_state(root, strategy_id, state)

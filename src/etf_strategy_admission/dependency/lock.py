@@ -6,10 +6,13 @@ import hashlib
 import importlib.metadata
 import zipfile
 from dataclasses import dataclass
+from email.parser import Parser
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+from ..primitives import atomic_write_text
 
 
 @dataclass(frozen=True)
@@ -121,8 +124,7 @@ def write_wheel_lock(
         ],
     }
     destination = Path(output_path)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    atomic_write_text(destination, yaml.safe_dump(payload, sort_keys=False))
     return destination
 
 
@@ -137,9 +139,8 @@ def _wheel_version(path: Path, package: str) -> str:
         if not metadata_paths:
             raise ValueError(f"wheel metadata for {package} not found")
         metadata = archive.read(metadata_paths[0]).decode("utf-8")
-    for line in metadata.splitlines():
-        if line.lower().startswith("version:"):
-            version = line.split(":", 1)[1].strip()
-            if version:
-                return version
+    msg = Parser().parsestr(metadata)
+    version = str(msg.get("Version", "") or "").strip()
+    if version:
+        return version
     raise ValueError(f"wheel version for {package} not found")

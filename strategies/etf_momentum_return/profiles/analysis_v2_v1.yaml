@@ -1,6 +1,6 @@
 schema_version: etf_strategy_profile/1.0
 strategy_id: etf_momentum_return
-strategy_version: v1
+strategy_version: v2
 profile_id: analysis_v2_v1
 required_history_sessions: {etf_market_daily: 61}
 universe: analysis_v2_etf_pool

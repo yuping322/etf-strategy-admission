@@ -59,6 +59,14 @@ def _build(
             status="DATA_BLOCKED",
             reason_codes=("NAV_IOPV_UNAVAILABLE",),
         )
+    if nav_field not in nav.columns:
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=pd.DataFrame(),
+            status="DATA_BLOCKED",
+            reason_codes=(f"NAV_FIELD_MISSING:{nav_field}",),
+        )
     rows = rank_discount(
         prices,
         nav,
@@ -76,7 +84,7 @@ def _build(
             reason_codes=("NO_VALID_NAV_DISCOUNT",),
         )
     if min_amount > 0:
-        rows = rows.loc[rows["amount"] >= min_amount].copy()
+        rows = rows.loc[pd.to_numeric(rows["amount"], errors="coerce") >= min_amount].copy()
     if rows.empty:
         return make_target_portfolio(
             request,
@@ -92,7 +100,11 @@ def _build(
         while selected.empty and adaptive_threshold < threshold_floor - 1e-12:
             adaptive_threshold = min(adaptive_threshold + step, threshold_floor)
             selected = rows.loc[rows["premium"] <= adaptive_threshold].copy()
-    selected = selected.nsmallest(top_n, "premium").copy()
+    selected = (
+        selected.sort_values(["premium", "security_code"], ascending=[True, True])
+        .head(top_n)
+        .copy()
+    )
     max_single = request.runtime.max_single_etf_weight
     if max_single is not None:
         required_count = int(np.ceil(1.0 / float(max_single) - 1e-12))
@@ -132,23 +144,30 @@ def rank_discount(
     for frame in (price, nav_frame):
         frame["trade_date"] = pd.to_datetime(frame["trade_date"])
         frame["security_code"] = frame["security_code"].astype(str)
-    price = price.sort_values(["security_code", "trade_date"]).drop_duplicates(
-        subset=["security_code", "trade_date"], keep="last"
-    )
-    nav_frame = nav_frame.sort_values(["security_code", "trade_date"]).drop_duplicates(
-        subset=["security_code", "trade_date"], keep="last"
-    )
+    price["close"] = pd.to_numeric(price["close"], errors="coerce")
+    if "amount" in price.columns:
+        price["amount"] = pd.to_numeric(price["amount"], errors="coerce")
+    else:
+        price["amount"] = np.nan
+    price = price.sort_values(["security_code", "trade_date"], kind="mergesort").drop_duplicates(subset=["security_code", "trade_date"], keep="last")
+    nav_frame = nav_frame.sort_values(["security_code", "trade_date"], kind="mergesort").drop_duplicates(subset=["security_code", "trade_date"], keep="last")
     if nav_field not in nav_frame.columns:
         raise KeyError(f"NAV/IOPV dataset missing configured field: {nav_field}")
+    nav_frame[nav_field] = pd.to_numeric(nav_frame[nav_field], errors="coerce")
     nav_frame["known_nav"] = nav_frame.groupby("security_code")[nav_field].shift(nav_lag)
     latest_price = price.groupby("security_code", as_index=False).tail(1)
     latest_nav = nav_frame.groupby("security_code", as_index=False).tail(1)
     merged = latest_price.merge(
         latest_nav[["security_code", "known_nav"]], on="security_code", how="inner"
     )
+    merged = merged.loc[
+        np.isfinite(merged["close"])
+        & (merged["close"] > 0)
+        & np.isfinite(merged["known_nav"])
+        & (merged["known_nav"] > 0)
+    ].copy()
     merged["premium"] = merged["close"] / merged["known_nav"] - 1.0
     merged = merged.replace([np.inf, -np.inf], np.nan).dropna(subset=["premium"])
-    merged = merged.loc[merged["known_nav"] > 0]
     merged = merged.loc[merged["premium"].abs() <= max_abs_premium]
     meta = universe[["security_code", "sleeve", "tracking_index_id", "clone_group_id"]].copy()
     meta["security_code"] = meta["security_code"].astype(str)
@@ -166,7 +185,7 @@ def rank_discount(
             "close",
             "amount",
         ]
-    ].sort_values(["premium", "security_code"])
+    ].sort_values(["premium", "security_code"], ascending=[True, True])
 
 
 __all__ = ["generate_intent", "generate_jk2bt_intent", "rank_discount"]

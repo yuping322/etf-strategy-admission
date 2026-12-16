@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 
 # Unattended GitHub Actions runner for multi-strategy ETF combo daily paper trading.
 # Persists immutable state/reports/active-bundle in the caller-managed state workspace.
@@ -44,6 +44,13 @@ export ETF_XSHG_CALENDAR_OVERRIDES="${ETF_XSHG_CALENDAR_OVERRIDES:-$REPO_ROOT/co
 export ETF_ADMISSION_RELEASE_ID="$CODE_VERSION_TAG"
 export ETF_ADMISSION_RELEASE_SHA256="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
 
+# Explicitly pass through webhook, DingTalk signing secret, and Telegram chat ID env vars.
+export ETF_ADMISSION_WEBHOOK_URL="${ETF_ADMISSION_WEBHOOK_URL:-}"
+export ETF_ADMISSION_WEBHOOK_TYPE="${ETF_ADMISSION_WEBHOOK_TYPE:-dingding}"
+export ETF_ADMISSION_DINGTALK_WEBHOOK="${ETF_ADMISSION_DINGTALK_WEBHOOK:-}"
+export ETF_ADMISSION_DINGTALK_SECRET="${ETF_ADMISSION_DINGTALK_SECRET:-}"
+export ETF_ADMISSION_TELEGRAM_CHAT_ID="${ETF_ADMISSION_TELEGRAM_CHAT_ID:-}"
+
 STATE_ROOT="$WORK_ROOT/state"
 REPORT_ROOT="$WORK_ROOT/reports"
 BUNDLE_ROOT="$WORK_ROOT/bundles"
@@ -51,11 +58,59 @@ BUNDLE_POINTER="$WORK_ROOT/current_bundle.txt"
 mkdir -p "$STATE_ROOT" "$REPORT_ROOT" "$BUNDLE_ROOT"
 
 RUNTIME_DIR="$(mktemp -d)"
-cleanup() {
-  rm -rf "$RUNTIME_DIR"
-}
-trap cleanup EXIT
+STAGE="init"
+NOTIFIED=0
+LAST_ERR_LINE=""
+LAST_ERR_CMD=""
+RESOLVED_TARGET_DATE="$TARGET_DATE"
 
+send_webhook_notification() {
+  local level="$1"
+  local title="$2"
+  local message="$3"
+  local has_url="${ETF_ADMISSION_WEBHOOK_URL:-${ETF_ADMISSION_DINGTALK_WEBHOOK:-}}"
+  if [ -z "$has_url" ] || [ ! -f "$NOTIFY_SCRIPT" ]; then
+    return 0
+  fi
+  local py_exec="$PYTHON_BIN"
+  if [ ! -x "$py_exec" ]; then
+    py_exec="$(command -v python3 || true)"
+  fi
+  [ -n "$py_exec" ] || return 0
+  "$py_exec" "$NOTIFY_SCRIPT" --best-effort \
+    --level "$level" \
+    --title "$title" \
+    --message "$message" || true
+}
+
+on_err() {
+  LAST_ERR_LINE="$1"
+  LAST_ERR_CMD="$2"
+}
+
+cleanup_and_alert() {
+  local rc=$?
+  set +e
+  if [ "$rc" -ne 0 ] && [ "$NOTIFIED" -eq 0 ]; then
+    local fail_msg
+    fail_msg="$(printf '## ETF Daily Paper FAILED: `%s`\n\n- **Stage**: `%s`\n- **Exit Code**: `%s`\n- **Line**: `%s`\n- **Code Version**: `%s` (`%s`)\n- **Target Date**: `%s`\n' \
+      "$COMBO_NAME" "$STAGE" "$rc" "${LAST_ERR_LINE:-unknown}" "$CODE_VERSION_TAG" "${ETF_ADMISSION_RELEASE_SHA256:0:12}" "${RESOLVED_TARGET_DATE:-$TARGET_DATE}")"
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+      printf '%s\n' "$fail_msg" >> "$GITHUB_STEP_SUMMARY" || true
+    fi
+    send_webhook_notification "error" \
+      "[ETF Paper ${COMBO_NAME} FAILED] ${STAGE} (rc=${rc})" \
+      "$fail_msg"
+    NOTIFIED=1
+  fi
+  if [ -n "${RUNTIME_DIR:-}" ] && [ -d "$RUNTIME_DIR" ]; then
+    rm -rf "$RUNTIME_DIR"
+  fi
+}
+trap 'on_err "$LINENO" "$BASH_COMMAND"' ERR
+trap cleanup_and_alert EXIT
+
+STAGE="prepare_sources"
 RUNTIME_SOURCES="$RUNTIME_DIR/data_sources.yaml"
 "$PYTHON_BIN" - "$REPO_ROOT/config/data_sources.yaml" "$RUNTIME_SOURCES" "$TENCENT_ENDPOINT" <<'PY'
 import sys, yaml
@@ -102,6 +157,7 @@ if [ -f "$BUNDLE_POINTER" ]; then
 fi
 
 # 1. Bootstrap or incrementally update raw_with_adj_factor data bundle
+STAGE="bundle_sync"
 ACTIVE_BUNDLE=""
 if [ -n "$PREV_BUNDLE" ] && [ -f "$PREV_BUNDLE/bundle_manifest.yaml" ]; then
   echo "[${COMBO_NAME}] Updating data bundle incrementally from ${PREV_BUNDLE} (target=${FETCH_END})..."
@@ -158,6 +214,7 @@ else
 fi
 
 # Verify active bundle integrity before running strategies
+STAGE="bundle_verify"
 "$CLI_BIN" data-bundle-verify --root "$ACTIVE_BUNDLE"
 
 # Persist relative pointer and prune older bundle snapshots to keep state branch compact
@@ -171,6 +228,7 @@ for d in "$BUNDLE_ROOT"/*; do
 done
 
 # Resolve optional latest_closed target date (used only on explicit manual dispatch)
+STAGE="resolve_target_date"
 RESOLVED_TARGET_DATE="$TARGET_DATE"
 if [ "$TARGET_DATE" = "latest_closed" ]; then
   RESOLVED_TARGET_DATE="$("$PYTHON_BIN" - "$ACTIVE_BUNDLE" <<'PY'
@@ -184,6 +242,7 @@ PY
 fi
 
 # 2. Execute daily paper run (also renders HTML report automatically)
+STAGE="daily_paper_run"
 JOB_JSON="$RUNTIME_DIR/job_manifest.json"
 set +e
 "$CLI_BIN" daily-paper-run \
@@ -199,12 +258,14 @@ set -e
 cat "$JOB_JSON"
 
 # 3. Write GitHub Step Summary & optional webhook notification
+STAGE="summary_and_notify"
 SUMMARY_MD="$RUNTIME_DIR/summary.md"
-"$PYTHON_BIN" - "$COMBO_NAME" "$CODE_VERSION_TAG" "$ETF_ADMISSION_RELEASE_SHA256" "$JOB_JSON" "$SUMMARY_MD" <<'PY'
+TRADE_DATE_TXT="$RUNTIME_DIR/trade_date.txt"
+"$PYTHON_BIN" - "$COMBO_NAME" "$CODE_VERSION_TAG" "$ETF_ADMISSION_RELEASE_SHA256" "$JOB_JSON" "$SUMMARY_MD" "$TRADE_DATE_TXT" <<'PY'
 import json, sys
 from pathlib import Path
 
-combo, tag, sha, job_path, out_path = sys.argv[1:6]
+combo, tag, sha, job_path, out_path, date_out = sys.argv[1:7]
 raw = Path(job_path).read_text(encoding="utf-8").strip()
 try:
     m = json.loads(raw) if raw else {}
@@ -212,22 +273,24 @@ except Exception:
     m = {"status": "PARSE_ERROR", "raw": raw[:500]}
 
 status = m.get("status", "UNKNOWN")
-trade_date = m.get("date", "N/A")
+trade_date = m.get("trade_date") or m.get("date") or "N/A"
 pf = m.get("portfolio") or {}
 pf_id = pf.get("portfolio_id", combo)
 pf_status = pf.get("status", status)
+pf_action = pf.get("action", "")
 breaches = (
     pf.get("breach_count")
     if pf.get("breach_count") is not None
     else len(pf.get("breaches") or [])
 )
 targets = pf.get("target_weights") or {}
+pf_status_str = f"`{pf_status}` / `{pf_action}`" if pf_action else f"`{pf_status}`"
 lines = [
     f"## ETF Daily Paper: `{combo}` (`{pf_id}`)",
     "",
     f"- **Code Version**: `{tag}` (`{sha[:12]}`)",
     f"- **Trade Date**: `{trade_date}`",
-    f"- **Job Status**: `{status}` | **Portfolio Status**: `{pf_status}` | **Risk Breaches**: `{breaches}`",
+    f"- **Job Status**: `{status}` | **Portfolio Status**: {pf_status_str} | **Risk Breaches**: `{breaches}`",
     f"- **Job ID**: `{m.get('job_id', 'N/A')}`",
 ]
 if pf.get("settlement_date"):
@@ -243,26 +306,29 @@ strats = m.get("strategies") or []
 if strats:
     lines.append("")
     lines.append("### Sub-Strategies")
-    lines.append("| Strategy | Version | Status | Intent Status |")
+    lines.append("| Strategy | Version | Status | Action |")
     lines.append("| :--- | :--- | :--- | :--- |")
     for s in strats:
+        action = s.get("action") or s.get("intent_status") or "N/A"
         lines.append(
-            f"| `{s.get('strategy_id')}` | `{s.get('version')}` | `{s.get('status')}` | `{s.get('intent_status', '')}` |"
+            f"| `{s.get('strategy_id')}` | `{s.get('version')}` | `{s.get('status')}` | `{action}` |"
         )
 Path(out_path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+Path(date_out).write_text(str(trade_date), encoding="utf-8")
 PY
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f "$SUMMARY_MD" ]; then
   cat "$SUMMARY_MD" >> "$GITHUB_STEP_SUMMARY"
 fi
 
-if [ -n "${ETF_ADMISSION_WEBHOOK_URL:-${ETF_ADMISSION_DINGTALK_WEBHOOK:-}}" ] && [ -f "$NOTIFY_SCRIPT" ]; then
-  LEVEL="info"
-  [ "$RUN_RC" -ne 0 ] && LEVEL="error"
-  "$PYTHON_BIN" "$NOTIFY_SCRIPT" --best-effort \
-    --level "$LEVEL" \
-    --title "[ETF Paper ${COMBO_NAME}] ${RESOLVED_TARGET_DATE} (${CODE_VERSION_TAG})" \
-    --message "$(cat "$SUMMARY_MD")" || true
-fi
+SUMMARY_TRADE_DATE="$(cat "$TRADE_DATE_TXT" 2>/dev/null || echo "$RESOLVED_TARGET_DATE")"
+[ "$SUMMARY_TRADE_DATE" = "N/A" ] && SUMMARY_TRADE_DATE="$RESOLVED_TARGET_DATE"
+
+LEVEL="info"
+[ "$RUN_RC" -ne 0 ] && LEVEL="error"
+send_webhook_notification "$LEVEL" \
+  "[ETF Paper ${COMBO_NAME}] ${SUMMARY_TRADE_DATE} (${CODE_VERSION_TAG})" \
+  "$(cat "$SUMMARY_MD")"
+NOTIFIED=1
 
 exit "$RUN_RC"

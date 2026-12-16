@@ -11,11 +11,17 @@ from __future__ import annotations
 import tempfile
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
 from .bundle import write_bundle_manifest
-from .contracts import ETFDataProvider, validate_instrument_master, validate_price_panel
+from .contracts import (
+    ETFDataProvider,
+    validate_corporate_actions,
+    validate_instrument_master,
+    validate_price_panel,
+)
 
 _DATASET_FILES = {
     "etf_nav_iopv": "nav_iopv.parquet",
@@ -27,6 +33,7 @@ _DATASET_FILES = {
     "regime_daily": "regime_daily.parquet",
     "industry_membership": "industry_membership.parquet",
     "cross_border_calendar": "cross_border_calendar.parquet",
+    "corporate_actions": "corporate_actions.parquet",
 }
 
 
@@ -40,6 +47,15 @@ def export_bundle(
     benchmark_id: str | None = None,
     source_provider: str | None = None,
     source_version: str = "",
+    bundle_id: str | None = None,
+    exporter_release: str = "",
+    exporter_sha256: str = "",
+    dataset_schemas: dict[str, str] | None = None,
+    adjustment_policy: str = "",
+    known_at_policy: str = "",
+    pit_policy: str = "",
+    dataset_readiness: dict[str, Any] | None = None,
+    price_basis: str = "",
 ) -> Path:
     """Materialize and atomically publish one immutable ETF data bundle.
 
@@ -79,6 +95,8 @@ def export_bundle(
             frame = loader(logical_name, start, end)
             if not isinstance(frame, pd.DataFrame) or frame.empty:
                 raise ValueError(f"requested dataset {logical_name} is unavailable or empty")
+            if logical_name == "corporate_actions":
+                validate_corporate_actions(frame)
             frame.to_parquet(staging / _DATASET_FILES[logical_name], index=False)
 
         if benchmark_id is not None:
@@ -88,13 +106,27 @@ def export_bundle(
             benchmark = benchmark_loader(benchmark_id, start, end)
             if not isinstance(benchmark, pd.DataFrame) or benchmark.empty:
                 raise ValueError(f"benchmark data unavailable: {benchmark_id}")
+            benchmark = benchmark.copy()
+            if "benchmark_id" not in benchmark.columns:
+                benchmark["benchmark_id"] = str(benchmark_id)
             benchmark.to_parquet(staging / "benchmark_returns.parquet", index=False)
 
+        snapshot = provider.snapshot()
         manifest = write_bundle_manifest(
             staging,
             source_provider=source_provider
-            or str(provider.snapshot().get("provider_id", "external")),
+            or str(snapshot.get("provider_id", "external")),
             source_version=source_version,
+            bundle_id=bundle_id,
+            exporter_release=exporter_release,
+            exporter_sha256=exporter_sha256,
+            dataset_schemas=dataset_schemas,
+            adjustment_policy=adjustment_policy,
+            known_at_policy=known_at_policy,
+            pit_policy=pit_policy,
+            dataset_readiness=dataset_readiness,
+            price_basis=price_basis,
+            benchmark_id=str(benchmark_id) if benchmark_id is not None else "",
         )
         # A final existence check makes the immutability rule explicit even if
         # another process created the destination during export.

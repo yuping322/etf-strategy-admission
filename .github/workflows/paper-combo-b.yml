@@ -73,6 +73,8 @@ jobs:
           ETF_ADMISSION_WEBHOOK_URL: ${{ secrets.ETF_ADMISSION_WEBHOOK_URL }}
           ETF_ADMISSION_WEBHOOK_TYPE: ${{ secrets.ETF_ADMISSION_WEBHOOK_TYPE }}
           ETF_ADMISSION_DINGTALK_WEBHOOK: ${{ secrets.ETF_ADMISSION_DINGTALK_WEBHOOK }}
+          ETF_ADMISSION_DINGTALK_SECRET: ${{ secrets.ETF_ADMISSION_DINGTALK_SECRET }}
+          ETF_ADMISSION_TELEGRAM_CHAT_ID: ${{ secrets.ETF_ADMISSION_TELEGRAM_CHAT_ID }}
           ETF_ADMISSION_TENCENT_ENDPOINT: ${{ vars.ETF_ADMISSION_TENCENT_ENDPOINT || 'https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get' }}
         run: |
           bash app/tools/run_gha_combo_paper.sh \
@@ -87,6 +89,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          [ -d paper_state/.git ] || exit 0
           cd paper_state
           git add -A
           if ! git diff --cached --quiet; then
@@ -104,3 +107,21 @@ jobs:
           path: paper_state/reports
           retention-days: 30
           if-no-files-found: ignore
+
+      - name: Notify webhook on workflow failure
+        if: failure() && steps.paper.outcome != 'failure'
+        shell: bash
+        env:
+          ETF_ADMISSION_WEBHOOK_URL: ${{ secrets.ETF_ADMISSION_WEBHOOK_URL }}
+          ETF_ADMISSION_WEBHOOK_TYPE: ${{ secrets.ETF_ADMISSION_WEBHOOK_TYPE }}
+          ETF_ADMISSION_DINGTALK_WEBHOOK: ${{ secrets.ETF_ADMISSION_DINGTALK_WEBHOOK }}
+          ETF_ADMISSION_DINGTALK_SECRET: ${{ secrets.ETF_ADMISSION_DINGTALK_SECRET }}
+          ETF_ADMISSION_TELEGRAM_CHAT_ID: ${{ secrets.ETF_ADMISSION_TELEGRAM_CHAT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ETF_ADMISSION_WEBHOOK_URL:-${ETF_ADMISSION_DINGTALK_WEBHOOK:-}}" ] && [ -f app/tools/notify_webhook.py ]; then
+            python3 app/tools/notify_webhook.py --best-effort \
+              --level error \
+              --title "[ETF Paper ${COMBO_NAME} WORKFLOW FAILED] Run #${{ github.run_number }}" \
+              --message "GitHub Actions workflow failed for \`${COMBO_NAME}\` (ref=\`${{ inputs.code_ref || env.CODE_VERSION_TAG }}\`, run=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})."
+          fi

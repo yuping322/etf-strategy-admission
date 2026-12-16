@@ -55,6 +55,9 @@ from etf_strategy_admission.data.fetchers import (
     resolve_universe_symbols,
     to_tencent_symbol,
 )
+from etf_strategy_admission.data.fetchers.failover import (
+    resolve_corporate_actions_per_symbol,
+)
 from etf_strategy_admission.data.source_adapters import source_catalog
 from etf_strategy_admission.data.trading_calendar import sessions
 
@@ -133,6 +136,35 @@ def _detect_price_basis(
     return inferred
 
 
+INTRADAY_CUTOFF_HOUR = 15
+INTRADAY_CUTOFF_MINUTE = 5
+
+
+def _assert_post_close_cutoff(
+    target: pd.Timestamp,
+    *,
+    now: pd.Timestamp,
+    allow_intraday: bool,
+) -> None:
+    """Block publishing an official daily bundle before 15:05 Asia/Shanghai on target session."""
+    if allow_intraday:
+        return
+    now_cst = (
+        now.tz_localize("Asia/Shanghai")
+        if now.tzinfo is None
+        else now.tz_convert("Asia/Shanghai")
+    )
+    cutoff_cst = pd.Timestamp(target.date(), tz="Asia/Shanghai") + pd.Timedelta(
+        hours=INTRADAY_CUTOFF_HOUR, minutes=INTRADAY_CUTOFF_MINUTE
+    )
+    if now_cst < cutoff_cst:
+        raise RuntimeError(
+            f"Refusing to publish official daily bundle for {target.date().isoformat()} "
+            f"before {cutoff_cst.isoformat()} (current Asia/Shanghai time: {now_cst.isoformat()}); "
+            "pass --allow-intraday to override"
+        )
+
+
 def update_bundle(
     previous: Path,
     output_root: Path,
@@ -146,6 +178,8 @@ def update_bundle(
     failover_fetcher: FailoverMarketDataFetcher | None = None,
     backfill_start: str | None = None,
     corporate_actions_fetcher: Callable[[str, str, str], pd.DataFrame] | None = None,
+    allow_intraday: bool = False,
+    now: pd.Timestamp | None = None,
 ) -> Path:
     receipt = verify_bundle_manifest(previous)
     if receipt["status"] != "PASS":
@@ -159,6 +193,17 @@ def update_bundle(
     if target <= latest:
         _write_pointer(pointer, previous)
         return previous
+
+    now_cst = (
+        pd.Timestamp.now(tz="Asia/Shanghai")
+        if now is None
+        else (
+            now.tz_localize("Asia/Shanghai")
+            if now.tzinfo is None
+            else now.tz_convert("Asia/Shanghai")
+        )
+    )
+    _assert_post_close_cutoff(target, now=now_cst, allow_intraday=allow_intraday)
 
     resolved_basis = _detect_price_basis(receipt, old_market, price_basis)
     destination = output_root / f"bundle_date={target.date().isoformat()}"
@@ -202,7 +247,7 @@ def update_bundle(
             ]
         )
 
-    known_at = pd.Timestamp.now(tz="Asia/Shanghai")
+    known_at = now_cst
     old_market = _ensure_operational_known_at(old_market, known_at)
     try:
         market_updates: list[pd.DataFrame] = []
@@ -613,8 +658,8 @@ def update_bundle(
                     if corporate_actions_fetcher is not None
                     else (fetch_corporate_actions if failover_fetcher is None else None)
                 ),
-                known_at=known_at,
                 errors_out=ca_errors,
+                known_at=known_at,
             )
             ca_df.to_parquet(staging / "corporate_actions.parquet", index=False)
             if ca_errors:
@@ -673,8 +718,8 @@ def _build_corporate_actions_frame(
     end: str,
     start_by_code: dict[str, str] | None = None,
     corporate_actions_fetcher: Callable[[str, str, str], pd.DataFrame] | None,
-    known_at: pd.Timestamp | None = None,
     errors_out: dict[str, str] | None = None,
+    known_at: pd.Timestamp | None = None,
 ) -> pd.DataFrame:
     cols = [
         "ex_date",
@@ -690,54 +735,27 @@ def _build_corporate_actions_frame(
     prev_ca = pd.read_parquet(prev_path) if prev_path.exists() else pd.DataFrame(columns=cols)
     if corporate_actions_fetcher is None:
         return derive_corporate_actions_from_adj_factor(market)
-
-    fetched_frames: list[pd.DataFrame] = []
-    failed_codes: list[str] = []
-    for code in target_codes:
-        code_start = (start_by_code or {}).get(code, start)
-        try:
-            part = corporate_actions_fetcher(code, code_start, end)
-            if part is not None and not part.empty:
-                part_norm = part.copy()
-                if "source" not in part_norm.columns:
-                    part_norm["source"] = "eastmoney_corporate_actions"
-                if "known_at" not in part_norm.columns:
-                    part_norm["known_at"] = capture_ts
-                part_norm["_priority"] = 2
-                fetched_frames.append(part_norm)
-        except Exception as exc:
-            failed_codes.append(code)
-            if errors_out is not None:
-                errors_out[code] = _exception_summary(exc)
-
+    resolved_new, per_symbol_errors = resolve_corporate_actions_per_symbol(
+        target_codes,
+        market,
+        start=start,
+        end=end,
+        start_by_code=start_by_code,
+        fetcher=corporate_actions_fetcher,
+    )
+    if errors_out is not None and per_symbol_errors:
+        errors_out.update(per_symbol_errors)
     parts: list[pd.DataFrame] = []
-    # Priority 0: derived fallback for any code whose authoritative fetch failed.
-    if failed_codes:
-        failed_market = market.loc[market["security_code"].astype(str).isin(failed_codes)]
-        derived_failed = derive_corporate_actions_from_adj_factor(failed_market)
-        if not derived_failed.empty:
-            derived_failed = derived_failed.copy()
-            derived_failed["source"] = "derived_from_adj_factor"
-            derived_failed["known_at"] = capture_ts
-            derived_failed["_priority"] = 0
-            parts.append(derived_failed)
-
-    # Priority 0 for prior derived rows, Priority 1 for prior authoritative rows.
     if not prev_ca.empty:
-        prev_norm = prev_ca.copy()
-        if "source" not in prev_norm.columns:
-            prev_norm["source"] = "derived_from_adj_factor"
-        if "known_at" not in prev_norm.columns:
-            prev_norm["known_at"] = capture_ts
-        src_str = prev_norm["source"].fillna("").astype(str)
-        prev_norm["_priority"] = src_str.map(
-            lambda s: 0 if s == "derived_from_adj_factor" else 1
-        )
-        parts.append(prev_norm)
-
-    # Priority 2: freshly fetched authoritative records.
-    parts.extend(fetched_frames)
-
+        prev_tagged = prev_ca.copy()
+        prev_src = prev_tagged["source"].astype(str) if "source" in prev_tagged.columns else pd.Series("", index=prev_tagged.index)
+        prev_tagged["_priority"] = prev_src.ne("derived_from_adj_factor").astype(int)
+        parts.append(prev_tagged)
+    if not resolved_new.empty:
+        new_tagged = resolved_new.copy()
+        new_src = new_tagged["source"].astype(str) if "source" in new_tagged.columns else pd.Series("", index=new_tagged.index)
+        new_tagged["_priority"] = new_src.ne("derived_from_adj_factor").astype(int) * 2
+        parts.append(new_tagged)
     if not parts:
         return pd.DataFrame(columns=cols)
 
@@ -1017,13 +1035,38 @@ def _merge_market_rows_preserving_known_at(
     return _replace_rows(old, updates, keys)
 
 
+def _parse_known_at_shanghai(series: pd.Series) -> pd.Series:
+    """Parse known_at by localizing tz-naive timestamps to Asia/Shanghai before converting to UTC."""
+    if isinstance(series.dtype, pd.DatetimeTZDtype):
+        return series.dt.tz_convert("UTC").dt.tz_convert("Asia/Shanghai").dt.as_unit("us")
+    if pd.api.types.is_datetime64_any_dtype(series.dtype):
+        return (
+            series.dt.tz_localize("Asia/Shanghai")
+            .dt.tz_convert("UTC")
+            .dt.tz_convert("Asia/Shanghai")
+            .dt.as_unit("us")
+        )
+    converted: list[object] = []
+    for val in series:
+        if pd.isna(val):
+            converted.append(pd.NaT)
+            continue
+        ts = pd.Timestamp(val)
+        if ts.tzinfo is None:
+            ts = ts.tz_localize("Asia/Shanghai")
+        converted.append(ts.tz_convert("UTC"))
+    parsed = pd.Series(pd.DatetimeIndex(converted), index=series.index)
+    if parsed.dt.tz is None:
+        return parsed.dt.tz_localize("Asia/Shanghai").dt.as_unit("us")
+    return parsed.dt.tz_convert("Asia/Shanghai").dt.as_unit("us")
+
+
 def _normalize_known_at(frame: pd.DataFrame) -> pd.DataFrame:
     """Normalize PIT timestamps to one explicit Asia/Shanghai dtype."""
     if "known_at" not in frame.columns:
         return frame
     normalized = frame.copy()
-    parsed = pd.to_datetime(normalized["known_at"], errors="raise", utc=True)
-    normalized["known_at"] = parsed.dt.tz_convert("Asia/Shanghai").dt.as_unit("us")
+    normalized["known_at"] = _parse_known_at_shanghai(normalized["known_at"])
     return normalized
 
 
@@ -1066,6 +1109,11 @@ def main() -> None:
         default=None,
     )
     parser.add_argument("--backfill-start", default=None)
+    parser.add_argument(
+        "--allow-intraday",
+        action="store_true",
+        help="override the 15:05 Asia/Shanghai post-close guard (for testing only)",
+    )
     args = parser.parse_args()
     print(
         update_bundle(
@@ -1079,6 +1127,7 @@ def main() -> None:
             catalog_config=args.catalog_config,
             price_basis=args.price_basis,
             backfill_start=args.backfill_start,
+            allow_intraday=args.allow_intraday,
         )
     )
 

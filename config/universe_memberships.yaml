@@ -99,15 +99,8 @@ universes:
     source_evidence_id: admission_6pack_all_weather_es4_v1_20261214
     effective_from: 2018-01-02
   multi_sleeve_macd_6etf_pool:
-    tradable_codes:
-    - 159949.SZ
-    - 513100.SH
-    - 510880.SH
-    - 518880.SH
-    - 511010.SH
-    - 511880.SH
-    signal_only_codes:
-    - 000300.XSHG
+    tradable_codes: [159949.SZ, 513100.SH, 510880.SH, 518880.SH, 511010.SH, 511880.SH]
+    signal_only_codes: [000300.SH]
     source_evidence_id: admission_6pack_multi_sleeve_macd_v1_20261214
     effective_from: 2018-01-02
   jk2bt_epo_lowcorr_10etf_pool:
@@ -133,11 +126,8 @@ universes:
     source_evidence_id: admission_6pack_core_4_etf_v1_20261214
     effective_from: 2018-01-02
   fear_greed_2etf_pool:
-    tradable_codes:
-    - 511010.SH
-    - 512100.SH
-    signal_only_codes:
-    - 000001.XSHG
+    tradable_codes: [511010.SH, 512100.SH]
+    signal_only_codes: [000001.SH]
     source_evidence_id: admission_6pack_fear_greed_v1_20261214
     effective_from: 2018-01-02
   cta_cross_asset_12_pool:

@@ -11,6 +11,10 @@ from ..models import DecisionContext
 from ..runtime_spec import RuntimeSpec
 from .models import INTENT_COLUMNS, IntentValidationResult, empty_intent_frame
 
+_CASCADE_CRITICAL_RULES = frozenset(
+    {"INVALID_WEIGHT", "PIT_LEAK", "UNKNOWN_ETF", "INVALID_INTENT_ID"}
+)
+
 
 def validate_intents(
     intents: pd.DataFrame,
@@ -24,7 +28,7 @@ def validate_intents(
 ) -> IntentValidationResult:
     if intents.empty:
         return IntentValidationResult(empty_intent_frame(), pd.DataFrame(), status="READY")
-    out = intents.copy()
+    out = intents.reset_index(drop=True).copy()
     rejections: list[dict[str, Any]] = []
     warnings: list[str] = []
 
@@ -39,6 +43,13 @@ def validate_intents(
     missing = sorted(set(INTENT_COLUMNS) - set(out.columns))
     if missing:
         raise ValueError(f"intent missing columns: {missing}")
+
+    invalid_intent_id = out["intent_id"].isna() | out["intent_id"].astype(str).str.strip().eq("")
+    reject(
+        invalid_intent_id,
+        "INVALID_INTENT_ID",
+        "intent_id must be non-empty",
+    )
     reject(
         out["strategy_id"].ne(runtime.strategy_id),
         "STRATEGY_ID_MISMATCH",
@@ -66,7 +77,8 @@ def validate_intents(
         "exposure_multiplier must be finite and in [0,1]",
     )
 
-    out["as_of_date"] = pd.to_datetime(out["as_of_date"], errors="coerce").dt.date
+    as_of_shanghai = _shanghai_date(out["as_of_date"])
+    out["as_of_date"] = as_of_shanghai.dt.date
     for column in ("known_at", "decision_at", "effective_from"):
         out[column] = _utc_naive(out[column])
     reject(
@@ -81,12 +93,12 @@ def validate_intents(
         "decision_at must be before effective_from",
     )
 
-    as_of_timestamp = pd.Timestamp(context.as_of_date)
+    as_of_timestamp = pd.Timestamp(context.as_of_date).normalize()
     if "effective_from" in instruments:
-        effective_from = pd.to_datetime(instruments["effective_from"], errors="coerce")
+        effective_from = _shanghai_date(instruments["effective_from"])
         instruments = instruments.loc[effective_from.isna() | effective_from.le(as_of_timestamp)]
     if "effective_to" in instruments:
-        effective_to = pd.to_datetime(instruments["effective_to"], errors="coerce")
+        effective_to = _shanghai_date(instruments["effective_to"])
         instruments = instruments.loc[effective_to.isna() | effective_to.gt(as_of_timestamp)]
     known_codes = set(instruments["security_code"].astype(str))
     reject(
@@ -95,28 +107,38 @@ def validate_intents(
         "security_code is absent from instrument master",
     )
     listing = instruments.copy()
-    listing["listing_date"] = _utc_naive(listing["listing_date"])
+    listing["security_code"] = listing["security_code"].astype(str)
+    listing["listing_date"] = _shanghai_date(listing["listing_date"])
     listing_map = listing.set_index("security_code")["listing_date"].to_dict()
-    not_listed = out.apply(
-        lambda row: (
-            str(row["security_code"]) in listing_map
-            and pd.Timestamp(listing_map[str(row["security_code"])])
-            > pd.Timestamp(row["as_of_date"])
-        ),
-        axis=1,
+    not_listed = pd.Series(
+        [
+            (
+                str(code) in listing_map
+                and pd.notna(listing_map[str(code)])
+                and pd.notna(as_of_val)
+                and pd.Timestamp(listing_map[str(code)]) > pd.Timestamp(as_of_val)
+            )
+            for code, as_of_val in zip(out["security_code"], as_of_shanghai, strict=True)
+        ],
+        index=out.index,
+        dtype=bool,
     )
     reject(not_listed, "NOT_LISTED", "ETF was not listed at as_of_date")
     if "delisting_date" in listing:
-        listing["delisting_date"] = _utc_naive(listing["delisting_date"])
+        listing["delisting_date"] = _shanghai_date(listing["delisting_date"])
         delisting_map = listing.set_index("security_code")["delisting_date"].to_dict()
-        delisted = out.apply(
-            lambda row: (
-                str(row["security_code"]) in delisting_map
-                and pd.notna(delisting_map[str(row["security_code"])])
-                and pd.Timestamp(delisting_map[str(row["security_code"])])
-                <= pd.Timestamp(row["as_of_date"])
-            ),
-            axis=1,
+        delisted = pd.Series(
+            [
+                (
+                    str(code) in delisting_map
+                    and pd.notna(delisting_map[str(code)])
+                    and pd.notna(as_of_val)
+                    and pd.Timestamp(delisting_map[str(code)]) <= pd.Timestamp(as_of_val)
+                )
+                for code, as_of_val in zip(out["security_code"], as_of_shanghai, strict=True)
+            ],
+            index=out.index,
+            dtype=bool,
         )
         reject(delisted, "DELISTED", "ETF was delisted at or before as_of_date")
 
@@ -124,8 +146,22 @@ def validate_intents(
     reject(duplicate, "DUPLICATE_INTENT", "duplicate intent security row")
 
     group_keys = ["strategy_id", "strategy_version", "intent_id"]
-    weight_sum = out.groupby(group_keys)["target_weight"].transform("sum")
-    reject(weight_sum.gt(1.000000001), "WEIGHT_SUM_EXCEEDED", "intent target weights exceed one")
+    effective_weight = weights_num * exposure_num
+    weight_sum = (
+        out.assign(_w=weights_num.fillna(0.0))
+        .groupby(group_keys, dropna=False)["_w"]
+        .transform("sum")
+    )
+    effective_weight_sum = (
+        out.assign(_ew=effective_weight.fillna(0.0))
+        .groupby(group_keys, dropna=False)["_ew"]
+        .transform("sum")
+    )
+    reject(
+        weight_sum.gt(1.000000001) | effective_weight_sum.gt(1.000000001),
+        "WEIGHT_SUM_EXCEEDED",
+        "intent target weights exceed one",
+    )
     if "cash_target_weight" in out.columns:
         cash_values = pd.to_numeric(out["cash_target_weight"], errors="coerce")
         reject(
@@ -133,13 +169,18 @@ def validate_intents(
             "INVALID_CASH_WEIGHT",
             "cash_target_weight must be non-negative",
         )
-        cash_by_intent = out.assign(_cash_target=cash_values).groupby(group_keys)["_cash_target"]
+        cash_by_intent = out.assign(_cash_target=cash_values).groupby(
+            group_keys, dropna=False
+        )["_cash_target"]
         cash_first = cash_by_intent.first()
 
         def intent_mask(key: tuple[object, ...]) -> pd.Series:
             mask = pd.Series(True, index=out.index)
             for column, value in zip(group_keys, key, strict=True):
-                mask &= out[column].astype(str).eq(str(value))
+                if pd.isna(value):
+                    mask &= out[column].isna()
+                else:
+                    mask &= out[column].notna() & out[column].astype(str).eq(str(value))
             return mask
 
         cash_inconsistent = cash_by_intent.nunique(dropna=False).gt(1)
@@ -149,7 +190,11 @@ def validate_intents(
                 "INCONSISTENT_CASH_WEIGHT",
                 "cash target differs within an intent",
             )
-        weight_by_intent = out.groupby(group_keys)["target_weight"].sum()
+        weight_by_intent = (
+            out.assign(_w=weights_num.fillna(0.0))
+            .groupby(group_keys, dropna=False)["_w"]
+            .sum()
+        )
         bad_intents = (weight_by_intent + cash_first - 1.0).abs().gt(1e-8)
         for key in bad_intents.index[bad_intents]:
             reject(
@@ -165,9 +210,9 @@ def validate_intents(
         )
     if runtime.max_single_etf_weight is not None:
         reject(
-            out["target_weight"].gt(runtime.max_single_etf_weight + 1e-12),
+            effective_weight.gt(runtime.max_single_etf_weight + 1e-12),
             "SINGLE_WEIGHT_EXCEEDED",
-            "single ETF weight exceeds risk budget",
+            "single ETF effective weight exceeds risk budget",
         )
 
     risk_rows = _intent_risk_rows(
@@ -179,10 +224,43 @@ def validate_intents(
     for risk in risk_rows:
         if risk["result"] != "RISK_BLOCKED" or not hard_risk_blocks:
             continue
-        mask = out["intent_id"].astype(str).eq(str(risk["intent_id"]))
+        if risk["intent_id"] == "nan":
+            mask = out["intent_id"].isna() | out["intent_id"].astype(str).eq("nan")
+        else:
+            mask = out["intent_id"].astype(str).eq(str(risk["intent_id"]))
         reject(mask, str(risk["rule_id"]), str(risk["reason_code"]))
 
     rejected = pd.DataFrame(rejections)
+    if not rejected.empty:
+        critical = rejected.loc[rejected["rule_id"].isin(_CASCADE_CRITICAL_RULES)]
+        if not critical.empty:
+            bad_intent_keys = {
+                (
+                    None if pd.isna(r["strategy_id"]) else str(r["strategy_id"]),
+                    None if pd.isna(r["strategy_version"]) else str(r["strategy_version"]),
+                    None if pd.isna(r["intent_id"]) else str(r["intent_id"]),
+                )
+                for _, r in critical.iterrows()
+            }
+            already_rejected = set(rejected["row_index"].tolist())
+            cascade_mask = pd.Series(False, index=out.index)
+            for idx, row in out.iterrows():
+                if idx in already_rejected:
+                    continue
+                key = (
+                    None if pd.isna(row["strategy_id"]) else str(row["strategy_id"]),
+                    None if pd.isna(row["strategy_version"]) else str(row["strategy_version"]),
+                    None if pd.isna(row["intent_id"]) else str(row["intent_id"]),
+                )
+                if key in bad_intent_keys:
+                    cascade_mask.loc[idx] = True
+            if cascade_mask.any():
+                reject(
+                    cascade_mask,
+                    "INTENT_CASCADE_REJECTED",
+                    "sibling row in intent failed critical validation",
+                )
+                rejected = pd.DataFrame(rejections)
     if rejected.empty:
         rejected = pd.DataFrame(
             columns=[*out.columns, "row_index", "rule_id", "severity", "message"]
@@ -241,8 +319,8 @@ def _intent_risk_rows(
             checks.append(
                 (
                     "SINGLE_WEIGHT_EXCEEDED",
-                    bool(group["target_weight"].le(runtime.max_single_etf_weight + 1e-12).all()),
-                    "single ETF weight exceeds risk budget",
+                    bool(risk.le(runtime.max_single_etf_weight + 1e-12).all()),
+                    "single ETF effective weight exceeds risk budget",
                 )
             )
         for column, limit, rule in (
@@ -250,7 +328,10 @@ def _intent_risk_rows(
             ("tracking_index_id", runtime.max_underlying_weight, "UNDERLYING_CONCENTRATION"),
         ):
             if limit is not None:
-                maximum = float(group.groupby(column, dropna=False)["target_weight"].sum().max())
+                grouped_ew = group.assign(_ew=risk.fillna(0.0)).groupby(
+                    column, dropna=False
+                )["_ew"].sum()
+                maximum = float(grouped_ew.max()) if not grouped_ew.empty else 0.0
                 checks.append(
                     (rule, maximum <= limit + 1e-12, f"{column} concentration exceeds risk budget")
                 )
@@ -294,7 +375,9 @@ def _intent_risk_rows(
                 "strategy_id": strategy_id,
                 "strategy_version": version,
                 "intent_id": intent_id,
-                "target_risk_weight": float(group["target_weight"].sum()),
+                "target_risk_weight": float(
+                    pd.to_numeric(group["target_weight"], errors="coerce").sum()
+                ),
                 "gate_adjusted_exposure": total,
                 "cash_target_weight": cash,
                 "max_single_etf_weight": runtime.max_single_etf_weight,
@@ -313,6 +396,43 @@ def _intent_risk_rows(
 
 
 def _utc_naive(values: pd.Series) -> pd.Series:
-    """Normalize mixed timezone input before comparing PIT timestamps."""
-    parsed = pd.to_datetime(values, errors="coerce", utc=True)
-    return parsed.dt.tz_localize(None)
+    """Normalize naive (Asia/Shanghai) and tz-aware timestamps to UTC-naive."""
+    if values.empty:
+        return pd.Series(dtype="datetime64[ns]", index=values.index)
+    if isinstance(values.dtype, pd.DatetimeTZDtype):
+        return values.dt.tz_convert("UTC").dt.tz_localize(None)
+    if pd.api.types.is_datetime64_any_dtype(values.dtype):
+        return (
+            values.dt.tz_localize(
+                "Asia/Shanghai", ambiguous="NaT", nonexistent="shift_forward"
+            )
+            .dt.tz_convert("UTC")
+            .dt.tz_localize(None)
+        )
+
+    def _convert(value: Any) -> pd.Timestamp:
+        if pd.isna(value):
+            return pd.NaT
+        ts = pd.to_datetime(value, errors="coerce")
+        if pd.isna(ts):
+            return pd.NaT
+        if ts.tzinfo is None:
+            ts = ts.tz_localize(
+                "Asia/Shanghai", ambiguous="NaT", nonexistent="shift_forward"
+            )
+        return ts.tz_convert("UTC").tz_localize(None)
+
+    return pd.Series([_convert(v) for v in values], index=values.index, dtype="datetime64[ns]")
+
+
+def _shanghai_date(values: pd.Series) -> pd.Series:
+    """Normalize timestamps to Asia/Shanghai midnight (tz-naive) for date comparison."""
+    utc_naive = _utc_naive(values)
+    if utc_naive.empty:
+        return utc_naive
+    return (
+        utc_naive.dt.tz_localize("UTC")
+        .dt.tz_convert("Asia/Shanghai")
+        .dt.normalize()
+        .dt.tz_localize(None)
+    )

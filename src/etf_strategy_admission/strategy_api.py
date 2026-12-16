@@ -8,6 +8,8 @@ bundles only implement the selection rule.
 
 from __future__ import annotations
 
+import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -37,6 +39,91 @@ class IntentStrategy(Protocol):
     def __call__(self, request: StrategyRequest) -> IntentBuildResult: ...
 
 
+def cap_weights_with_cash(
+    weights: Mapping[str, float],
+    cap: float | None,
+) -> tuple[dict[str, float], float]:
+    """Normalize positive finite weights under a single-asset cap, routing overflow to cash.
+
+    Returns ``(capped_weights, cash_target_weight)`` such that:
+    - Every weight in ``capped_weights`` is finite, strictly positive, and ``<= cap``.
+    - ``sum(capped_weights.values()) + cash_target_weight == 1.0`` (within float tolerance).
+    - When ``len(clean) * cap < 1.0``, each asset is capped at ``cap`` and the
+      unallocatable residual is explicitly returned as ``cash_target_weight``
+      instead of silently relaxing the cap.
+    """
+
+    clean: dict[str, float] = {}
+    for key, raw_value in weights.items():
+        value = float(raw_value)
+        if math.isfinite(value) and value > 0.0:
+            clean[str(key)] = value
+    total = sum(clean.values())
+    if not clean or not math.isfinite(total) or total <= 0.0:
+        return {}, 1.0
+
+    clean = {key: value / total for key, value in clean.items()}
+    if cap is None:
+        return clean, 0.0
+
+    cap_val = float(cap)
+    if not math.isfinite(cap_val) or not (0.0 < cap_val <= 1.0):
+        raise ValueError("cap must be finite and in (0, 1]")
+    if cap_val >= 1.0:
+        return clean, 0.0
+
+    if len(clean) * cap_val < 1.0 - 1e-12:
+        capped = {key: cap_val for key in clean}
+        cash = max(0.0, 1.0 - sum(capped.values()))
+        return capped, cash
+
+    for _ in range(len(clean) + 2):
+        over = [key for key, value in clean.items() if value > cap_val + 1e-12]
+        if not over:
+            break
+        excess = sum(clean[key] - cap_val for key in over)
+        for key in over:
+            clean[key] = cap_val
+        under = [key for key in clean if key not in over]
+        if not under:
+            break
+        base = sum(clean[key] for key in under)
+        if base <= 0.0:
+            inc = excess / len(under)
+            for key in under:
+                clean[key] += inc
+        else:
+            for key in under:
+                clean[key] += excess * clean[key] / base
+
+    for key in list(clean):
+        if clean[key] > cap_val:
+            clean[key] = cap_val
+        if clean[key] <= 1e-15:
+            clean.pop(key, None)
+
+    risk_total = sum(clean.values())
+    if risk_total <= 0.0:
+        return {}, 1.0
+    if risk_total > 1.0 + 1e-12:
+        clean = {key: value / risk_total for key, value in clean.items()}
+        risk_total = sum(clean.values())
+    cash = max(0.0, 1.0 - risk_total)
+    if cash <= 1e-12:
+        cash = 0.0
+    return clean, cash
+
+
+def _build_intent_id(request: StrategyRequest) -> str:
+    profile_part = str(request.runtime.profile_id or "default").strip() or "default"
+    return (
+        f"{request.runtime.strategy_id}_"
+        f"{request.runtime.strategy_version}_"
+        f"{profile_part}_"
+        f"{request.context.as_of_date.isoformat()}"
+    )
+
+
 def make_target_portfolio(
     request: StrategyRequest,
     ranked: pd.DataFrame,
@@ -55,9 +142,20 @@ def make_target_portfolio(
     and ``score_raw``; an optional ``target_weight`` and gate fields are
     carried through.  All schema plumbing lives here so it is not duplicated
     in every bundle.
+
+    Active full liquidation to cash is represented explicitly by
+    ``status="READY"`` with an empty ``ranked`` frame and
+    ``cash_target_weight=1.0`` (distinct from ``NO_SIGNAL`` / ``NO_REBALANCE``,
+    which preserves the existing portfolio without emitting a snapshot).
     """
 
     observations = observations.copy() if observations is not None else ranked.copy()
+    if cash_target_weight is not None:
+        cash_val = float(cash_target_weight)
+        if not math.isfinite(cash_val) or not (0.0 <= cash_val <= 1.0):
+            raise ValueError("cash_target_weight must be finite and in [0,1]")
+        cash_target_weight = cash_val
+
     if status in {"NO_REBALANCE", "NO_SIGNAL", "DATA_BLOCKED"}:
         normalized_status = "NO_REBALANCE" if status in {"NO_REBALANCE", "NO_SIGNAL"} else status
         return IntentBuildResult(
@@ -67,22 +165,30 @@ def make_target_portfolio(
             status=normalized_status,
             reason_codes=reason_codes,
         )
-    if ranked.empty:
-        normalized_status = status or "NO_REBALANCE"
+
+    is_explicit_full_cash = (
+        cash_target_weight is not None and abs(cash_target_weight - 1.0) <= 1e-12
+    )
+    if ranked.empty or is_explicit_full_cash:
+        if status is None and is_explicit_full_cash:
+            normalized_status = "READY"
+        else:
+            normalized_status = status or "NO_REBALANCE"
         if normalized_status == "NO_SIGNAL":
             normalized_status = "NO_REBALANCE"
         snapshot = None
         if normalized_status == "READY":
+            effective_cash = 1.0 if cash_target_weight is None else cash_target_weight
             snapshot = build_intent_snapshot(
                 empty_intent_frame(),
                 strategy_id=request.runtime.strategy_id,
                 strategy_version=request.runtime.strategy_version,
-                intent_id=f"{request.runtime.strategy_id}_{request.context.as_of_date.isoformat()}",
+                intent_id=_build_intent_id(request),
                 as_of_date=request.context.as_of_date,
                 universe_snapshot_id=request.context.data_snapshot_id,
                 profile_id=request.runtime.profile_id,
                 runtime_spec_hash=request.runtime.runtime_spec_hash,
-                cash_target_weight=cash_target_weight,
+                cash_target_weight=effective_cash,
             )
         return IntentBuildResult(
             intents=empty_intent_frame(),
@@ -106,14 +212,18 @@ def make_target_portfolio(
 
     signal = request.runtime.signal_config
     gate = signal.get("gate", {})
-    gate_id = str(gate.get("gate_id", "")) if isinstance(gate, dict) else ""
-    gate_version = str(gate.get("gate_version", "")) if isinstance(gate, dict) else ""
+    gate_id = str(gate.get("gate_id", "")) if isinstance(gate, Mapping) else ""
+    gate_version = str(gate.get("gate_version", "")) if isinstance(gate, Mapping) else ""
     ranked = ranked.sort_values(["score_raw", "security_code"], ascending=[False, True]).copy()
     auto_equal_weight = "target_weight" not in ranked
     if auto_equal_weight:
         ranked["target_weight"] = 1.0 / len(ranked)
     ranked["target_weight"] = pd.to_numeric(ranked["target_weight"], errors="coerce")
-    if ranked["target_weight"].isna().any() or (ranked["target_weight"] < 0).any():
+    if (
+        ranked["target_weight"].isna().any()
+        or (~np.isfinite(ranked["target_weight"])).any()
+        or (ranked["target_weight"] < 0).any()
+    ):
         raise ValueError("strategy target weights must be finite and non-negative")
     total = float(ranked["target_weight"].sum())
     if not np.isfinite(total) or total <= 0:
@@ -133,7 +243,7 @@ def make_target_portfolio(
             cash_target_weight = max(0.0, 1.0 - float(ranked["target_weight"].sum()))
     ranked["rank_pct"] = np.linspace(1.0, 1.0 / len(ranked), len(ranked))
 
-    intent_id = f"{request.runtime.strategy_id}_{request.context.as_of_date.isoformat()}"
+    intent_id = _build_intent_id(request)
     rows: list[dict[str, object]] = []
     for _, row in ranked.iterrows():
         rows.append(

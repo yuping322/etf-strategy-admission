@@ -44,7 +44,7 @@ strategies:
   distribution_version: 0.1.0
   bundle: strategies/etf_cta_donchian
   strategy_entrypoint: etf_cta_donchian:generate_intent
-  strategy_module_sha256: eabf4d28d61ff17be2b3fc06b520a3fb6dda01470d46bf768c8d70854216ff9e
+  strategy_module_sha256: ae2a6a7816714522e45c04cf9497707441ab12de6afc690ddad82b564a3d816d
   card_sha256: 8972c1fd07e9c0d991126c7fbf7d59b1628c071aa3050791308b2cbde7eb6bd2
   profile_sha256:
     cta_dual_speed_v1: 7214f6906f927b17fe3154657de74a6023346c30f7eae85afe99f47c4564bed0
@@ -169,7 +169,7 @@ strategies:
   distribution_version: 0.1.0
   bundle: strategies/etf_qdii_premium_guard
   strategy_entrypoint: etf_qdii_premium_guard:generate_intent
-  strategy_module_sha256: 00a0d466b0ec7e6b6be3f320b5b304fc47ac37312a18ea545230b2afb012f4f6
+  strategy_module_sha256: d2ddbcb1fea730eda5637f863f9a1c30253375591b2c90aa2f1f57c0dbf9b048
   card_sha256: 365067e9150bf67f08404dfcb6059068bbf0e5a679d114de0a1d5c0c29a01f9e
   profile_sha256:
     fixture_v1: 163a6c6b089e46a5c54b4a5ed82871e44b375ce206797e9bd9eb05dc07f9a038
@@ -181,7 +181,7 @@ strategies:
   distribution_version: 0.1.0
   bundle: strategies/etf_trend_risk_parity
   strategy_entrypoint: etf_trend_risk_parity:generate_intent
-  strategy_module_sha256: bec69e21f197cf9e96b6ab3db1f53d6004323d99e86b9c55b1ab6d8e16bbde3a
+  strategy_module_sha256: acc98507ff67414174eb5d4990d6a3cb12887392d20e40279bcdd808ff50384b
   card_sha256: e37f989f79812a07aad228bbf5d51e20ff6a135bfd4de0c78196cc411dfb521d
   profile_sha256:
     fixture_v1: 16f191fd43366a5cee64a49c7ed84fe2c06d7607899230f8d7b767f79aad4692
@@ -193,7 +193,7 @@ strategies:
   distribution_version: 0.1.0
   bundle: strategies/etf_vol_target_tsmom
   strategy_entrypoint: etf_vol_target_tsmom:generate_intent
-  strategy_module_sha256: 733318b94f93f01f319724bbab15cd8580a00b276a6bf77f650556338fcd3c55
+  strategy_module_sha256: eed34fabcd2e4e86e7510a8b3fad968c258761e3c826e7ad6e3e76d15267d550
   card_sha256: 5532b8a6b2c91da98b0d58a01b3c4be2c6d1ebd72c52e0c8809d6c6f8ba7c666
   profile_sha256:
     fixture_v1: e9100de71d6262f76d736e841424c7a16975fab83a2e11072b6838b65c058895

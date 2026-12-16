@@ -417,4 +417,111 @@ def _verify_price_basis(
                 finite = factors.map(lambda v: v == v and abs(v) != float("inf"))
                 if factors.isna().any() or (factors <= 0).any() or (~finite).any():
                     issues.append("raw_with_adj_factor_invalid_adj_factor")
+                else:
+                    ca_frame: pd.DataFrame | None = None
+                    if "corporate_actions" in entries:
+                        ca_rel = entries["corporate_actions"].get("relative_path")
+                        if ca_rel and (root / str(ca_rel)).exists():
+                            ca_frame = _read_table(root / str(ca_rel))
+                    issues.extend(_verify_corporate_action_integrity(market, ca_frame))
+    return issues
+
+
+def _verify_corporate_action_integrity(
+    market: pd.DataFrame,
+    corporate_actions: pd.DataFrame | None,
+) -> list[str]:
+    """Guard against 10x dividend unit errors, false dividends, and unadjusted splits."""
+    issues: list[str] = []
+    if market.empty or not {"security_code", "trade_date", "close", "adj_factor"}.issubset(
+        market.columns
+    ):
+        return issues
+
+    ordered = market.copy()
+    ordered["trade_date"] = pd.to_datetime(ordered["trade_date"], errors="coerce").dt.normalize()
+    ordered["close"] = pd.to_numeric(ordered["close"], errors="coerce")
+    ordered["adj_factor"] = pd.to_numeric(ordered["adj_factor"], errors="coerce")
+    has_open = "open" in ordered.columns
+    if has_open:
+        ordered["open"] = pd.to_numeric(ordered["open"], errors="coerce")
+    ordered = (
+        ordered.loc[ordered["trade_date"].notna()]
+        .sort_values(["security_code", "trade_date"])
+        .reset_index(drop=True)
+    )
+
+    # 1. Unadjusted split cliff guard (single-day raw & adj drop > 50% with flat adj_factor)
+    for code, grp in ordered.groupby("security_code", sort=False):
+        closes = grp["close"].to_numpy()
+        factors = grp["adj_factor"].to_numpy()
+        dates = grp["trade_date"].to_list()
+        for i in range(1, len(dates)):
+            prev_c, curr_c = closes[i - 1], closes[i]
+            prev_f, curr_f = factors[i - 1], factors[i]
+            if prev_c > 0 and curr_c > 0 and prev_f > 0 and curr_f > 0:
+                raw_ret = curr_c / prev_c - 1.0
+                adj_ret = (curr_c * curr_f) / (prev_c * prev_f) - 1.0
+                if raw_ret < -0.50 and adj_ret < -0.50 and abs(curr_f / prev_f - 1.0) < 0.01:
+                    issues.append(
+                        f"etf_market_daily_unadjusted_split_cliff:{code}:{dates[i].date().isoformat()}"
+                    )
+
+    if corporate_actions is None or corporate_actions.empty:
+        return issues
+    if not {"security_code", "ex_date", "action_type", "cash_per_share"}.issubset(
+        corporate_actions.columns
+    ):
+        return issues
+
+    ca = corporate_actions.copy()
+    ca["ex_date"] = pd.to_datetime(ca["ex_date"], errors="coerce").dt.normalize()
+    ca["cash_per_share"] = pd.to_numeric(ca["cash_per_share"], errors="coerce").fillna(0.0)
+    ca_div = ca.loc[ca["action_type"].astype(str).str.lower().eq("cash_dividend")]
+    if ca_div.empty:
+        return issues
+
+    # Build fast lookup per security_code
+    mkt_by_code: dict[str, pd.DataFrame] = {
+        str(code): grp.reset_index(drop=True)
+        for code, grp in ordered.groupby("security_code", sort=False)
+    }
+    false_pos_counts: dict[str, int] = {}
+    for r in ca_div.itertuples(index=False):
+        code = str(r.security_code)
+        ex_dt = pd.Timestamp(r.ex_date)
+        cash = float(r.cash_per_share)
+        grp = mkt_by_code.get(code)
+        if grp is None or cash <= 0.0:
+            continue
+        matches = grp.index[grp["trade_date"].eq(ex_dt)]
+        if len(matches) == 0 or int(matches[0]) == 0:
+            continue
+        i = int(matches[0])
+        prev_c = float(grp.at[i - 1, "close"])
+        curr_c = float(grp.at[i, "close"])
+        if prev_c <= 0 or curr_c <= 0:
+            continue
+        div_yield = cash / prev_c
+        raw_ret = curr_c / prev_c - 1.0
+        # 2. 10x / oversized dividend unit mismatch guard
+        if div_yield > 0.25 or (
+            div_yield > 0.045
+            and abs(raw_ret + div_yield / 10.0) < 0.015
+            and abs(raw_ret + div_yield) > 0.03
+        ):
+            issues.append(
+                f"corporate_actions_suspected_unit_mismatch:{code}:{ex_dt.date().isoformat()}"
+            )
+        # 3. Additive-hfq false-positive dividend storm guard (drop without open gap)
+        if has_open and div_yield < 0.025 and raw_ret < -0.015:
+            curr_o = float(grp.at[i, "open"])
+            if curr_o > 0:
+                open_gap = curr_o / prev_c - 1.0
+                if open_gap > -0.25 * div_yield:
+                    false_pos_counts[code] = false_pos_counts.get(code, 0) + 1
+
+    for code, cnt in sorted(false_pos_counts.items()):
+        if cnt >= 3:
+            issues.append(f"corporate_actions_suspected_false_positive_dividends:{code}")
     return issues

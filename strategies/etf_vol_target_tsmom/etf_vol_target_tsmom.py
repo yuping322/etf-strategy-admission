@@ -26,6 +26,11 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     vol_floor = max(1e-4, float(signal.get("vol_floor", 0.05)))
     target_vol = max(0.01, float(signal.get("target_portfolio_vol", 0.085)))
     defensive_code = str(signal.get("defensive_security_code", "511010.SH")).strip()
+    raw_def_list = signal.get("defensive_security_codes", [defensive_code, "511880.SH"])
+    defensive_codes = list(
+        dict.fromkeys(str(c).strip() for c in raw_def_list if str(c).strip())
+    )
+    defensive_set = set(defensive_codes)
     max_single = (
         float(request.runtime.max_single_etf_weight)
         if request.runtime.max_single_etf_weight is not None
@@ -70,7 +75,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     valid_assets = 0
 
     for code in codes:
-        if code == defensive_code or code not in pivot.columns:
+        if code in defensive_set or code not in pivot.columns:
             continue
         series = pivot[code].dropna().astype(float)
         if len(series) < min_bars or (series <= 0).any():
@@ -128,13 +133,26 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
 
         for code, val in w_vec.items():
             final_weights[str(code)] = min(float(val) * scale, max_single)
-        idle = max(0.0, 1.0 - sum(final_weights.values()))
-        if idle > 1e-12 and defensive_code in meta_by_code:
-            def_w = min(idle, max_single)
-            if def_w > 1e-12:
-                final_weights[defensive_code] = final_weights.get(defensive_code, 0.0) + def_w
-    elif defensive_code in meta_by_code:
-        final_weights[defensive_code] = min(1.0, max_single)
+    idle = max(0.0, 1.0 - sum(final_weights.values()))
+    max_sleeve = (
+        float(request.runtime.max_sleeve_weight)
+        if getattr(request.runtime, "max_sleeve_weight", None) is not None
+        else 1.0
+    )
+    def_ladder = [c for c in defensive_codes if c in meta_by_code]
+    for dcode in def_ladder:
+        if idle <= 1e-12:
+            break
+        d_sleeve = str(meta_by_code[dcode]["sleeve"])
+        sleeve_used = sum(
+            w for c, w in final_weights.items() if str(meta_by_code[c]["sleeve"]) == d_sleeve
+        )
+        sleeve_room = max(0.0, max_sleeve - sleeve_used)
+        room = min(max(0.0, max_single - final_weights.get(dcode, 0.0)), sleeve_room)
+        def_w = min(idle, room)
+        if def_w > 1e-12:
+            final_weights[dcode] = final_weights.get(dcode, 0.0) + def_w
+            idle -= def_w
 
     obs_by_code = {str(r["security_code"]): r for r in obs_rows}
     target_rows: list[dict[str, object]] = []

@@ -155,6 +155,7 @@ universes:
     - 159915.SZ
     - 510880.SH
     - 511010.SH
+    - 511880.SH
     source_evidence_id: novel_4family_cta_cross_asset_12_v1_20261214
     effective_from: '2017-01-03'
   trend_risk_parity_7_pool:
@@ -167,6 +168,7 @@ universes:
     - 510170.SH
     - 511260.SH
     - 511010.SH
+    - 511880.SH
     source_evidence_id: novel_4family_trend_risk_parity_7_v1_20261214
     effective_from: '2017-01-03'
   qdii_relative_value_10_pool:
@@ -182,5 +184,6 @@ universes:
     - 513060.SH
     - 513300.SH
     - 511010.SH
+    - 511880.SH
     source_evidence_id: novel_4family_qdii_rv_10_v1_20261214
     effective_from: '2017-01-03'

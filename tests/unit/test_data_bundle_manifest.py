@@ -188,3 +188,113 @@ def test_data_governance_signoff_rejects_pending_authorization(tmp_path: Path) -
             purpose="admission review",
             effective_at="2026-08-01T00:00:00+08:00",
         )
+
+
+def _write_raw_adj_bundle(
+    root: Path,
+    *,
+    closes: list[float],
+    opens: list[float] | None = None,
+    adj_factors: list[float] | None = None,
+    corporate_actions: pd.DataFrame | None = None,
+) -> None:
+    n = len(closes)
+    dates = pd.date_range("2026-01-02", periods=n, freq="B")
+    pd.DataFrame(
+        {
+            "security_code": ["510300.SH"],
+            "listing_date": ["2015-01-01"],
+            "delisting_date": [None],
+            "asset_type": ["etf"],
+            "sleeve": ["broad_style"],
+            "tracking_index_id": ["CSI300"],
+            "clone_group_id": ["CSI300"],
+        }
+    ).to_parquet(root / "instrument_master.parquet", index=False)
+    pd.DataFrame(
+        {
+            "trade_date": dates,
+            "security_code": ["510300.SH"] * n,
+            "open": opens if opens is not None else closes,
+            "close": closes,
+            "amount": [1000.0] * n,
+            "adj_factor": adj_factors if adj_factors is not None else [1.0] * n,
+        }
+    ).to_parquet(root / "etf_market_daily.parquet", index=False)
+    if corporate_actions is not None:
+        corporate_actions.to_parquet(root / "corporate_actions.parquet", index=False)
+
+
+def test_bundle_manifest_detects_unadjusted_split_cliff(tmp_path: Path) -> None:
+    _write_raw_adj_bundle(tmp_path, closes=[4.0, 4.0, 1.0, 1.02])
+    manifest = write_bundle_manifest(tmp_path, price_basis="raw_with_adj_factor")
+    receipt = verify_bundle_manifest(tmp_path, manifest)
+    assert receipt["status"] == "BLOCK"
+    assert any(
+        issue.startswith("etf_market_daily_unadjusted_split_cliff:510300.SH:")
+        for issue in receipt["issues"]
+    )
+
+
+def test_bundle_manifest_detects_10x_dividend_unit_mismatch(tmp_path: Path) -> None:
+    dates = pd.date_range("2026-01-02", periods=4, freq="B")
+    # 1% true ex-div drop (100 -> 99), but cash_per_share recorded as 10.0 (10x unit error)
+    ca = pd.DataFrame(
+        {
+            "security_code": ["510300.SH"],
+            "ex_date": [dates[2]],
+            "action_type": ["cash_dividend"],
+            "cash_per_share": [10.0],
+        }
+    )
+    _write_raw_adj_bundle(tmp_path, closes=[100.0, 100.0, 99.0, 99.2], corporate_actions=ca)
+    manifest = write_bundle_manifest(tmp_path, price_basis="raw_with_adj_factor")
+    receipt = verify_bundle_manifest(tmp_path, manifest)
+    assert receipt["status"] == "BLOCK"
+    assert any(
+        issue.startswith("corporate_actions_suspected_unit_mismatch:510300.SH:")
+        for issue in receipt["issues"]
+    )
+
+
+def test_bundle_manifest_detects_false_positive_dividend_storm(tmp_path: Path) -> None:
+    dates = pd.date_range("2026-01-02", periods=8, freq="B")
+    # Three down days opening flat (no ex-div open gap) falsely tagged as dividends
+    closes = [10.0, 10.0, 9.7, 9.7, 9.4, 9.4, 9.1, 9.1]
+    opens = [10.0, 10.0, 10.0, 9.7, 9.7, 9.4, 9.4, 9.1]
+    ca = pd.DataFrame(
+        {
+            "security_code": ["510300.SH"] * 3,
+            "ex_date": [dates[2], dates[4], dates[6]],
+            "action_type": ["cash_dividend"] * 3,
+            "cash_per_share": [0.10, 0.10, 0.10],
+        }
+    )
+    _write_raw_adj_bundle(tmp_path, closes=closes, opens=opens, corporate_actions=ca)
+    manifest = write_bundle_manifest(tmp_path, price_basis="raw_with_adj_factor")
+    receipt = verify_bundle_manifest(tmp_path, manifest)
+    assert receipt["status"] == "BLOCK"
+    assert "corporate_actions_suspected_false_positive_dividends:510300.SH" in receipt["issues"]
+
+
+def test_bundle_manifest_passes_clean_dividend_and_split(tmp_path: Path) -> None:
+    dates = pd.date_range("2026-01-02", periods=5, freq="B")
+    # Real 2% ex-div with matching open gap + 1-for-4 split with 4.0 adj_factor
+    closes = [4.0, 4.0, 3.92, 0.98, 1.00]
+    opens = [4.0, 4.0, 3.92, 0.98, 0.99]
+    adj = [1.0, 1.0, 1.0204, 4.0816, 4.0816]
+    ca = pd.DataFrame(
+        {
+            "security_code": ["510300.SH"],
+            "ex_date": [dates[2]],
+            "action_type": ["cash_dividend"],
+            "cash_per_share": [0.08],
+        }
+    )
+    _write_raw_adj_bundle(
+        tmp_path, closes=closes, opens=opens, adj_factors=adj, corporate_actions=ca
+    )
+    manifest = write_bundle_manifest(tmp_path, price_basis="raw_with_adj_factor")
+    receipt = verify_bundle_manifest(tmp_path, manifest)
+    assert receipt["status"] == "PASS"
+    assert receipt["issues"] == []

@@ -28,7 +28,13 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     top_n = max(1, int(signal.get("top_n", 3)))
     max_risky_total = float(signal.get("max_risky_exposure", 0.75))
     vol_floor = max(1e-4, float(signal.get("vol_floor", 0.08)))
+    max_nav_staleness = max(1, int(signal.get("max_nav_staleness_sessions", 5)))
     defensive_code = str(signal.get("defensive_security_code", "511010.SH")).strip()
+    raw_def_list = signal.get("defensive_security_codes", [defensive_code, "511880.SH"])
+    defensive_codes = list(
+        dict.fromkeys(str(c).strip() for c in raw_def_list if str(c).strip())
+    )
+    defensive_set = set(defensive_codes)
     max_single = (
         float(request.runtime.max_single_etf_weight)
         if request.runtime.max_single_etf_weight is not None
@@ -80,7 +86,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     nav_clean["trade_date"] = pd.to_datetime(nav_clean["trade_date"])
 
     for code in codes:
-        if code == defensive_code:
+        if code in defensive_set:
             continue
         px_raw = (
             raw_prices.loc[raw_prices["security_code"].astype(str).eq(code)]
@@ -115,6 +121,9 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         lagged_close = merged["close"].astype(float).shift(nav_lag)
         prem = (lagged_close / lagged_nav) - 1.0
         prem = prem.where(prem.abs() <= max_abs_prem)
+        # Fail-closed freshness guard: skip if lagged NAV is stale beyond max_nav_staleness sessions
+        if not prem.tail(max_nav_staleness).notna().any():
+            continue
 
         prem_tail = prem.dropna().tail(z_window)
         if len(prem_tail) < max(15, z_window // 2):
@@ -160,20 +169,25 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     final_weights: dict[str, float] = {}
     if selected:
         raw = {
-            str(r["security_code"]): min(vol_floor / max(float(r["ann_vol"]), vol_floor), max_single)
+            str(r["security_code"]): min(
+                vol_floor / max(float(r["ann_vol"]), vol_floor), max_single
+            )
             for r in selected
         }
         tot = sum(raw.values())
         scale = min(1.0, max_risky_total / tot) if tot > max_risky_total else 1.0
         for code, val in raw.items():
             final_weights[code] = min(val * scale, max_single)
-        idle = max(0.0, 1.0 - sum(final_weights.values()))
-        if idle > 1e-12 and defensive_code in meta_by_code:
-            def_w = min(idle, max_single)
-            if def_w > 1e-12:
-                final_weights[defensive_code] = final_weights.get(defensive_code, 0.0) + def_w
-    elif defensive_code in meta_by_code:
-        final_weights[defensive_code] = min(1.0, max_single)
+    idle = max(0.0, 1.0 - sum(final_weights.values()))
+    def_ladder = [c for c in defensive_codes if c in meta_by_code]
+    for dcode in def_ladder:
+        if idle <= 1e-12:
+            break
+        room = max(0.0, max_single - final_weights.get(dcode, 0.0))
+        def_w = min(idle, room)
+        if def_w > 1e-12:
+            final_weights[dcode] = final_weights.get(dcode, 0.0) + def_w
+            idle -= def_w
 
     obs_by_code = {str(r["security_code"]): r for r in obs_rows}
     target_rows: list[dict[str, object]] = []

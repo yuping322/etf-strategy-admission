@@ -22,6 +22,11 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     mom_window = max(10, int(signal.get("mom_window", 60)))
     vol_floor = max(1e-4, float(signal.get("vol_floor", 0.045)))
     defensive_code = str(signal.get("defensive_security_code", "511010.SH")).strip()
+    raw_def_list = signal.get("defensive_security_codes", [defensive_code, "511880.SH"])
+    defensive_codes = list(
+        dict.fromkeys(str(c).strip() for c in raw_def_list if str(c).strip())
+    )
+    defensive_set = set(defensive_codes)
     max_single = (
         float(request.runtime.max_single_etf_weight)
         if request.runtime.max_single_etf_weight is not None
@@ -56,7 +61,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     obs_rows: list[dict[str, object]] = []
 
     for code in codes:
-        if code == defensive_code:
+        if code in defensive_set:
             continue
         series = (
             prices.loc[prices["security_code"].astype(str).eq(code)]
@@ -106,23 +111,32 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             reason_codes=("INSUFFICIENT_TRP_HISTORY",),
         )
 
-    tot_inv = sum(inv_vol.values())
-    final_weights: dict[str, float] = {}
-    for code, val in inv_vol.items():
-        w_base = min(val / tot_inv, max_single)
-        if trend_pass[code]:
-            final_weights[code] = w_base
+    capped_base = _cap_weights(inv_vol, max_single)
+    final_weights: dict[str, float] = {
+        code: w_base for code, w_base in capped_base.items() if trend_pass.get(code, False)
+    }
 
     used = sum(final_weights.values())
-    if used > 1.0:
-        for code in list(final_weights):
-            final_weights[code] = min(final_weights[code] / used, max_single)
-        used = sum(final_weights.values())
     idle = max(0.0, 1.0 - used)
-    if idle > 1e-12 and defensive_code in meta_by_code:
-        def_w = min(idle, max_single)
+    max_sleeve = (
+        float(request.runtime.max_sleeve_weight)
+        if getattr(request.runtime, "max_sleeve_weight", None) is not None
+        else 1.0
+    )
+    def_ladder = [c for c in defensive_codes if c in meta_by_code]
+    for dcode in def_ladder:
+        if idle <= 1e-12:
+            break
+        d_sleeve = str(meta_by_code[dcode]["sleeve"])
+        sleeve_used = sum(
+            w for c, w in final_weights.items() if str(meta_by_code[c]["sleeve"]) == d_sleeve
+        )
+        sleeve_room = max(0.0, max_sleeve - sleeve_used)
+        room = min(max(0.0, max_single - final_weights.get(dcode, 0.0)), sleeve_room)
+        def_w = min(idle, room)
         if def_w > 1e-12:
-            final_weights[defensive_code] = final_weights.get(defensive_code, 0.0) + def_w
+            final_weights[dcode] = final_weights.get(dcode, 0.0) + def_w
+            idle -= def_w
 
     obs_by_code = {str(r["security_code"]): r for r in obs_rows}
     target_rows: list[dict[str, object]] = []
@@ -153,3 +167,31 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         rebalance_reason="trend_risk_parity_monthly",
         cash_target_weight=cash_target,
     )
+
+
+def _cap_weights(raw_weights: dict[str, float], max_single: float) -> dict[str, float]:
+    """Normalize and iteratively redistribute capped weights without exceeding max_single."""
+    positive = {k: float(v) for k, v in raw_weights.items() if float(v) > 0}
+    if not positive:
+        return {}
+    total = sum(positive.values())
+    weights = {k: v / total for k, v in positive.items()}
+    if max_single <= 0 or max_single >= 1.0:
+        return weights
+    capped: dict[str, float] = {}
+    remaining = dict(weights)
+    budget = 1.0
+    while remaining:
+        rem_total = sum(remaining.values())
+        if rem_total <= 0:
+            break
+        scaled = {k: v / rem_total * budget for k, v in remaining.items()}
+        over = [k for k, v in scaled.items() if v > max_single + 1e-12]
+        if not over:
+            capped.update(scaled)
+            break
+        for k in over:
+            capped[k] = max_single
+            budget = max(0.0, budget - max_single)
+            remaining.pop(k, None)
+    return capped

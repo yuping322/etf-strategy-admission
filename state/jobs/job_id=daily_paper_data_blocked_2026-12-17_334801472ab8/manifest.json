@@ -1,0 +1,13 @@
+{
+  "calendar_id": "XSHG/exchange_calendars/v2+604cd584",
+  "calendar_sha256": "900d07e70d602152a49d85ac860081da03ba71a0ef517f7ec2f09a9fec10a845",
+  "data_latest_date": "2026-12-14",
+  "job_id": "daily_paper_data_blocked_2026-12-17_334801472ab8",
+  "reason": "stale_market_data",
+  "release_id": "v2.1.0-paper-combos",
+  "release_sha256": "334801472ab83f6db36e3199f4f2b798de3bd3dd",
+  "schema_version": "daily_paper_job/1.0",
+  "status": "DATA_BLOCKED",
+  "strategies": [],
+  "trade_date": "2026-12-17"
+}

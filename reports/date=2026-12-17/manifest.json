@@ -1,0 +1,14 @@
+{
+  "artifacts": [],
+  "bundle_sha256": "",
+  "index": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/reports/date=2026-12-17/index.html",
+  "index_sha256": "9e6d2d5fbb0e5afa048f8339a9da08407aa6417a5f7a38ef389417947e0a572f",
+  "job_manifest": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/jobs/job_id=daily_paper_data_blocked_2026-12-17_334801472ab8/manifest.json",
+  "job_manifest_sha256": "7532dd345dcdb0edfb4c9328f1f42c15857b444ce0fb12254c916ce15e98ef3e",
+  "release_id": "v2.1.0-paper-combos",
+  "release_sha256": "334801472ab83f6db36e3199f4f2b798de3bd3dd",
+  "schema_version": "daily_paper_report/2.0",
+  "status": "DATA_BLOCKED",
+  "strategies": [],
+  "trade_date": "2026-12-17"
+}

@@ -12,7 +12,7 @@ WORK_ROOT=""
 TARGET_DATE="auto"
 PYTHON_BIN=""
 CLI_BIN=""
-CODE_VERSION_TAG="${ETF_ADMISSION_RELEASE_ID:-v2.1.0-paper-combos}"
+CODE_VERSION_TAG="${ETF_ADMISSION_RELEASE_ID:-v2.1.1-paper-combos}"
 BOOTSTRAP_DAYS="${ETF_ADMISSION_BOOTSTRAP_DAYS:-760}"
 TENCENT_ENDPOINT="${ETF_ADMISSION_TENCENT_ENDPOINT:-https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get}"
 
@@ -126,11 +126,22 @@ PY
 
 TODAY_CST="$(date +%F)"
 NOW_HHMM="$(date +%H%M)"
+NOW_HHMM_NUM="$((10#$NOW_HHMM))"
 if [[ "$TARGET_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
   FETCH_END="$TARGET_DATE"
-elif [ "$TARGET_DATE" = "latest_closed" ] && [ "$NOW_HHMM" -lt 1505 ]; then
+elif { [ "$TARGET_DATE" = "latest_closed" ] || [ "$TARGET_DATE" = "auto" ]; } && [ "$NOW_HHMM_NUM" -lt 1505 ]; then
   FETCH_END="$("$PYTHON_BIN" - "$TODAY_CST" <<'PY'
 import datetime, sys
+try:
+    import pandas as pd
+    from etf_strategy_admission.data.trading_calendar import sessions
+    today = pd.Timestamp(sys.argv[1]).normalize()
+    prev = sessions(today - pd.Timedelta(days=15), today - pd.Timedelta(days=1))
+    if len(prev):
+        print(prev[-1].date().isoformat())
+        sys.exit(0)
+except Exception:
+    pass
 print((datetime.date.fromisoformat(sys.argv[1]) - datetime.timedelta(days=1)).isoformat())
 PY
 )"
@@ -227,10 +238,10 @@ for d in "$BUNDLE_ROOT"/*; do
   fi
 done
 
-# Resolve optional latest_closed target date (used only on explicit manual dispatch)
+# Resolve target date for latest_closed or pre-close auto runs (e.g., GHA delayed cron)
 STAGE="resolve_target_date"
 RESOLVED_TARGET_DATE="$TARGET_DATE"
-if [ "$TARGET_DATE" = "latest_closed" ]; then
+if [ "$TARGET_DATE" = "latest_closed" ] || { [ "$TARGET_DATE" = "auto" ] && [ "$NOW_HHMM_NUM" -lt 1505 ]; }; then
   RESOLVED_TARGET_DATE="$("$PYTHON_BIN" - "$ACTIVE_BUNDLE" <<'PY'
 import sys, pandas as pd
 from pathlib import Path
@@ -238,7 +249,7 @@ df = pd.read_parquet(Path(sys.argv[1]) / "etf_market_daily.parquet", columns=["t
 print(pd.to_datetime(df["trade_date"]).max().date().isoformat())
 PY
 )"
-  echo "[${COMBO_NAME}] Resolved target_date=latest_closed -> ${RESOLVED_TARGET_DATE}"
+  echo "[${COMBO_NAME}] Resolved target_date=${TARGET_DATE} (CST ${NOW_HHMM}) -> ${RESOLVED_TARGET_DATE}"
 fi
 
 # 2. Execute daily paper run (also renders HTML report automatically)

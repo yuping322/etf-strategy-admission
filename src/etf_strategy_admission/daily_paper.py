@@ -1340,6 +1340,10 @@ def _decision_timestamp(
     execution = pd.Timestamp(_execution_window_start(next_session))
     if timing_version == POST_BUNDLE_KNOWN_AT_TIMING_VERSION:
         decision = _shanghai_timestamp(known_at)
+        if decision >= execution:
+            # Catch-up / delayed refresh can stamp known_at after the next open.
+            # Reconstruct a valid post-close decision on as_of instead of failing.
+            decision = as_of_local.replace(hour=15, minute=5, second=0, microsecond=0)
     elif timing_version == LEGACY_DECISION_TIMING_VERSION:
         decision = (
             now

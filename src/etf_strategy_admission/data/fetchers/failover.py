@@ -24,7 +24,12 @@ from .base import (
 )
 
 DEFAULT_TENCENT_ENDPOINT = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
-DEFAULT_EASTMONEY_KLINE_ENDPOINT = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
+DEFAULT_EASTMONEY_KLINE_ENDPOINT = "https://push2delay.eastmoney.com/api/qt/stock/kline/get"
+EASTMONEY_KLINE_ENDPOINT_FALLBACKS = (
+    "https://push2delay.eastmoney.com/api/qt/stock/kline/get",
+    "https://push2his.eastmoney.com/api/qt/stock/kline/get",
+    "https://92.push2his.eastmoney.com/api/qt/stock/kline/get",
+)
 
 _EASTMONEY_FQT = {"none": 0, "qfq": 1, "hfq": 2}
 
@@ -74,13 +79,15 @@ class TencentFqklineFetcher:
                 hfq_page = data.get("hfqday")
                 if hfq_page:
                     page = hfq_page
-                elif data.get("day"):
+                elif data.get("qfqday"):
+                    # Prefer forward-adjusted bars over silent unadjusted fallback.
                     raise RuntimeError(
-                        f"Tencent missing hfqday for {security_code}; "
+                        f"Tencent missing hfqday for {security_code} while qfqday exists; "
                         "refusing silent fallback to unadjusted day"
                     )
                 else:
-                    page = []
+                    # Some never-distributed ETFs only expose unadjusted `day`.
+                    page = data.get("day") or []
             else:
                 page = data.get("qfqday") or data.get("day") or []
             if not page:
@@ -90,7 +97,7 @@ class TencentFqklineFetcher:
                 break
             rows.extend(page)
             oldest = pd.Timestamp(str(page[0][0]))
-            next_cursor = oldest - pd.Timedelta(days=1)
+            next_cursor = oldest - pd.Timedelta(1, unit="D")
             if oldest <= first or len(page) < 500 or next_cursor >= cursor:
                 break
             cursor = next_cursor
@@ -128,9 +135,13 @@ class EastmoneyKlineFetcher:
         *,
         endpoint: str = DEFAULT_EASTMONEY_KLINE_ENDPOINT,
         timeout: float = 30.0,
+        endpoint_fallbacks: tuple[str, ...] | None = None,
     ) -> None:
         self.endpoint = endpoint
         self.timeout = timeout
+        fallbacks = endpoint_fallbacks if endpoint_fallbacks is not None else EASTMONEY_KLINE_ENDPOINT_FALLBACKS
+        ordered = [endpoint, *[item for item in fallbacks if item != endpoint]]
+        self._endpoints = tuple(dict.fromkeys(ordered))
 
     def fetch_daily(
         self,
@@ -157,10 +168,31 @@ class EastmoneyKlineFetcher:
                 "fields2": "f51,f52,f53,f54,f55,f56,f57",
             }
         )
-        url = self.endpoint + "?" + query
-        request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(request, timeout=self.timeout) as response:
-            payload = json.load(response)
+        errors: list[str] = []
+        payload: dict[str, object] | None = None
+        for endpoint in self._endpoints:
+            url = endpoint + "?" + query
+            request = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": "Mozilla/5.0",
+                    "Referer": "https://quote.eastmoney.com/",
+                    "Accept": "*/*",
+                },
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                    loaded = json.load(response)
+                if not isinstance(loaded, dict):
+                    raise RuntimeError("eastmoney payload is not an object")
+                payload = loaded
+                break
+            except Exception as exc:
+                errors.append(f"{endpoint}: {exc}")
+        if payload is None:
+            raise RuntimeError(
+                f"Eastmoney kline fetch failed for {security_code}: " + "; ".join(errors)
+            )
         klines = (payload.get("data") or {}).get("klines") or []
         if not klines:
             raise RuntimeError(f"Eastmoney returned no kline rows for {security_code}")

@@ -338,14 +338,15 @@ def test_corporate_actions_per_symbol_failure_isolation() -> None:
     assert float(row_500["split_ratio"]) == pytest.approx(2.0)
 
 
-def test_tencent_hfq_refuses_silent_fallback_to_unadjusted_day(
+def test_tencent_hfq_refuses_silent_fallback_when_qfqday_exists(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     payload = {
         "data": {
             "sh510300": {
                 "day": [["2026-01-02", "4.0", "4.1", "4.2", "3.9", "1000"]],
-                # hfqday intentionally absent!
+                "qfqday": [["2026-01-02", "4.0", "4.1", "4.2", "3.9", "1000"]],
+                # hfqday intentionally absent while qfqday exists
             }
         }
     }
@@ -394,6 +395,34 @@ def test_tencent_hfq_refuses_silent_fallback_to_unadjusted_day(
     assert res.failover_used is True
     assert res.source_id == "backup_eastmoney"
     assert float(res.frame["adj_factor"].iloc[0]) == pytest.approx(2.0)
+
+
+def test_tencent_hfq_allows_day_when_no_adjusted_series(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = {
+        "data": {
+            "sh512880": {
+                "day": [["2026-01-02", "1.0", "1.1", "1.2", "0.9", "1000"]],
+            }
+        }
+    }
+
+    class _FakeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args: object):
+            return False
+
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda req, timeout=30: _FakeResp(json.dumps(payload).encode("utf-8")),
+    )
+    fetcher = TencentFqklineFetcher(pause=0.0)
+    frame = fetcher.fetch_daily("512880.SH", "2026-01-01", "2026-01-10", adjust="hfq")
+    assert len(frame) == 1
+    assert float(frame.iloc[0]["close"]) == pytest.approx(1.1)
 
 
 # ---------------------------------------------------------------------------

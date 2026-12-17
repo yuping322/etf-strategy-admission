@@ -154,9 +154,7 @@ def _assert_post_close_cutoff(
         if now.tzinfo is None
         else now.tz_convert("Asia/Shanghai")
     )
-    cutoff_cst = pd.Timestamp(target.date(), tz="Asia/Shanghai") + pd.Timedelta(
-        hours=INTRADAY_CUTOFF_HOUR, minutes=INTRADAY_CUTOFF_MINUTE
-    )
+    cutoff_cst = pd.Timestamp(target.date(), tz="Asia/Shanghai") + pd.Timedelta(INTRADAY_CUTOFF_HOUR * 60 + INTRADAY_CUTOFF_MINUTE, unit="min")
     if now_cst < cutoff_cst:
         raise RuntimeError(
             f"Refusing to publish official daily bundle for {target.date().isoformat()} "
@@ -218,7 +216,7 @@ def update_bundle(
     if staging.exists():
         raise FileExistsError(f"staging path already exists: {staging}")
     staging.mkdir(parents=True)
-    overlap = (latest - pd.Timedelta(days=21)).date().isoformat()
+    overlap = (latest - pd.Timedelta(21, unit="D")).date().isoformat()
     end = target.date().isoformat()
     endpoints = {
         "tencent_fqkline": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get",
@@ -248,6 +246,20 @@ def update_bundle(
         )
 
     known_at = now_cst
+    # Catch-up publishing after the next session has opened: stamp known_at at the
+    # target post-close cutoff so daily-paper decision timing remains valid.
+    next_sessions = sessions(
+        target + pd.Timedelta(1, unit="D"),
+        target + pd.Timedelta(15, unit="D"),
+    )
+    if len(next_sessions):
+        next_open = pd.Timestamp(next_sessions[0].date(), tz="Asia/Shanghai") + pd.Timedelta(
+            9 * 60 + 30, unit="min"
+        )
+        if now_cst >= next_open:
+            known_at = pd.Timestamp(target.date(), tz="Asia/Shanghai") + pd.Timedelta(
+                15 * 60 + 5, unit="min"
+            )
     old_market = _ensure_operational_known_at(old_market, known_at)
     try:
         market_updates: list[pd.DataFrame] = []

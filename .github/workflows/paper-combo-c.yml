@@ -4,16 +4,19 @@ on:
   schedule:
     # 17:53 Asia/Shanghai (UTC+8) Monday-Friday, staggered 5m after COMBO B
     - cron: "53 9 * * 1-5"
+  push:
+    branches:
+      - cursor/fix-paper-gha-success-53ef
   workflow_dispatch:
     inputs:
       target_date:
-        description: "Trade date: auto (strict CST today), latest_closed, or YYYY-MM-DD"
+        description: "Trade date: auto, latest_closed (default), or YYYY-MM-DD"
         required: false
-        default: "auto"
+        default: "latest_closed"
       code_ref:
         description: "Pinned git version tag or ref to execute"
         required: false
-        default: "v2.1.1-paper-combos"
+        default: "v2.1.2-paper-combos"
 
 permissions:
   contents: write
@@ -23,7 +26,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  CODE_VERSION_TAG: v2.1.1-paper-combos
+  CODE_VERSION_TAG: v2.1.2-paper-combos
   COMBO_NAME: combo_c
   CONFIG_REL: config/daily_paper_combo_c.yaml
   STATE_BRANCH: paper-state/combo-c
@@ -36,7 +39,7 @@ jobs:
       - name: Checkout pinned strategy code (${{ inputs.code_ref || env.CODE_VERSION_TAG }})
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.code_ref || env.CODE_VERSION_TAG }}
+          ref: ${{ inputs.code_ref || (github.event_name == 'push' && github.sha) || env.CODE_VERSION_TAG }}
           path: app
           fetch-depth: 0
 
@@ -81,8 +84,8 @@ jobs:
             --combo "$COMBO_NAME" \
             --config "app/$CONFIG_REL" \
             --work-root "$PWD/paper_state" \
-            --target-date "${{ inputs.target_date || 'auto' }}" \
-            --version-tag "${{ inputs.code_ref || env.CODE_VERSION_TAG }}"
+            --target-date "${{ inputs.target_date || 'latest_closed' }}" \
+            --version-tag "${{ inputs.code_ref || (github.event_name == 'push' && github.sha) || env.CODE_VERSION_TAG }}"
 
       - name: Persist immutable state & reports to ${{ env.STATE_BRANCH }}
         if: always()

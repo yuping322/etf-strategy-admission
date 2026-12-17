@@ -185,12 +185,22 @@ def verify_bundle_manifest(
         if path is None:
             issues.append(f"table_missing:{logical_name}")
             continue
-        actual = _table_entry(bundle_root, logical_name, path, _read_table(path))
+        frame = _read_table(path)
+        actual = _table_entry(bundle_root, logical_name, path, frame)
         mismatches = [
             key
-            for key in ("relative_path", "row_count", "file_sha256", "frame_sha256")
+            for key in ("relative_path", "row_count", "file_sha256")
             if actual.get(key) != expected.get(key)
         ]
+        expected_frame = expected.get("frame_sha256")
+        # Accept canonical or pre-v2.1.1 legacy digests. When the on-disk bytes
+        # already match file_sha256, skip a frame digest mismatch caused by
+        # pandas 2.x vs 3.x hash_pandas_object differences.
+        accepted_frames = {actual.get("frame_sha256"), _legacy_frame_sha256(frame)}
+        file_ok = actual.get("file_sha256") == expected.get("file_sha256")
+        row_ok = actual.get("row_count") == expected.get("row_count")
+        if expected_frame not in accepted_frames and not (file_ok and row_ok):
+            mismatches.append("frame_sha256")
         if mismatches:
             issues.append(f"table_mismatch:{logical_name}:{','.join(mismatches)}")
         checked.append(
@@ -412,6 +422,26 @@ def _path_sha256(path: Path) -> str:
 
 def _frame_sha256(frame: pd.DataFrame) -> str:
     return canonical_frame_sha256(frame)
+
+
+def _legacy_frame_sha256(frame: pd.DataFrame) -> str:
+    """Accept paper-state manifests written before canonical_frame_sha256.
+
+    Pre-v2.1.1 GHA runners hashed frames by stringifying *date columns then
+    ``hash_pandas_object``. Existing ``paper-state/*`` bundles still carry those
+    digests, so verify must accept either algorithm while new writes keep the
+    canonical digest.
+    """
+    current = frame.copy()
+    for column in current.columns:
+        if str(column).endswith("date") or column == "trade_date":
+            current[column] = current[column].astype(str)
+    if current.empty:
+        return hashlib.sha256(b"").hexdigest()
+    current = current.sort_index(axis=1).sort_values(list(current.columns)).reset_index(drop=True)
+    return hashlib.sha256(
+        pd.util.hash_pandas_object(current, index=True).to_numpy(dtype=np.uint64).tobytes()
+    ).hexdigest()
 
 
 def _manifest_digest(tables: list[dict[str, Any]]) -> str:

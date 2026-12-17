@@ -1,0 +1,30 @@
+{
+  "action": "HOLD_LAST_TARGET",
+  "blocks": [
+    "MISSED_FORWARD_SESSION"
+  ],
+  "carried_intent_id": "etf_momentum_r2_2026-12-14",
+  "config_sha256": "677422c9c397bae5b3fcb2ee0aeb2b923317698ede7947708b94a32ca2a6f206",
+  "created_at": "2026-12-17T04:50:25.753035+00:00",
+  "data_bundle_sha256": "recovery",
+  "data_policy_id": "",
+  "decision_at": "",
+  "decision_timing_version": "post_bundle_known_at/v1",
+  "evidence_class": "engineering",
+  "evidence_set_id": "",
+  "execution_window_start": "",
+  "expected_execution_date": "2026-12-16",
+  "freeze_id": "",
+  "intent_id": "",
+  "known_at": "",
+  "plan_date": "2026-12-15",
+  "plan_status": "MISSED_FORWARD_SESSION",
+  "planned_orders_sha256": "2e1cfa82b035c26cbbbdae632cea070514eb8b773f616aaeaf668e2f0be8f10d",
+  "previous_settlement_sha256": "4c5ec06d5f6067d490c1f8dc90d2d681be78a9573c4992561b150d5ac59eca15",
+  "release_sha256": "75fb29b30e33b57ddf15ec87988fc8e3e599e490",
+  "schema_version": "paper_session/4.0",
+  "session_id": "etf_momentum_r2_v1_2026-12-15",
+  "strategy_id": "etf_momentum_r2",
+  "strategy_version": "v1",
+  "target_snapshot_sha256": "00589e61e2881aa360675491aa596d9d5452635499a7cd7e9a691d03048846bb"
+}

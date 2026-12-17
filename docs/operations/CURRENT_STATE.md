@@ -2,6 +2,12 @@
 
 更新时间：2026-12-17。
 
+## 2026-12-17：Paper 例行命名对齐 pin tag + 分支清理
+
+- Actions 策略组改名为 `paper@v2.1.2-paper-combos / combo-{a-core-def,b-balanced-6,c-alpha-div}`，与 portfolio 词干及 pin tag 对齐；对照表见 `docs/operations/PAPER_RELEASES.md`。
+- State 分支迁移：`paper-state/combo-{a,b,c}` → `paper-state/combo-{a-core-def,b-balanced-6,c-alpha-div}`（账本连续）。
+- 去掉临时 `push` smoke 触发；清理已合入的 `cursor/fix-paper-gha-success-53ef` 与无关 `claude/strategy-template-system-review-xngf2s`。
+
 ## 2026-12-17：Paper COMBO GHA 修复（v2.1.2-paper-combos）
 
 定时 Paper COMBO A/B/C 连续失败根因与修复：

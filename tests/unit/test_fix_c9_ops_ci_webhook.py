@@ -302,7 +302,7 @@ exec "{sys.executable}" "$@"
                 "bash",
                 str(REPO_ROOT / "tools" / "run_gha_combo_paper.sh"),
                 "--combo",
-                "combo_a",
+                "combo_a_core_def",
                 "--config",
                 str(cfg_file),
                 "--work-root",
@@ -383,7 +383,7 @@ exec "{sys.executable}" "$@"
                 "bash",
                 str(REPO_ROOT / "tools" / "run_gha_combo_paper.sh"),
                 "--combo",
-                "combo_b",
+                "combo_b_balanced_6",
                 "--config",
                 str(cfg_file),
                 "--work-root",
@@ -571,21 +571,43 @@ exit 1
 
 def test_combo_workflows_staggered_cron_secrets_and_failure_alerts() -> None:
     wf_dir = REPO_ROOT / ".github" / "workflows"
-    wf_files = [
-        wf_dir / "paper-combo-a.yml",
-        wf_dir / "paper-combo-b.yml",
-        wf_dir / "paper-combo-c.yml",
+    expected = [
+        (
+            "paper-combo-a-core-def.yml",
+            "combo_a_core_def",
+            "paper-state/combo-a-core-def",
+        ),
+        (
+            "paper-combo-b-balanced-6.yml",
+            "combo_b_balanced_6",
+            "paper-state/combo-b-balanced-6",
+        ),
+        (
+            "paper-combo-c-alpha-div.yml",
+            "combo_c_alpha_div",
+            "paper-state/combo-c-alpha-div",
+        ),
     ]
+    pin = "v2.1.2-paper-combos"
     crons: list[str] = []
-    for wf in wf_files:
+    for filename, combo_name, state_branch in expected:
+        wf = wf_dir / filename
         raw = wf.read_text(encoding="utf-8")
         doc = yaml.safe_load(raw)
         # Note: YAML 1.1 parses bare `on:` as boolean True
         on_block = doc.get("on") or doc.get(True)
         assert isinstance(on_block, dict)
+        assert "push" not in on_block
         sched = on_block["schedule"]
         assert len(sched) == 1
         crons.append(sched[0]["cron"])
+
+        assert pin in doc["name"]
+        assert combo_name.replace("_", "-") in doc["name"]
+        env = doc["env"]
+        assert env["CODE_VERSION_TAG"] == pin
+        assert env["COMBO_NAME"] == combo_name
+        assert env["STATE_BRANCH"] == state_branch
 
         assert "secrets.ETF_ADMISSION_DINGTALK_SECRET" in raw
         assert "secrets.ETF_ADMISSION_TELEGRAM_CHAT_ID" in raw

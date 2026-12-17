@@ -1,12 +1,9 @@
-name: "Paper COMBO A (Core Def)"
+name: "paper@v2.1.2-paper-combos / combo-c-alpha-div"
 
 on:
   schedule:
-    # 17:43 Asia/Shanghai (UTC+8) Monday-Friday, after A-share close & data settlement
-    - cron: "43 9 * * 1-5"
-  push:
-    branches:
-      - cursor/fix-paper-gha-success-53ef
+    # 17:53 Asia/Shanghai (UTC+8) Monday-Friday, staggered 5m after combo-b-balanced-6
+    - cron: "53 9 * * 1-5"
   workflow_dispatch:
     inputs:
       target_date:
@@ -22,24 +19,26 @@ permissions:
   contents: write
 
 concurrency:
-  group: paper-combo-a
+  group: paper-combo-c-alpha-div
   cancel-in-progress: false
 
 env:
+  # Code pin: checkout this tag for bugfix / replay. Bump name + defaults together when releasing.
   CODE_VERSION_TAG: v2.1.2-paper-combos
-  COMBO_NAME: combo_a
-  CONFIG_REL: config/daily_paper_combo_a.yaml
-  STATE_BRANCH: paper-state/combo-a
+  # Stable routine id (matches portfolio_id stem combo_c_alpha_div_*).
+  COMBO_NAME: combo_c_alpha_div
+  CONFIG_REL: config/daily_paper_combo_c.yaml
+  STATE_BRANCH: paper-state/combo-c-alpha-div
 
 jobs:
-  daily-paper-combo-a:
+  daily-paper-combo-c-alpha-div:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - name: Checkout pinned strategy code (${{ inputs.code_ref || env.CODE_VERSION_TAG }})
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.code_ref || (github.event_name == 'push' && github.sha) || env.CODE_VERSION_TAG }}
+          ref: ${{ inputs.code_ref || env.CODE_VERSION_TAG }}
           path: app
           fetch-depth: 0
 
@@ -70,7 +69,7 @@ jobs:
         working-directory: app
         run: uv sync --frozen --no-dev
 
-      - name: Run COMBO A daily paper pipeline
+      - name: Run combo-c-alpha-div daily paper pipeline
         id: paper
         env:
           ETF_ADMISSION_WEBHOOK_URL: ${{ secrets.ETF_ADMISSION_WEBHOOK_URL }}
@@ -85,7 +84,7 @@ jobs:
             --config "app/$CONFIG_REL" \
             --work-root "$PWD/paper_state" \
             --target-date "${{ inputs.target_date || 'latest_closed' }}" \
-            --version-tag "${{ inputs.code_ref || (github.event_name == 'push' && github.sha) || env.CODE_VERSION_TAG }}"
+            --version-tag "${{ inputs.code_ref || env.CODE_VERSION_TAG }}"
 
       - name: Persist immutable state & reports to ${{ env.STATE_BRANCH }}
         if: always()

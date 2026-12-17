@@ -31,11 +31,11 @@
     "513100.SH": 15500.0,
     "518880.SH": 6000.0
   },
-  "last_plan_date": "2026-12-15",
-  "last_rebalance_date": "2026-12-14",
+  "last_plan_date": "2026-12-16",
+  "last_rebalance_date": "2026-12-16",
   "last_settled_date": "2026-12-16",
   "last_settlement_sha256": "525799ddb5b8f6928681cbf1e61f24d15c843ce84ccd41ed0270f45d12d907a4",
-  "last_target_snapshot": "a3ae660873b25bfe2ab4ffb7d0d8b8012575bc9db5aa2ec524f0349c8914bea4",
+  "last_target_snapshot": "e155c49d56c53d14e46ceb13e4ac78196c140802b65135995fb0ef96354ca2a1",
   "nav": 1001339.6915644839,
   "peak_nav": 1001339.6915644839,
   "peak_prices": {

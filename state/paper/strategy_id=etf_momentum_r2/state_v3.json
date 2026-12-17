@@ -2,7 +2,7 @@
   "avg_costs": {
     "510180.SH": 3.6693669
   },
-  "cache_status": "REPLAYED",
+  "cache_status": "CACHE_REBUILT",
   "cash": 337047.262795144,
   "holding_sessions": {
     "510180.SH": 2
@@ -10,7 +10,7 @@
   "holdings": {
     "510180.SH": 180600.0
   },
-  "last_plan_date": "2026-12-15",
+  "last_plan_date": "2026-12-16",
   "last_rebalance_date": "2026-12-14",
   "last_settled_date": "2026-12-16",
   "last_settlement_sha256": "2195dd85c2358becd1e882d7643e4ace28a2463748696022502d1852caf0bf69",

@@ -6,7 +6,7 @@
     "513030.SH": 1.6611661,
     "513100.SH": 2.0822081999999997
   },
-  "cache_status": "REPLAYED",
+  "cache_status": "CACHE_REBUILT",
   "cash": 8673.144666743945,
   "holding_sessions": {
     "159985.SZ": 2,
@@ -22,7 +22,7 @@
     "513030.SH": 19500.0,
     "513100.SH": 9600.0
   },
-  "last_plan_date": "2026-12-15",
+  "last_plan_date": "2026-12-16",
   "last_rebalance_date": "2026-12-14",
   "last_settled_date": "2026-12-16",
   "last_settlement_sha256": "2bbd2867cb128f7af8d0260eb4cc452e5cb95b74879bc3ba3610356e4354cf32",

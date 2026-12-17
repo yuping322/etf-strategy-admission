@@ -2,7 +2,7 @@
   "avg_costs": {
     "511010.SH": 142.0552041
   },
-  "cache_status": "REPLAYED",
+  "cache_status": "CACHE_REBUILT",
   "cash": 5215.816728520091,
   "holding_sessions": {
     "511010.SH": 2
@@ -10,7 +10,7 @@
   "holdings": {
     "511010.SH": 7000.0
   },
-  "last_plan_date": "2026-12-15",
+  "last_plan_date": "2026-12-16",
   "last_rebalance_date": "2026-12-14",
   "last_settled_date": "2026-12-16",
   "last_settlement_sha256": "313281d145b77a305e755ae6f5b799aa4df53fedc0182b4e63665a4b9bf88b9e",

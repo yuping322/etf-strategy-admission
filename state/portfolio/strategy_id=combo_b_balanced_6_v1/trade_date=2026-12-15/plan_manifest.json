@@ -1,0 +1,30 @@
+{
+  "action": "HOLD_LAST_TARGET",
+  "blocks": [
+    "MISSED_FORWARD_SESSION"
+  ],
+  "carried_intent_id": "combo_b_balanced_6_v1_2026-12-14",
+  "config_sha256": "ec7c94c1542a467cb09505d2bc927cb22656c63a793d7051462af795a114c6f9",
+  "created_at": "2026-12-17T04:50:58.270750+00:00",
+  "data_bundle_sha256": "recovery",
+  "data_policy_id": "",
+  "decision_at": "",
+  "decision_timing_version": "post_bundle_known_at/v1",
+  "evidence_class": "engineering",
+  "evidence_set_id": "",
+  "execution_window_start": "",
+  "expected_execution_date": "2026-12-16",
+  "freeze_id": "",
+  "intent_id": "",
+  "known_at": "",
+  "plan_date": "2026-12-15",
+  "plan_status": "MISSED_FORWARD_SESSION",
+  "planned_orders_sha256": "2e1cfa82b035c26cbbbdae632cea070514eb8b773f616aaeaf668e2f0be8f10d",
+  "previous_settlement_sha256": "3ede0faabd980ccf4d77f5b1d80ea94afc4159f2f6292f752f7aa09ca14143e2",
+  "release_sha256": "75fb29b30e33b57ddf15ec87988fc8e3e599e490",
+  "schema_version": "paper_session/4.0",
+  "session_id": "combo_b_balanced_6_v1_portfolio_v1_2026-12-15",
+  "strategy_id": "combo_b_balanced_6_v1",
+  "strategy_version": "portfolio_v1",
+  "target_snapshot_sha256": "da0ad50f1f92e2652f8f58cec9caa3daacb77727172a9ef043ff424900300d0d"
+}

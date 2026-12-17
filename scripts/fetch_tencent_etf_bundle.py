@@ -93,13 +93,13 @@ def fetch_daily(
             hfq_page = data.get("hfqday")
             if hfq_page:
                 page = hfq_page
-            elif data.get("day"):
+            elif data.get("qfqday"):
                 raise RuntimeError(
-                    f"Tencent missing hfqday for {symbol}; "
+                    f"Tencent missing hfqday for {symbol} while qfqday exists; "
                     "refusing silent fallback to unadjusted day"
                 )
             else:
-                page = []
+                page = data.get("day") or []
         else:
             page = data.get("qfqday") or data.get("day") or []
         if not page:

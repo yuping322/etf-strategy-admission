@@ -1,6 +1,15 @@
 # 当前状态
 
-更新时间：2026-12-16。
+更新时间：2026-12-17。
+
+## 2026-12-17：Paper COMBO GHA 修复（v2.1.2-paper-combos）
+
+定时 Paper COMBO A/B/C 连续失败根因与修复：
+- **目标日**：`auto`/`latest_closed` 统一解析为“已过 15:05 CST 收盘截止的最新交易日”，避免 GHA 延迟跨日后误拉未收盘日；调度默认改为 `latest_closed`，增量失败可回退上一交易日。
+- **Bundle 校验**：`verify_bundle_manifest` 兼容 pre-v2.1.1 legacy `frame_sha256`，并在 `file_sha256` 一致时容忍 pandas 2/3 哈希差异；`pandas` 恢复允许 3.x。
+- **行情源**：Tencent 对无复权序列标的允许 `day` 回退；Eastmoney kline 默认切 `push2delay` 并多域名 failover。
+- **补跑决策时间**：`post_bundle_known_at/v1` 在 `known_at` 晚于次日开盘时回落到 as_of 15:05；增量发布对过期 target 同样盖章 15:05。
+- **本地验证**：combo A/B/C 各多次 `latest_closed` 实跑 `trade_date=2026-12-16` 均为 `PASS`。
 
 ## 2026-12-16：全仓审计深度加固（C1–C6 核心修复 + C10 测试网、契约与文档对齐）
 

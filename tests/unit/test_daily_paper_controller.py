@@ -235,11 +235,19 @@ def test_post_bundle_known_at_decision_timing_waits_for_capture() -> None:
     )
 
     assert pd.Timestamp(decision) == known_at
+    # Delayed catch-up after next open clamps to as_of post-close (15:05 CST).
+    clamped = daily_paper._decision_timestamp(
+        pd.Timestamp("2026-08-28"),
+        pd.Timestamp("2026-08-31"),
+        known_at=pd.Timestamp("2026-08-31T09:30:00+08:00"),
+        timing_version=daily_paper.POST_BUNDLE_KNOWN_AT_TIMING_VERSION,
+    )
+    assert pd.Timestamp(clamped) == pd.Timestamp("2026-08-28T15:05:00+08:00")
     with pytest.raises(ValueError, match="must precede"):
         daily_paper._decision_timestamp(
-            pd.Timestamp("2026-08-28"),
             pd.Timestamp("2026-08-31"),
-            known_at=pd.Timestamp("2026-08-31T09:30:00+08:00"),
+            pd.Timestamp("2026-08-31"),
+            known_at=pd.Timestamp("2026-08-31T16:00:00+08:00"),
             timing_version=daily_paper.POST_BUNDLE_KNOWN_AT_TIMING_VERSION,
         )
 

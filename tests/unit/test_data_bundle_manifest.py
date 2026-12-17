@@ -51,6 +51,20 @@ def test_bundle_manifest_round_trip_and_provider_snapshot(tmp_path: Path) -> Non
     assert write_bundle_manifest(tmp_path, source_provider="test", source_version="1") == manifest
 
 
+def test_bundle_manifest_accepts_legacy_frame_sha256(tmp_path: Path) -> None:
+    _write_bundle(tmp_path)
+    manifest_path = write_bundle_manifest(tmp_path, source_provider="test", source_version="legacy")
+    raw = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    from etf_strategy_admission.data.bundle import _legacy_frame_sha256
+
+    for entry in raw["tables"]:
+        frame = pd.read_parquet(tmp_path / entry["relative_path"])
+        entry["frame_sha256"] = _legacy_frame_sha256(frame)
+    manifest_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    receipt = verify_bundle_manifest(tmp_path, manifest_path)
+    assert receipt["status"] == "PASS"
+
+
 def test_bundle_manifest_detects_table_drift(tmp_path: Path) -> None:
     _write_bundle(tmp_path)
     manifest = write_bundle_manifest(tmp_path)

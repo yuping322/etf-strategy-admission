@@ -12,7 +12,7 @@ WORK_ROOT=""
 TARGET_DATE="auto"
 PYTHON_BIN=""
 CLI_BIN=""
-CODE_VERSION_TAG="${ETF_ADMISSION_RELEASE_ID:-v2.1.1-paper-combos}"
+CODE_VERSION_TAG="${ETF_ADMISSION_RELEASE_ID:-v2.1.2-paper-combos}"
 BOOTSTRAP_DAYS="${ETF_ADMISSION_BOOTSTRAP_DAYS:-760}"
 TENCENT_ENDPOINT="${ETF_ADMISSION_TENCENT_ENDPOINT:-https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get}"
 
@@ -127,27 +127,36 @@ PY
 TODAY_CST="$(date +%F)"
 NOW_HHMM="$(date +%H%M)"
 NOW_HHMM_NUM="$((10#$NOW_HHMM))"
+# For auto/latest_closed, always target the latest XSHG session whose 15:05 CST
+# close cutoff has already passed. This survives GHA schedule delays that slip
+# past midnight and avoids asking providers for an unclosed session.
 if [[ "$TARGET_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
   FETCH_END="$TARGET_DATE"
-elif { [ "$TARGET_DATE" = "latest_closed" ] || [ "$TARGET_DATE" = "auto" ]; } && [ "$NOW_HHMM_NUM" -lt 1505 ]; then
-  FETCH_END="$("$PYTHON_BIN" - "$TODAY_CST" <<'PY'
-import datetime, sys
-try:
-    import pandas as pd
-    from etf_strategy_admission.data.trading_calendar import sessions
-    today = pd.Timestamp(sys.argv[1]).normalize()
-    prev = sessions(today - pd.Timedelta(days=15), today - pd.Timedelta(days=1))
-    if len(prev):
-        print(prev[-1].date().isoformat())
-        sys.exit(0)
-except Exception:
-    pass
-print((datetime.date.fromisoformat(sys.argv[1]) - datetime.timedelta(days=1)).isoformat())
+elif [ "$TARGET_DATE" = "latest_closed" ] || [ "$TARGET_DATE" = "auto" ]; then
+  FETCH_END="$("$PYTHON_BIN" - <<'PY'
+import datetime
+import pandas as pd
+from etf_strategy_admission.data.trading_calendar import sessions
+
+now = pd.Timestamp.now(tz="Asia/Shanghai")
+start = (now.normalize() - pd.Timedelta(days=20)).tz_localize(None)
+end = now.normalize().tz_localize(None)
+sess = sessions(start, end)
+closed = []
+for ts in sess:
+    cutoff = pd.Timestamp(ts.date(), tz="Asia/Shanghai") + pd.Timedelta(hours=15, minutes=5)
+    if now >= cutoff:
+        closed.append(ts)
+if closed:
+    print(closed[-1].date().isoformat())
+else:
+    print((now.date() - datetime.timedelta(days=1)).isoformat())
 PY
 )"
 else
   FETCH_END="$TODAY_CST"
 fi
+echo "[${COMBO_NAME}] Resolved FETCH_END=${FETCH_END} (target_date=${TARGET_DATE}, CST ${NOW_HHMM})"
 BOOTSTRAP_START="$("$PYTHON_BIN" - "$FETCH_END" "$BOOTSTRAP_DAYS" <<'PY'
 import datetime, sys
 d = datetime.date.fromisoformat(sys.argv[1]) - datetime.timedelta(days=int(sys.argv[2]))
@@ -174,25 +183,46 @@ if [ -n "$PREV_BUNDLE" ] && [ -f "$PREV_BUNDLE/bundle_manifest.yaml" ]; then
   echo "[${COMBO_NAME}] Updating data bundle incrementally from ${PREV_BUNDLE} (target=${FETCH_END})..."
   TMP_POINTER="$RUNTIME_DIR/pointer.txt"
   fetch_ok=0
-  for attempt in 1 2 3; do
-    if "$PYTHON_BIN" "$REPO_ROOT/scripts/update_tencent_etf_bundle.py" \
-      --previous "$PREV_BUNDLE" \
-      --output-root "$BUNDLE_ROOT" \
-      --target-date "$FETCH_END" \
-      --pointer "$TMP_POINTER" \
-      --source-config "$RUNTIME_SOURCES" \
-      --universe-config "$UNIVERSE_CONFIG" \
-      --catalog "$CATALOG_CONFIG"; then
-      fetch_ok=1
-      break
-    fi
-    echo "[${COMBO_NAME}] Incremental update attempt ${attempt} failed; retrying..." >&2
-    sleep $((attempt * 10))
+  fetch_targets=("$FETCH_END")
+  # If providers lag the just-closed session, fall back one closed session.
+  FALLBACK_END="$("$PYTHON_BIN" - "$FETCH_END" <<'PY'
+import datetime, sys
+import pandas as pd
+from etf_strategy_admission.data.trading_calendar import sessions
+end = pd.Timestamp(sys.argv[1]).normalize()
+prev = sessions(end - pd.Timedelta(days=15), end - pd.Timedelta(days=1))
+if len(prev):
+    print(prev[-1].date().isoformat())
+else:
+    print((datetime.date.fromisoformat(sys.argv[1]) - datetime.timedelta(days=1)).isoformat())
+PY
+)"
+  if [ -n "$FALLBACK_END" ] && [ "$FALLBACK_END" != "$FETCH_END" ]; then
+    fetch_targets+=("$FALLBACK_END")
+  fi
+  for fetch_target in "${fetch_targets[@]}"; do
+    for attempt in 1 2 3; do
+      if "$PYTHON_BIN" "$REPO_ROOT/scripts/update_tencent_etf_bundle.py" \
+        --previous "$PREV_BUNDLE" \
+        --output-root "$BUNDLE_ROOT" \
+        --target-date "$fetch_target" \
+        --pointer "$TMP_POINTER" \
+        --source-config "$RUNTIME_SOURCES" \
+        --universe-config "$UNIVERSE_CONFIG" \
+        --catalog "$CATALOG_CONFIG"; then
+        fetch_ok=1
+        FETCH_END="$fetch_target"
+        break 2
+      fi
+      echo "[${COMBO_NAME}] Incremental update target=${fetch_target} attempt ${attempt} failed; retrying..." >&2
+      sleep $((attempt * 10))
+    done
+    echo "[${COMBO_NAME}] Incremental update failed for ${fetch_target}; trying older closed session if available..." >&2
   done
   if [ "$fetch_ok" -eq 1 ] && [ -f "$TMP_POINTER" ]; then
     ACTIVE_BUNDLE="$(sed -n '1p' "$TMP_POINTER" | tr -d '\r\n')"
   else
-    echo "[${COMBO_NAME}] Incremental update failed after 3 attempts; falling back to prior verified bundle for fail-closed check." >&2
+    echo "[${COMBO_NAME}] Incremental update failed after retries; falling back to prior verified bundle for fail-closed check." >&2
     ACTIVE_BUNDLE="$PREV_BUNDLE"
   fi
 else
@@ -238,10 +268,11 @@ for d in "$BUNDLE_ROOT"/*; do
   fi
 done
 
-# Resolve target date for latest_closed or pre-close auto runs (e.g., GHA delayed cron)
+# Resolve paper target to the bundle's latest session for latest_closed/auto.
+# Explicit YYYY-MM-DD stays pinned so fail-closed stale checks remain meaningful.
 STAGE="resolve_target_date"
 RESOLVED_TARGET_DATE="$TARGET_DATE"
-if [ "$TARGET_DATE" = "latest_closed" ] || { [ "$TARGET_DATE" = "auto" ] && [ "$NOW_HHMM_NUM" -lt 1505 ]; }; then
+if [ "$TARGET_DATE" = "latest_closed" ] || [ "$TARGET_DATE" = "auto" ]; then
   RESOLVED_TARGET_DATE="$("$PYTHON_BIN" - "$ACTIVE_BUNDLE" <<'PY'
 import sys, pandas as pd
 from pathlib import Path

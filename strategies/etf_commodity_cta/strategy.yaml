@@ -1,0 +1,18 @@
+schema_version: etf_strategy_card/1.0
+strategy_id: etf_commodity_cta
+version: v1
+display_name: ETF Commodity Futures CTA Trend Sleeve
+status: registered
+family: momentum
+hypothesis: {economic_logic: "allocate bi-weekly across on-exchange commodity futures ETFs (gold, non-ferrous metals, soymeal, energy/chemicals) by inverse 60-day volatility whenever price exceeds MA60 with positive 60-day return, parking idle budget in government bonds", expected_edge: "deliver strong inflation-hedge and crisis-alpha diversification with ~0.28 correlation to equity momentum strategies", falsification: "choppy range-bound commodity markets cause repeated false trend entries and exits"}
+universe: {sleeves: [commodity, defensive], universe_policy: liquid_etf_v1, min_listing_days: 0, min_adv_20d_cny: 0, clone_policy: best_liquidity_tracking_cost}
+signal_definition: {implementation: commodity_cta_v1, trend_window: 60, vol_window: 60, max_commodity_exposure: 0.60, score: inverse_vol_trend, selection: {type: trend_filtered_all}, allocation: {type: inverse_vol_capped}, rebalance: {type: biweekly}}
+execution: {decision_time: T_close, effective_from: T_plus_1_open, primary_model: next_open, alternatives: [], max_participation: 0.02, min_trade_notional_cny: 10000, allow_renormalize_after_reject: false}
+data:
+  sources: [{logical_name: etf_market_daily, known_at: T_close}, {logical_name: etf_instrument_master, known_at: effective_interval}]
+  point_in_time_risks: [listing_history, futures_roll_yield_drag]
+evidence: {external_project: institutional_round3_6_admission_20261217, external_code_revision: pending, source_evidence_id: round6_commodity_cta_5etf_v1_20261217, equivalence_status: pending, experiment_family: etf_commodity_cta, final_experiment_id: pending, trial_census_status: missing, research_period: [2020-05-06, 2022-12-30], validation_period: [2023-01-03, 2024-06-28], lockbox_period: [2024-07-01, 2026-12-14]}
+expected_defects: [commodity_whipsaw, futures_contango_roll_drag, smaller_commodity_etf_liquidity]
+risk_budget: {max_portfolio_weight: 1.0, max_single_etf_weight: 0.40, max_sleeve_weight: 0.65, max_underlying_index_weight: 0.45, max_monthly_turnover: 1.0}
+admission: {requested_role: Diversifier, minimum_decision: Watch, hard_blocks: [pit_failed, accounting_unbalanced, no_lockbox]}
+ownership: {owner: etf_research, created_at: 2026-12-17T10:00:00+08:00, strategy_entrypoint: etf_commodity_cta:generate_intent}

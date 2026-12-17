@@ -472,3 +472,48 @@ instruments:
     delisting_date: null
     underlying_market_id: NDX
     tracking_index: null
+  510050.SH:
+    asset_type: etf
+    product_type: domestic_equity
+    cross_border: false
+    cash_equivalent: false
+    currency: CNY
+    sleeve: broad_style
+    sector: large_cap_equity
+    clone_group_id: SSE50
+    settlement_cycle: T+1
+    listing_date: '2005-02-23'
+    delisting_date: null
+    underlying_market_id: SSE50
+    tracking_index:
+      code: 000016.SH
+      index_id: SSE50
+      role: equity_index
+  512480.SH:
+    asset_type: etf
+    product_type: domestic_equity
+    cross_border: false
+    cash_equivalent: false
+    currency: CNY
+    sleeve: sector_theme
+    sector: semiconductor
+    clone_group_id: SEMICONDUCTOR
+    settlement_cycle: T+1
+    listing_date: '2019-06-12'
+    delisting_date: null
+    underlying_market_id: H30184
+    tracking_index: null
+  512660.SH:
+    asset_type: etf
+    product_type: domestic_equity
+    cross_border: false
+    cash_equivalent: false
+    currency: CNY
+    sleeve: sector_theme
+    sector: defense
+    clone_group_id: DEFENSE
+    settlement_cycle: T+1
+    listing_date: '2016-08-08'
+    delisting_date: null
+    underlying_market_id: 399967.SZ
+    tracking_index: null

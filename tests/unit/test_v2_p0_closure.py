@@ -110,7 +110,7 @@ class _FakeDualFetcher:
 
 def test_wp1_instrument_catalog_loads_repo_config() -> None:
     catalog = load_instrument_catalog(REPO_ROOT / "config" / "instrument_catalog.yaml")
-    assert len(catalog.entries) == 31
+    assert len(catalog.entries) == 34
     assert catalog.entries["510300.SH"].settlement_cycle == "T+1"
     assert catalog.entries["510300.SH"].tracking_index is not None
     assert catalog.entries["510300.SH"].tracking_index.code == "000300.SH"

@@ -1,0 +1,18 @@
+schema_version: etf_strategy_card/1.0
+strategy_id: etf_hrp_global
+version: v1
+display_name: ETF Global Hierarchical Risk Parity (HRP)
+status: registered
+family: allocation
+hypothesis: {economic_logic: "cluster global equity, dividend, overseas, and gold ETFs hierarchically by return correlation and allocate risk via recursive bisection alongside a 45% treasury bond anchor", expected_edge: "eliminate correlated domestic-equity crowding and matrix-inversion instability, outperforming naive inverse-volatility parity with ultra-low turnover", falsification: "global correlation spikes to 1.0 across all equities, gold, and bonds simultaneously erase clustering benefits"}
+universe: {sleeves: [broad_style, commodity, defensive, diversifier], universe_policy: liquid_etf_v1, min_listing_days: 0, min_adv_20d_cny: 0, clone_policy: best_liquidity_tracking_cost}
+signal_definition: {implementation: hrp_global_v1, cov_window: 120, risk_budget_weight: 0.55, score: hrp_weight, selection: {type: all_clustered}, allocation: {type: hierarchical_risk_parity}, rebalance: {type: monthly}}
+execution: {decision_time: T_close, effective_from: T_plus_1_open, primary_model: next_open, alternatives: [], max_participation: 0.02, min_trade_notional_cny: 10000, allow_renormalize_after_reject: false}
+data:
+  sources: [{logical_name: etf_market_daily, known_at: T_close}, {logical_name: etf_instrument_master, known_at: effective_interval}]
+  point_in_time_risks: [listing_history, covariance_window_history]
+evidence: {external_project: institutional_round3_6_admission_20261217, external_code_revision: pending, source_evidence_id: round4_hrp_global_10etf_v1_20261217, equivalence_status: pending, experiment_family: etf_hrp_global, final_experiment_id: pending, trial_census_status: missing, research_period: [2016-01-04, 2021-12-31], validation_period: [2022-01-04, 2022-12-30], lockbox_period: [2023-01-03, 2026-12-14]}
+expected_defects: [simultaneous_stock_bond_gold_selloff, static_bond_anchor_drag_in_rate_hikes]
+risk_budget: {max_portfolio_weight: 1.0, max_single_etf_weight: 0.45, max_sleeve_weight: 0.70, max_underlying_index_weight: 0.45, max_monthly_turnover: 0.5}
+admission: {requested_role: Diversifier, minimum_decision: Watch, hard_blocks: [pit_failed, accounting_unbalanced, no_lockbox]}
+ownership: {owner: etf_research, created_at: 2026-12-17T10:00:00+08:00, strategy_entrypoint: etf_hrp_global:generate_intent}

@@ -18,7 +18,7 @@ def test_formal_registry_lock_matches_all_formal_bundles() -> None:
         project_root=root,
     )
     assert receipt["status"] == "PASS"
-    assert receipt["strategy_count"] == 16
+    assert receipt["strategy_count"] == 21
 
     raw = yaml.safe_load((root / "dependency/strategy_registry.lock.yaml").read_text())
     assert all(item.get("strategy_module_sha256") for item in raw["strategies"])

@@ -1,0 +1,20 @@
+schema_version: etf_strategy_profile/1.0
+strategy_id: etf_lowvol_max_quality
+strategy_version: v1
+profile_id: lowvol_max_k4_monthly_v1
+required_history_sessions: {etf_market_daily: 121}
+universe: lowvol_max_quality_pool
+signal:
+  implementation: lowvol_max_quality_v1
+  vol_window: 60
+  trend_ma_window: 120
+  mom_window: 60
+  max_lottery_days: 3
+  top_n: 4
+  equity_budget: 0.50
+  gold_weight: 0.15
+  gold_security_code: 518880.SH
+  defensive_security_code: 511010.SH
+rebalance: {frequency: monthly}
+risk_budget: {max_single_etf_weight: 0.40, max_total_exposure: 1.0}
+execution_policy: {policy_id: etf_execution_policy, policy_version: "1.0"}

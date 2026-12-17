@@ -177,3 +177,60 @@ universes:
     - 511880.SH
     source_evidence_id: novel_4family_qdii_rv_10_v1_20261214
     effective_from: '2017-01-03'
+  hrp_global_10etf_pool:
+    tradable_codes:
+    - 510300.SH
+    - 510500.SH
+    - 159915.SZ
+    - 510880.SH
+    - 159920.SZ
+    - 513100.SH
+    - 513500.SH
+    - 513030.SH
+    - 518880.SH
+    - 511010.SH
+    source_evidence_id: round4_hrp_global_10etf_v1_20261217
+    effective_from: '2016-01-04'
+  commodity_cta_5etf_pool:
+    tradable_codes:
+    - 518880.SH
+    - 159980.SZ
+    - 159985.SZ
+    - 159981.SZ
+    - 511010.SH
+    source_evidence_id: round6_commodity_cta_5etf_v1_20261217
+    effective_from: '2020-05-06'
+  lowvol_max_quality_pool:
+    tradable_codes:
+    - 510300.SH
+    - 510500.SH
+    - 159915.SZ
+    - 510880.SH
+    - 510050.SH
+    - 512100.SH
+    - 512010.SH
+    - 512880.SH
+    - 159928.SZ
+    - 512480.SH
+    - 512660.SH
+    - 513100.SH
+    - 513500.SH
+    - 513030.SH
+    - 159920.SZ
+    - 518880.SH
+    - 511010.SH
+    source_evidence_id: round5_lowvol_max_quality_v1_20261217
+    effective_from: '2016-01-04'
+  macro_rate_erp_pool:
+    tradable_codes:
+    - 510300.SH
+    - 510500.SH
+    - 510880.SH
+    - 513500.SH
+    - 513100.SH
+    - 518880.SH
+    - 511010.SH
+    - 511260.SH
+    source_evidence_id: round3_4_macro_rate_erp_v1_20261217
+    effective_from: '2016-01-04'
+

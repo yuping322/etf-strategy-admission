@@ -26,6 +26,18 @@ strategies:
     fixture_v1: 5c339069b7a40f0109e3ff0a5cb98620ca4d87885e01cc972f2a0fe1795814a8
     jk2bt_v1: fd828aa66056dd7f44d7ae4b77d413469781db26d44ddf0b249ba8630b3cbeb7
   data_requirements_sha256: d679cc752ed6728c2234606f366b65ac091d8c0f878ef98fe638bc8e4a96cb33
+- strategy_id: etf_commodity_cta
+  version: v1
+  distribution: etf-strategy-commodity-cta
+  distribution_version: 0.1.0
+  bundle: strategies/etf_commodity_cta
+  strategy_entrypoint: etf_commodity_cta:generate_intent
+  strategy_module_sha256: 28e8200a7d9fd105397ad47cb1d603349d3d160e794a35fc5731e0b993e3eb44
+  card_sha256: fcc61b05ae83616dfab16fa4d444330ccba0a77c047b1848b5532b660c915423
+  profile_sha256:
+    commodity_cta_5etf_v1: 5a6ae39f21a35e8ef265807640d84cbc19f605396e4b317decdf5ab3aa651867
+    fixture_v1: 24d5b2a466c4251e688fbe323a6cce9e9f3bc4a2b20f10677d25167e7a576b87
+  data_requirements_sha256: 62378e801ce30961c63a5f1cfec9aba02afba396056ce6afbb7b5f55d9efccd0
 - strategy_id: etf_contrarian_fear_greed
   version: v1
   distribution: etf-strategy-contrarian-fear-greed
@@ -63,6 +75,18 @@ strategies:
     fixture_v1: 4ff27d541b41f4df202bda344e98a670f67083598c1cfe679247678a5f36aa40
     jk2bt_v1: 910321caaf9c0250e7a8f842f8cf785a391275bb448cff2ea798e259d560155a
   data_requirements_sha256: 4fb87c3fd7050d1006fb8eccb656f2e8fa9e10944fca0858183691a26f8fd7dd
+- strategy_id: etf_erp_risk_parity
+  version: v1
+  distribution: etf-strategy-erp-risk-parity
+  distribution_version: 0.1.0
+  bundle: strategies/etf_erp_risk_parity
+  strategy_entrypoint: etf_erp_risk_parity:generate_intent
+  strategy_module_sha256: 1965dbf1adb0f442c79674d79a9d817941d15b3fffc935ca88d0ba830fabf37a
+  card_sha256: f59d525aa0319a949bc5497a9f420a0d2be1de9574a66cb28d3a27a3f4b4fe21
+  profile_sha256:
+    erp_rp_tilt_monthly_v1: 4d71e6e709846c13604f4dcd7f0dca0f3f94ce68fe960b8d846a921153774acb
+    fixture_v1: 9b18a770c37489d984b7fb64d5853a622ff38fc2202c842dce2ea162e02cd43a
+  data_requirements_sha256: 8240b9bd9a2947538e48817414d8aecdf3c5ba486f46d9744d8ca545317f0bac
 - strategy_id: etf_fixed_income_plus
   version: v1
   distribution: etf-strategy-fixed-income-plus
@@ -76,6 +100,18 @@ strategies:
     fixture_v1: a6420248c0dfa79c28a02a9a6766af933ad8c1efafcc19354b2afb6be408a56c
     vol_balance_etf_v1: b653428a6a606a79d00e995a6c9d018f7e43b8d51863a2b34a046079794f937b
   data_requirements_sha256: 58c2c3be459b34f160db0029d03990ffe12549153c134dd921b2946923f94193
+- strategy_id: etf_hrp_global
+  version: v1
+  distribution: etf-strategy-hrp-global
+  distribution_version: 0.1.0
+  bundle: strategies/etf_hrp_global
+  strategy_entrypoint: etf_hrp_global:generate_intent
+  strategy_module_sha256: 5e891afffc9db2a2b8e082129e97281f215e03bfb78e1c0968aab5d273e308b3
+  card_sha256: 6b1ebb9cde913bac6e71b0c617de557b5703cd58517ef254c0976ee53397db3d
+  profile_sha256:
+    fixture_v1: 332869aaed90669498e1194ed356795f3cd29928e760c2eb42b09e008e998087
+    hrp_global_10etf_v1: d4174b01111273e7653901d7852b1ce7b7182ccb4cc5312b92bed1bf92c4e1e8
+  data_requirements_sha256: b1bd8ce7163626e56546ea2d5ed4ae80b3357aef5848bae9211a4b69c422d6c5
 - strategy_id: etf_industry_rotation
   version: v1
   distribution: etf-strategy-industry-rotation
@@ -88,6 +124,30 @@ strategies:
     fixture_v1: 0ab505a35bd5851b4a848528cf6a726db2c998e93889490a1e714b94bae18458
     jk2bt_v1: 302fc85d74bb1b528c020bb2f46600fd7728d513131654353e08e6fa6b543236
   data_requirements_sha256: 99de4af64e6b0c7e4bb5a99b17b7eeaf6d0c1b9dc63c27aa862d942b14b0c05c
+- strategy_id: etf_lowvol_max_quality
+  version: v1
+  distribution: etf-strategy-lowvol-max-quality
+  distribution_version: 0.1.0
+  bundle: strategies/etf_lowvol_max_quality
+  strategy_entrypoint: etf_lowvol_max_quality:generate_intent
+  strategy_module_sha256: d5e09a661f6a9bd78cb25d30110ca10cf54566b26b85a59ea965481de808f15c
+  card_sha256: 8ee23973f0ee93fad1d06eeb7e12a6f37a588bbe43bd01f6ae0abe9c881b3cb7
+  profile_sha256:
+    fixture_v1: 51b608eb2c66e31f990d30e594b2de24b347ce1858f7dbf3faf6feb1d8d33e37
+    lowvol_max_k4_monthly_v1: 85c60657425b7cc6d1827301f9e2a823ec629ea472af08ce91f2812c20bd25fb
+  data_requirements_sha256: c3d6cbd87584471d14095652a392b7259cae96333c7f1bb1df4760af75c35746
+- strategy_id: etf_macro_rate_timing
+  version: v1
+  distribution: etf-strategy-macro-rate-timing
+  distribution_version: 0.1.0
+  bundle: strategies/etf_macro_rate_timing
+  strategy_entrypoint: etf_macro_rate_timing:generate_intent
+  strategy_module_sha256: df2e641ef0aebe264d181cdd4ed375a39fd0ff2e2bf98d92c53770b1a2ee064d
+  card_sha256: 3cbaeacfa6daf6bd5328a72aa79c894f9d4873935798550c7037e4655e5d8cff
+  profile_sha256:
+    fixture_v1: 15244f605bd83b05f5ce46484c44c41fa46480f22df6d976761edd1ff0d0b2cf
+    macro_rate_cn_us10y_v1: 9112fe431f92decf35250089f78da7840e2e7923d8524a48ed1ebf8e7b41cc8c
+  data_requirements_sha256: a45225ac9835f92d52bb75335b49116cb1124c1a89e5ab0dd2c1477bb6723782
 - strategy_id: etf_momentum_classic
   version: v1
   distribution: etf-strategy-momentum-classic

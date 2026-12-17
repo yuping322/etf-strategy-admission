@@ -134,6 +134,11 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             reason_codes=("INSUFFICIENT_CTA_HISTORY",),
         )
 
+    max_sleeve = (
+        float(request.runtime.max_sleeve_weight)
+        if getattr(request.runtime, "max_sleeve_weight", None) is not None
+        else 1.0
+    )
     total_risky = sum(raw_weights.values())
     final_weights: dict[str, float] = {}
     if total_risky > 1.0:
@@ -143,26 +148,22 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         for code, val in raw_weights.items():
             if val > 1e-12:
                 final_weights[code] = min(val, max_single)
-        idle = max(0.0, 1.0 - sum(final_weights.values()))
-        max_sleeve = (
-            float(request.runtime.max_sleeve_weight)
-            if getattr(request.runtime, "max_sleeve_weight", None) is not None
-            else 1.0
+    _cap_sleeve_weights(final_weights, meta_by_code, max_sleeve)
+    idle = max(0.0, 1.0 - sum(final_weights.values()))
+    def_ladder = [c for c in defensive_codes if c in meta_by_code]
+    for dcode in def_ladder:
+        if idle <= 1e-12:
+            break
+        d_sleeve = str(meta_by_code[dcode]["sleeve"])
+        sleeve_used = sum(
+            w for c, w in final_weights.items() if str(meta_by_code[c]["sleeve"]) == d_sleeve
         )
-        def_ladder = [c for c in defensive_codes if c in meta_by_code]
-        for dcode in def_ladder:
-            if idle <= 1e-12:
-                break
-            d_sleeve = str(meta_by_code[dcode]["sleeve"])
-            sleeve_used = sum(
-                w for c, w in final_weights.items() if str(meta_by_code[c]["sleeve"]) == d_sleeve
-            )
-            sleeve_room = max(0.0, max_sleeve - sleeve_used)
-            room = min(max(0.0, max_single - final_weights.get(dcode, 0.0)), sleeve_room)
-            def_w = min(idle, room)
-            if def_w > 1e-12:
-                final_weights[dcode] = final_weights.get(dcode, 0.0) + def_w
-                idle -= def_w
+        sleeve_room = max(0.0, max_sleeve - sleeve_used)
+        room = min(max(0.0, max_single - final_weights.get(dcode, 0.0)), sleeve_room)
+        def_w = min(idle, room)
+        if def_w > 1e-12:
+            final_weights[dcode] = final_weights.get(dcode, 0.0) + def_w
+            idle -= def_w
 
     target_rows: list[dict[str, object]] = []
     obs_by_code = {str(r["security_code"]): r for r in obs_rows}
@@ -221,3 +222,23 @@ def _replay_donchian_state(
         elif in_pos and px < float(lo_prev[idx]):
             in_pos = False
     return 1.0 if in_pos else 0.0
+
+
+def _cap_sleeve_weights(
+    weights: dict[str, float],
+    meta_by_code: dict[str, pd.Series],
+    max_sleeve: float,
+) -> None:
+    """Proportionally trim any sleeve exceeding max_sleeve in place."""
+    if max_sleeve >= 1.0 - 1e-12:
+        return
+    by_sleeve: dict[str, list[str]] = {}
+    for code, w in weights.items():
+        if w > 1e-12 and code in meta_by_code:
+            by_sleeve.setdefault(str(meta_by_code[code]["sleeve"]), []).append(code)
+    for sleeve_codes in by_sleeve.values():
+        total = sum(weights[c] for c in sleeve_codes)
+        if total > max_sleeve + 1e-12:
+            factor = max_sleeve / total
+            for c in sleeve_codes:
+                weights[c] = weights[c] * factor

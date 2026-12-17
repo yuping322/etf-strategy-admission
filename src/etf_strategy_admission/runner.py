@@ -721,7 +721,10 @@ class _ScenarioResult:
 
 
 def _parse_known_at_utc(series: pd.Series) -> pd.Series:
-    """Parse possibly mixed naive/tz-aware known_at values, localizing naive to Asia/Shanghai before UTC."""
+    """
+    Parse possibly mixed naive/tz-aware known_at values, localizing naive to Asia/Shanghai before
+    UTC.
+    """
     if series.empty:
         return pd.Series(dtype="datetime64[ns, UTC]", index=series.index)
     if pd.api.types.is_datetime64_any_dtype(series):
@@ -1178,8 +1181,9 @@ def _should_rebalance(
         if calendar is not None and len(calendar) > 0:
             normalized_cal = pd.DatetimeIndex(calendar).normalize()
             elapsed_sessions = int(
-                ((normalized_cal > previous.normalize()) & (normalized_cal <= as_of.normalize()))
-                .sum()
+                (
+                    (normalized_cal > previous.normalize()) & (normalized_cal <= as_of.normalize())
+                ).sum()
             )
             if elapsed_sessions < hold_days:
                 return False
@@ -1624,9 +1628,11 @@ def _historical_known_cutoffs(
             known_at = known_at.dt.tz_localize("Asia/Shanghai")
         else:
             known_at = known_at.dt.tz_convert("Asia/Shanghai")
-        known_by_session = pd.DataFrame(
-            {"trade_date": dates.dt.normalize(), "known_at": known_at}
-        ).groupby("trade_date", sort=False)["known_at"].max()
+        known_by_session = (
+            pd.DataFrame({"trade_date": dates.dt.normalize(), "known_at": known_at})
+            .groupby("trade_date", sort=False)["known_at"]
+            .max()
+        )
         for session, cutoff in known_by_session.items():
             timestamp = pd.Timestamp(cutoff)
             existing = cutoffs.get(pd.Timestamp(session))

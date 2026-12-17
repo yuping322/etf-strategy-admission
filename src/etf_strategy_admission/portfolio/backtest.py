@@ -88,7 +88,10 @@ def run_portfolio_backtest(
     """Run an immutable multi-strategy portfolio backtest with net-order execution."""
     resolved_output_root = Path(output_root).expanduser().resolve()
     resolved_run_dir = (resolved_output_root / run_id).resolve()
-    if not resolved_run_dir.is_relative_to(resolved_output_root) or resolved_run_dir == resolved_output_root:
+    if (
+        not resolved_run_dir.is_relative_to(resolved_output_root)
+        or resolved_run_dir == resolved_output_root
+    ):
         raise ValueError(f"run_id escapes output_root: {run_id}")
 
     policy = load_portfolio_policy(policy_path)
@@ -149,9 +152,7 @@ def run_portfolio_backtest(
         pmap = profile_map or {}
         prof_id = pmap.get(key_str) or pmap.get(spec.strategy_id)
         if prof_id is None:
-            version_matched = [
-                pid for pid in profile_paths if pid.endswith(f"_{spec.version}")
-            ]
+            version_matched = [pid for pid in profile_paths if pid.endswith(f"_{spec.version}")]
             prof_id = (
                 version_matched[0]
                 if version_matched

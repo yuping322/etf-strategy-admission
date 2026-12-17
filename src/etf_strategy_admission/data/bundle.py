@@ -206,6 +206,17 @@ def verify_bundle_manifest(
         checked.append(
             {"logical_name": logical_name, "status": "PASS" if not mismatches else "BLOCK"}
         )
+    base_resolved = bundle_root.resolve()
+    if bundle_root.is_dir():
+        for child in sorted(bundle_root.rglob("*")):
+            if child.is_symlink():
+                try:
+                    resolved = child.resolve()
+                except OSError:
+                    issues.append(f"bundle_symlink_escape:{child.relative_to(bundle_root)}")
+                    continue
+                if not resolved.is_relative_to(base_resolved):
+                    issues.append(f"bundle_symlink_escape:{child.relative_to(bundle_root)}")
     issues.extend(_verify_dataset_readiness(bundle_root, raw, entries))
     issues.extend(_verify_price_basis(bundle_root, raw, entries))
     return {
@@ -520,7 +531,8 @@ def _verify_corporate_action_integrity(
         ordered["open"] = pd.to_numeric(ordered["open"], errors="coerce")
     ordered = (
         ordered.loc[ordered["trade_date"].notna()]
-        .sort_values(["security_code", "trade_date"])
+        .sort_values(["security_code", "trade_date"], kind="mergesort")
+        .drop_duplicates(subset=["security_code", "trade_date"], keep="last")
         .reset_index(drop=True)
     )
 
@@ -532,7 +544,16 @@ def _verify_corporate_action_integrity(
         for i in range(1, len(dates)):
             prev_c, curr_c = closes[i - 1], closes[i]
             prev_f, curr_f = factors[i - 1], factors[i]
-            if prev_c > 0 and curr_c > 0 and prev_f > 0 and curr_f > 0:
+            if (
+                np.isfinite(prev_c)
+                and np.isfinite(curr_c)
+                and np.isfinite(prev_f)
+                and np.isfinite(curr_f)
+                and prev_c > 0
+                and curr_c > 0
+                and prev_f > 0
+                and curr_f > 0
+            ):
                 raw_ret = curr_c / prev_c - 1.0
                 adj_ret = (curr_c * curr_f) / (prev_c * prev_f) - 1.0
                 if raw_ret < -0.50 and adj_ret < -0.50 and abs(curr_f / prev_f - 1.0) < 0.01:

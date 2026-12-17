@@ -123,7 +123,11 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         sub = _sub(code)
         if sub.empty:
             return pd.Series(dtype=float)
-        s = pd.to_numeric(sub.set_index("trade_date")["close"], errors="coerce").dropna().astype(float)
+        s = (
+            pd.to_numeric(sub.set_index("trade_date")["close"], errors="coerce")
+            .dropna()
+            .astype(float)
+        )
         return s[np.isfinite(s) & (s > 0)]
 
     def _is_tradable(code: str) -> bool:
@@ -162,7 +166,9 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             reason_codes=("INSUFFICIENT_YTD_HISTORY",),
         )
     div_ytd_pct = (float(s_div.iloc[-1]) / float(prev_yr.iloc[-1]) - 1.0) * 100.0
-    div_ok = bool(np.isfinite(div_ytd_pct) and div_ytd_pct > div_ytd_floor and _is_tradable(dividend_code))
+    div_ok = bool(
+        np.isfinite(div_ytd_pct) and div_ytd_pct > div_ytd_floor and _is_tradable(dividend_code)
+    )
 
     idx_sub["trade_date"] = pd.to_datetime(idx_sub["trade_date"])
     s_idx = (

@@ -1,9 +1,11 @@
-"""Unit tests for C8 fixes: daily_report XSS/path traversal/atomic I/O, config strict bools/paths, and CLI contracts."""
+"""
+Unit tests for C8 fixes: daily_report XSS/path traversal/atomic I/O, config strict bools/paths, and
+CLI contracts.
+"""
 
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -236,7 +238,12 @@ def test_daily_report_uses_atomic_write_text(
     )
     render_daily_report(job_manifest, tmp_path / "reports")
     names = {p.name for p in written_paths}
-    assert {"strategy_id=strat_a.html", "portfolio_id=port_a.html", "index.html", "latest.html"} <= names
+    assert {
+        "strategy_id=strat_a.html",
+        "portfolio_id=port_a.html",
+        "index.html",
+        "latest.html",
+    } <= names
 
 
 # ---------------------------------------------------------------------------

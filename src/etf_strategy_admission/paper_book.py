@@ -174,7 +174,9 @@ def _verify_book_config(root: Path, issues: list[str]) -> None:
 
 
 def replay_paper_book(root: Path) -> dict[str, Any]:
-    """Replay settled daily PnL per strategy in date order and reconcile NAV, cash, config & chain."""
+    """
+    Replay settled daily PnL per strategy in date order and reconcile NAV, cash, config & chain.
+    """
     sessions = sorted(root.glob("strategy_id=*/trade_date=*/manifest.json"))
     rows_by_strategy: dict[str, list[pd.DataFrame]] = {}
     config_hash_by_strategy: dict[str, str] = {}
@@ -340,9 +342,7 @@ def replay_paper_book(root: Path) -> dict[str, Any]:
         diff = abs(replay_nav - reported_nav)
         if not pd.notna(diff) or diff > tolerance:
             issues.append(
-                f"nav_replay_mismatch:{sid}"
-                if len(rows_by_strategy) > 1
-                else "nav_replay_mismatch"
+                f"nav_replay_mismatch:{sid}" if len(rows_by_strategy) > 1 else "nav_replay_mismatch"
             )
         if pd.notna(diff):
             max_diff = max(max_diff, diff)

@@ -1,4 +1,7 @@
-"""Regression tests for C2 execution simulator, accounting conservation, runner, and portfolio backtest."""
+"""
+Regression tests for C2 execution simulator, accounting conservation, runner, and portfolio
+backtest.
+"""
 
 from __future__ import annotations
 
@@ -122,9 +125,7 @@ def test_c2_explicit_fees_vs_implicit_slippage_cash_conservation() -> None:
         min_trade_notional=100.0,
         lot_size=100,
     )
-    bars = pd.DataFrame(
-        [{"security_code": "510300.SH", "open": 4.0, "close": 4.0, "amount": 1e9}]
-    )
+    bars = pd.DataFrame([{"security_code": "510300.SH", "open": 4.0, "close": 4.0, "amount": 1e9}])
     account = TargetWeightAccount(capital_base=1_000_000.0)
     account.on_session_start()
     res = execute_rebalance(
@@ -180,10 +181,9 @@ def test_c2_odd_lot_full_exit_exempts_min_notional_and_drift_threshold() -> None
         drift_threshold=0.05,
         lot_size=100,
     )
-    bars = pd.DataFrame(
-        [{"security_code": "510300.SH", "open": 4.0, "close": 4.0, "amount": 1e9}]
-    )
-    # 50 odd-lot shares worth 200 CNY out of 100,000 NAV (0.2% < 5% drift, 200 < 10,000 min_notional)
+    bars = pd.DataFrame([{"security_code": "510300.SH", "open": 4.0, "close": 4.0, "amount": 1e9}])
+    # 50 odd-lot shares worth 200 CNY out of 100,000 NAV (0.2% < 5% drift, 200 < 10,000
+    # min_notional)
     res = execute_rebalance(
         run_id="r1",
         strategy_id="s1",
@@ -223,10 +223,12 @@ def test_c2_buy_enforces_cash_buffer_and_pro_rata_allocation() -> None:
     )
     # NAV = 100,000, cash_buffer = 10% -> must reserve 10,000 cash.
     # Starting cash = 50,000 -> available_buy_cash = 40,000.
-    # Hold 50,000 of 511010.SH (not sold because target=0.5? Wait: let's hold 511010.SH at 0.1 and buy two at 0.4 each -> total 0.9 <= 1 - 0.1)
+    # Hold 50,000 of 511010.SH (not sold because target=0.5? Wait: let's hold 511010.SH at 0.1 and
+    # buy two at 0.4 each -> total 0.9 <= 1 - 0.1)
     # Better: cash=50,000, holdings={"511010.SH": 500 @ 100.0 = 50,000}, nav=100,000.
     # Targets: 511010.SH=0.5 (no trade), 510300.SH=0.2, 512880.SH=0.2 -> total target=0.90 <= 0.90.
-    # Now shrink cash to 30,000 (nav=80,000 -> reserved=8,000, available=22,000), targets: 511010.SH=0.5 (40k -> held 50k, wait no sell if 511010 is suspended!).
+    # Now shrink cash to 30,000 (nav=80,000 -> reserved=8,000, available=22,000), targets:
+    # 511010.SH=0.5 (40k -> held 50k, wait no sell if 511010 is suspended!).
     bars = pd.DataFrame(
         [
             {"security_code": "510300.SH", "open": 1.0, "close": 1.0, "amount": 1e9},
@@ -242,7 +244,8 @@ def test_c2_buy_enforces_cash_buffer_and_pro_rata_allocation() -> None:
     )
     # Held 511010.SH = 60,000 (suspended so cannot sell), cash = 40,000, nav = 100,000.
     # cash_buffer = 0.10 -> reserved = 10,000, available_buy_cash = 30,000.
-    # Target: 510300.SH = 0.45 (45,000), 512880.SH = 0.45 (45,000). Total requested = 90,000 > 30,000.
+    # Target: 510300.SH = 0.45 (45,000), 512880.SH = 0.45 (45,000). Total requested = 90,000 >
+    # 30,000.
     # Pro-rata: each must get 15,000 (not 30,000 for 510300.SH and 0 for 512880.SH)!
     res = execute_rebalance(
         run_id="r1",
@@ -278,82 +281,150 @@ def test_c2_direction_aware_price_limits_10_and_20_pct() -> None:
 
     # 1) 510300.SH (+10% limit up): buy blocked, sell allowed
     bars_up = pd.DataFrame(
-        [{"security_code": "510300.SH", "open": 4.40, "close": 4.40, "prev_close": 4.00, "amount": 1e9}]
+        [
+            {
+                "security_code": "510300.SH",
+                "open": 4.40,
+                "close": 4.40,
+                "prev_close": 4.00,
+                "amount": 1e9,
+            }
+        ]
     )
     buy_up = execute_rebalance(
-        run_id="r", strategy_id="s", strategy_version="v1", intent_id="i1",
+        run_id="r",
+        strategy_id="s",
+        strategy_version="v1",
+        intent_id="i1",
         trade_date=pd.Timestamp("2026-08-03"),
         current_prices={"510300.SH": 4.40},
         execution_bars=bars_up,
         target_weights={"510300.SH": 0.5},
         current_holdings={},
-        cash=100_000.0, scenario=scenario, nav=100_000.0, instrument_master=inst,
+        cash=100_000.0,
+        scenario=scenario,
+        nav=100_000.0,
+        instrument_master=inst,
     )
     assert buy_up.records.iloc[0]["reject_reason"] == "LIMIT_UP_LOCKED"
 
     sell_up = execute_rebalance(
-        run_id="r", strategy_id="s", strategy_version="v1", intent_id="i2",
+        run_id="r",
+        strategy_id="s",
+        strategy_version="v1",
+        intent_id="i2",
         trade_date=pd.Timestamp("2026-08-03"),
         current_prices={"510300.SH": 4.40},
         execution_bars=bars_up,
         target_weights={},
         current_holdings={"510300.SH": 1000.0},
-        cash=10_000.0, scenario=scenario, nav=14_400.0, instrument_master=inst,
+        cash=10_000.0,
+        scenario=scenario,
+        nav=14_400.0,
+        instrument_master=inst,
     )
     assert sell_up.records.iloc[0]["execution_status"] == "FILLED"
 
     # 2) 510300.SH (-10% limit down): sell blocked, buy allowed
     bars_dn = pd.DataFrame(
-        [{"security_code": "510300.SH", "open": 3.60, "close": 3.60, "prev_close": 4.00, "amount": 1e9}]
+        [
+            {
+                "security_code": "510300.SH",
+                "open": 3.60,
+                "close": 3.60,
+                "prev_close": 4.00,
+                "amount": 1e9,
+            }
+        ]
     )
     sell_dn = execute_rebalance(
-        run_id="r", strategy_id="s", strategy_version="v1", intent_id="i3",
+        run_id="r",
+        strategy_id="s",
+        strategy_version="v1",
+        intent_id="i3",
         trade_date=pd.Timestamp("2026-08-03"),
         current_prices={"510300.SH": 3.60},
         execution_bars=bars_dn,
         target_weights={},
         current_holdings={"510300.SH": 1000.0},
-        cash=10_000.0, scenario=scenario, nav=13_600.0, instrument_master=inst,
+        cash=10_000.0,
+        scenario=scenario,
+        nav=13_600.0,
+        instrument_master=inst,
     )
     assert sell_dn.records.iloc[0]["reject_reason"] == "LIMIT_DOWN_LOCKED"
 
     buy_dn = execute_rebalance(
-        run_id="r", strategy_id="s", strategy_version="v1", intent_id="i4",
+        run_id="r",
+        strategy_id="s",
+        strategy_version="v1",
+        intent_id="i4",
         trade_date=pd.Timestamp("2026-08-03"),
         current_prices={"510300.SH": 3.60},
         execution_bars=bars_dn,
         target_weights={"510300.SH": 0.5},
         current_holdings={},
-        cash=100_000.0, scenario=scenario, nav=100_000.0, instrument_master=inst,
+        cash=100_000.0,
+        scenario=scenario,
+        nav=100_000.0,
+        instrument_master=inst,
     )
     assert buy_dn.records.iloc[0]["execution_status"] == "FILLED"
 
     # 3) 588000.SH (STAR ±20%): +12% buy allowed, +20% buy blocked
     bars_star_12 = pd.DataFrame(
-        [{"security_code": "588000.SH", "open": 1.12, "close": 1.12, "prev_close": 1.00, "amount": 1e9}]
+        [
+            {
+                "security_code": "588000.SH",
+                "open": 1.12,
+                "close": 1.12,
+                "prev_close": 1.00,
+                "amount": 1e9,
+            }
+        ]
     )
     buy_star_12 = execute_rebalance(
-        run_id="r", strategy_id="s", strategy_version="v1", intent_id="i5",
+        run_id="r",
+        strategy_id="s",
+        strategy_version="v1",
+        intent_id="i5",
         trade_date=pd.Timestamp("2026-08-03"),
         current_prices={"588000.SH": 1.12},
         execution_bars=bars_star_12,
         target_weights={"588000.SH": 0.5},
         current_holdings={},
-        cash=100_000.0, scenario=scenario, nav=100_000.0, instrument_master=inst,
+        cash=100_000.0,
+        scenario=scenario,
+        nav=100_000.0,
+        instrument_master=inst,
     )
     assert buy_star_12.records.iloc[0]["execution_status"] == "FILLED"
 
     bars_star_20 = pd.DataFrame(
-        [{"security_code": "588000.SH", "open": 1.20, "close": 1.20, "prev_close": 1.00, "amount": 1e9}]
+        [
+            {
+                "security_code": "588000.SH",
+                "open": 1.20,
+                "close": 1.20,
+                "prev_close": 1.00,
+                "amount": 1e9,
+            }
+        ]
     )
     buy_star_20 = execute_rebalance(
-        run_id="r", strategy_id="s", strategy_version="v1", intent_id="i6",
+        run_id="r",
+        strategy_id="s",
+        strategy_version="v1",
+        intent_id="i6",
         trade_date=pd.Timestamp("2026-08-03"),
         current_prices={"588000.SH": 1.20},
         execution_bars=bars_star_20,
         target_weights={"588000.SH": 0.5},
         current_holdings={},
-        cash=100_000.0, scenario=scenario, nav=100_000.0, instrument_master=inst,
+        cash=100_000.0,
+        scenario=scenario,
+        nav=100_000.0,
+        instrument_master=inst,
     )
     assert buy_star_20.records.iloc[0]["reject_reason"] == "LIMIT_UP_LOCKED"
 
@@ -370,13 +441,19 @@ def test_c2_execution_scenario_parameter_validation() -> None:
     for sc in bad_scenarios:
         with pytest.raises(ValueError, match="out of bounds"):
             execute_rebalance(
-                run_id="r", strategy_id="s", strategy_version="v1", intent_id="i",
+                run_id="r",
+                strategy_id="s",
+                strategy_version="v1",
+                intent_id="i",
                 trade_date=pd.Timestamp("2026-08-03"),
                 current_prices={"510300.SH": 4.0},
                 execution_bars=bars,
                 target_weights={"510300.SH": 0.5},
                 current_holdings={},
-                cash=100_000.0, scenario=sc, nav=100_000.0, instrument_master=inst,
+                cash=100_000.0,
+                scenario=sc,
+                nav=100_000.0,
+                instrument_master=inst,
             )
 
 
@@ -394,8 +471,20 @@ def test_c2_same_day_dividend_before_split_and_last_price_adjusted() -> None:
     # Deliberately put split BEFORE cash_dividend on the same ex_date
     ca = pd.DataFrame(
         [
-            {"security_code": "510300.SH", "ex_date": "2026-08-05", "action_type": "split", "split_ratio": 2.0, "cash_per_share": 0.0},
-            {"security_code": "510300.SH", "ex_date": "2026-08-05", "action_type": "cash_dividend", "split_ratio": 1.0, "cash_per_share": 0.4},
+            {
+                "security_code": "510300.SH",
+                "ex_date": "2026-08-05",
+                "action_type": "split",
+                "split_ratio": 2.0,
+                "cash_per_share": 0.0,
+            },
+            {
+                "security_code": "510300.SH",
+                "ex_date": "2026-08-05",
+                "action_type": "cash_dividend",
+                "split_ratio": 1.0,
+                "cash_per_share": 0.4,
+            },
         ]
     )
     divs = account.apply_corporate_actions(pd.Timestamp("2026-08-05"), ca)
@@ -456,7 +545,10 @@ def test_c2_short_selling_and_negative_cash_guards_and_1e9_invariants() -> None:
 # 3. runner.py
 # ---------------------------------------------------------------------------
 
-def _intent_row(ctx, strategy_id: str, code: str, weight: float, reason: str = "buy") -> dict[str, object]:
+
+def _intent_row(
+    ctx, strategy_id: str, code: str, weight: float, reason: str = "buy"
+) -> dict[str, object]:
     return {
         "run_id": ctx.run_id,
         "schema_version": "target_portfolio_intent/1.0",
@@ -626,11 +718,18 @@ def test_c2_rules_v2_rejection_holds_positions_and_accumulates_rejections(tmp_pa
     )
     final_dir = evaluate_config(cfg, project_root=REPO_ROOT, provider=provider, registry=reg)
     # 1) Holdings must remain invested on all days (NOT liquidated on rejected days)
-    daily = pd.read_parquet(final_dir / "strategies" / "c2_reject_hold" / "daily_portfolio_pnl.parquet")
+    daily = pd.read_parquet(
+        final_dir / "strategies" / "c2_reject_hold" / "daily_portfolio_pnl.parquet"
+    )
     assert (daily["capital_usage"] > 0.75).all()
     # 2) All 4 rejection days must be accumulated in intent_rejections.parquet
     rej = pd.read_parquet(
-        final_dir / "strategies" / "c2_reject_hold" / "scenarios" / "primary" / "intent_rejections.parquet"
+        final_dir
+        / "strategies"
+        / "c2_reject_hold"
+        / "scenarios"
+        / "primary"
+        / "intent_rejections.parquet"
     )
     assert len(rej) == 4
     # 3) Manifest was finalized with artifact hashes before publish
@@ -691,7 +790,9 @@ def test_c2_runner_relative_value_raw_mode_scheduled_only_view_and_staging_clean
         primary_scenario="primary",
         allocations=(StrategyAllocation("c2_rv_monthly", "v1", 1.0, "default"),),
         scenarios=(
-            ExecutionScenario(scenario_id="primary", scenario_role="primary", execution_model="next_open"),
+            ExecutionScenario(
+                scenario_id="primary", scenario_role="primary", execution_model="next_open"
+            ),
         ),
     )
 
@@ -750,7 +851,9 @@ def test_c2_aggregator_sleeve_equity_cross_border_caps_and_sub_weight_sum() -> N
 
     # Sub-strategy single-strategy weight sum > 1.0 must raise
     with pytest.raises(ValueError, match="target weight sum exceeds 1.0"):
-        alloc.aggregate({("s1", "v1"): {"510300.SH": 0.6, "512880.SH": 0.5}}, instrument_master=inst)
+        alloc.aggregate(
+            {("s1", "v1"): {"510300.SH": 0.6, "512880.SH": 0.5}}, instrument_master=inst
+        )
 
     # Sleeve, equity, and cross-border caps all trigger and record breaches
     res = alloc.aggregate(
@@ -758,7 +861,8 @@ def test_c2_aggregator_sleeve_equity_cross_border_caps_and_sub_weight_sum() -> N
             ("s1", "v1"): {
                 "510300.SH": 0.40,  # broad_style + equity -> sleeve capped at 0.30
                 "512880.SH": 0.30,  # sector_theme + equity -> equity total 0.60 -> capped at 0.50
-                "513100.SH": 0.30,  # cross_border -> sleeve capped at 0.30, cross_border capped at 0.20
+                # cross_border -> sleeve capped at 0.30, cross_border capped at 0.20
+                "513100.SH": 0.30,
             }
         },
         instrument_master=inst,
@@ -786,7 +890,15 @@ risk_limits:
         encoding="utf-8",
     )
     good_prices = pd.DataFrame(
-        [{"trade_date": "2026-08-03", "security_code": "510300.SH", "open": 4.0, "close": 4.0, "amount": 1e8}]
+        [
+            {
+                "trade_date": "2026-08-03",
+                "security_code": "510300.SH",
+                "open": 4.0,
+                "close": 4.0,
+                "amount": 1e8,
+            }
+        ]
     )
     reg = StrategyRegistry()
 
@@ -802,7 +914,15 @@ risk_limits:
 
     # Invalid negative price panel rejected via validate_price_panel
     bad_prices = pd.DataFrame(
-        [{"trade_date": "2026-08-03", "security_code": "510300.SH", "open": -1.0, "close": 4.0, "amount": 1e8}]
+        [
+            {
+                "trade_date": "2026-08-03",
+                "security_code": "510300.SH",
+                "open": -1.0,
+                "close": 4.0,
+                "amount": 1e8,
+            }
+        ]
     )
     with pytest.raises(ValueError, match="invalid open"):
         run_portfolio_backtest(
@@ -818,9 +938,27 @@ def test_c2_runner_next_open_uses_t_plus_1_open_valuation(tmp_path: Path) -> Non
     inst = _instruments()
     # Day 0: close=4.0; Day 1: open=5.0 (+25% gap), close=5.0; Day 2: open=5.0, close=5.0
     price_rows = [
-        {"trade_date": "2026-08-03", "security_code": "510300.SH", "open": 4.0, "close": 4.0, "amount": 1e9},
-        {"trade_date": "2026-08-04", "security_code": "510300.SH", "open": 4.0, "close": 4.0, "amount": 1e9},
-        {"trade_date": "2026-08-05", "security_code": "510300.SH", "open": 5.0, "close": 5.0, "amount": 1e9},
+        {
+            "trade_date": "2026-08-03",
+            "security_code": "510300.SH",
+            "open": 4.0,
+            "close": 4.0,
+            "amount": 1e9,
+        },
+        {
+            "trade_date": "2026-08-04",
+            "security_code": "510300.SH",
+            "open": 4.0,
+            "close": 4.0,
+            "amount": 1e9,
+        },
+        {
+            "trade_date": "2026-08-05",
+            "security_code": "510300.SH",
+            "open": 5.0,
+            "close": 5.0,
+            "amount": 1e9,
+        },
     ]
     provider = FixtureProvider(inst, pd.DataFrame(price_rows))
     card_path = _make_card_yaml(tmp_path, "c2_next_open")
@@ -881,7 +1019,8 @@ def test_c2_runner_next_open_uses_t_plus_1_open_valuation(tmp_path: Path) -> Non
         final_dir / "strategies" / "c2_next_open" / "scenarios" / "primary" / "order_ledger.parquet"
     )
     # On 2026-08-04, bought 500k / 4.0 = 125,000 shares (cash=500k).
-    # On 2026-08-05, open jumps to 5.0 -> holding value = 625k, NAV_open = 1,125k, target 50% = 562.5k -> must SELL 62.5k!
+    # On 2026-08-05, open jumps to 5.0 -> holding value = 625k, NAV_open = 1,125k, target 50% =
+    # 562.5k -> must SELL 62.5k!
     day2 = orders[pd.to_datetime(orders["trade_date"]) == pd.Timestamp("2026-08-05")]
     assert not day2.empty
     assert day2.iloc[0]["side"] == "sell"

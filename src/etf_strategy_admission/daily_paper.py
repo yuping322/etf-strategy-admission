@@ -313,9 +313,7 @@ def run_daily_paper(
     active_strategies = enabled_strategies
     if strategy_filter is not None:
         wanted = set(strategy_filter)
-        active_strategies = tuple(
-            item for item in enabled_strategies if item.strategy_id in wanted
-        )
+        active_strategies = tuple(item for item in enabled_strategies if item.strategy_id in wanted)
         if not active_strategies:
             raise ValueError(f"no enabled strategies match strategy_filter: {sorted(wanted)}")
     config = DailyPaperConfig(**{**config.__dict__, "strategies": active_strategies})
@@ -334,9 +332,7 @@ def run_daily_paper(
                 "forward_eligibility": evidence_paths["eligibility"],
                 "release_manifest": evidence_paths["release_manifest"],
                 "release_id": str(release_raw.get("release_id", config.release_id)),
-                "release_sha256": str(
-                    release_raw.get("release_sha256", config.release_sha256)
-                ),
+                "release_sha256": str(release_raw.get("release_sha256", config.release_sha256)),
             }
         )
     if config.forward_eligibility is not None:
@@ -429,15 +425,11 @@ def run_daily_paper(
             raise ValueError("personal forward requires an explicit immutable data bundle path")
         policy_raw = json.loads(policy_path.read_text(encoding="utf-8"))
         if policy_raw.get("technical_status") != "PASS":
-            raise ValueError(
-                f"technical data policy blocked: {policy_raw.get('hard_blocks', [])}"
-            )
+            raise ValueError(f"technical data policy blocked: {policy_raw.get('hard_blocks', [])}")
         bundle_manifest = bundle_root / "bundle_manifest.yaml"
         bundle_receipt = verify_bundle_manifest(bundle_root)
         if bundle_receipt.get("status") != "PASS":
-            raise ValueError(
-                f"technical data bundle blocked: {bundle_receipt.get('issues', [])}"
-            )
+            raise ValueError(f"technical data bundle blocked: {bundle_receipt.get('issues', [])}")
         if not bundle_manifest.is_file():
             raise ValueError("personal forward bundle manifest is missing")
         manifest_raw = yaml.safe_load(bundle_manifest.read_text(encoding="utf-8")) or {}
@@ -517,8 +509,7 @@ def run_daily_paper(
                 or eligibility.get("strategy_version") != alloc.version
             ):
                 raise ValueError(
-                    f"forward eligibility identity mismatch for "
-                    f"{alloc.strategy_id}/{alloc.version}"
+                    f"forward eligibility identity mismatch for {alloc.strategy_id}/{alloc.version}"
                 )
             strategy_eligibilities[(alloc.strategy_id, alloc.version)] = eligibility
         if config.release_sha256.startswith("pending"):
@@ -768,7 +759,7 @@ def _run_one_isolated(**kwargs: Any) -> dict[str, Any]:
     child_kwargs["provider"] = None
     with tempfile.TemporaryDirectory(prefix=f"etf_paper_ipc_{allocation.strategy_id}_") as ipc_dir:
         result_file = Path(ipc_dir) / "result.json"
-        process = None
+        process: Any = None
         spawn_ctx = multiprocessing.get_context("spawn")
         try:
             process = spawn_ctx.Process(
@@ -1107,9 +1098,7 @@ def _run_one(
             return 0.0
 
         mv_by_code = {
-            code: float(sh) * _safe_px(code)
-            for code, sh in state.holdings.items()
-            if float(sh) > 0
+            code: float(sh) * _safe_px(code) for code, sh in state.holdings.items() if float(sh) > 0
         }
         est_nav = float(state.cash) + sum(mv_by_code.values())
         peak_nav = max(
@@ -1456,9 +1445,9 @@ def _build_simulated_target_orders(
     if target.empty:
         return pd.DataFrame(columns=columns)
     bounded_prices = prices.loc[prices["trade_date"].le(as_of)]
-    close = bounded_prices.loc[bounded_prices["trade_date"].eq(as_of)].set_index(
-        "security_code"
-    )["close"]
+    close = bounded_prices.loc[bounded_prices["trade_date"].eq(as_of)].set_index("security_code")[
+        "close"
+    ]
     last_valid_close = (
         bounded_prices.dropna(subset=["close"])
         .sort_values("trade_date")
@@ -1661,7 +1650,9 @@ def _settle_one_v4(
     if not hist_prices.empty and "close" in hist_prices.columns:
         valid_hist = hist_prices.copy()
         valid_hist["_close_num"] = pd.to_numeric(valid_hist["close"], errors="coerce")
-        valid_hist = valid_hist.loc[valid_hist["_close_num"].gt(0) & valid_hist["_close_num"].notna()]
+        valid_hist = valid_hist.loc[
+            valid_hist["_close_num"].gt(0) & valid_hist["_close_num"].notna()
+        ]
         if not valid_hist.empty:
             for sec_code, px in (
                 valid_hist.sort_values("trade_date")
@@ -1708,12 +1699,9 @@ def _settle_one_v4(
     )
     plan_action = str(plan.get("action") or "")
     plan_status = str(plan.get("plan_status") or "")
-    should_execute = (
-        (plan_action == "REBALANCE" and plan_status in {"READY", "CAPPED"})
-        or (
-            plan_action == "LIQUIDATE_TO_CASH"
-            and plan_status in {"READY", "CAPPED", "LIQUIDATE_TO_CASH"}
-        )
+    should_execute = (plan_action == "REBALANCE" and plan_status in {"READY", "CAPPED"}) or (
+        plan_action == "LIQUIDATE_TO_CASH"
+        and plan_status in {"READY", "CAPPED", "LIQUIDATE_TO_CASH"}
     )
     if not should_execute:
         exec_records = pd.DataFrame()
@@ -1743,9 +1731,7 @@ def _settle_one_v4(
         exec_records = result.records
         total_fees = float(result.total_fees)
         filled_notional = float(result.total_filled_notional)
-    row = account.close_day(
-        settlement_date, close_prices, target, exec_records, total_fees
-    )
+    row = account.close_day(settlement_date, close_prices, target, exec_records, total_fees)
     daily = account.daily_pnl()
     settle_forward_plan_v4(
         root,
@@ -1809,8 +1795,7 @@ def _ensure_book_config(
         "initial_capital": config.initial_capital,
         "account_isolation": "one_account_per_strategy",
         "strategies": [
-            {"strategy_id": row.strategy_id, "strategy_version": row.version}
-            for row in strategies
+            {"strategy_id": row.strategy_id, "strategy_version": row.version} for row in strategies
         ],
     }
     if path.exists():
@@ -1917,9 +1902,7 @@ def _run_portfolio_layer(
 ) -> dict[str, Any]:
     """Aggregate strategy intents via PortfolioAllocator and maintain net portfolio book (WP3)."""
     policy = load_portfolio_policy(policy_path)
-    enabled_pairs = {
-        (s.strategy_id, s.version) for s in config.strategies if s.enabled
-    }
+    enabled_pairs = {(s.strategy_id, s.version) for s in config.strategies if s.enabled}
     missing_policy_strategies = [
         f"{spec.strategy_id}/{spec.version}"
         for spec in policy.strategy_weights
@@ -2024,9 +2007,7 @@ def _run_portfolio_layer(
                 prev_df = read_forward_target(prev_session)
                 for item in prev_df.itertuples():
                     code = str(item.security_code)
-                    w = float(item.target_weight) * float(
-                        getattr(item, "exposure_multiplier", 1.0)
-                    )
+                    w = float(item.target_weight) * float(getattr(item, "exposure_multiplier", 1.0))
                     if w > 0:
                         prev_target_weights[code] = prev_target_weights.get(code, 0.0) + w
         from .portfolio.aggregator import PortfolioAggregationResult
@@ -2053,9 +2034,7 @@ def _run_portfolio_layer(
                 prev_weights: dict[str, float] = {}
                 for item in prev_df.itertuples():
                     code = str(item.security_code)
-                    w = float(item.target_weight) * float(
-                        getattr(item, "exposure_multiplier", 1.0)
-                    )
+                    w = float(item.target_weight) * float(getattr(item, "exposure_multiplier", 1.0))
                     if w > 0:
                         prev_weights[code] = prev_weights.get(code, 0.0) + w
                 effective_target_weights = prev_weights
@@ -2112,9 +2091,7 @@ def _run_portfolio_layer(
     if not (existing_plan / "plan_manifest.json").exists():
         known_at = _known_at(frames, as_of)
         effective_next = (
-            next_exec
-            if next_exec is not None
-            else pd.Timestamp(as_of) + pd.tseries.offsets.BDay(1)
+            next_exec if next_exec is not None else pd.Timestamp(as_of) + pd.tseries.offsets.BDay(1)
         )
         decision_at = _decision_timestamp(
             as_of,

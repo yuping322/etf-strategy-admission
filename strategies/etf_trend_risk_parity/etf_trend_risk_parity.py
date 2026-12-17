@@ -70,7 +70,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             .dropna()
             .astype(float)
         )
-        if len(series) < min_bars or (series <= 0).any():
+        if len(series) < min_bars or (series <= 0).any() or not np.isfinite(series).all():
             continue
 
         arr = series.to_numpy(dtype=float)
@@ -111,18 +111,19 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             reason_codes=("INSUFFICIENT_TRP_HISTORY",),
         )
 
-    capped_base = _cap_weights(inv_vol, max_single)
-    final_weights: dict[str, float] = {
-        code: w_base for code, w_base in capped_base.items() if trend_pass.get(code, False)
-    }
-
-    used = sum(final_weights.values())
-    idle = max(0.0, 1.0 - used)
     max_sleeve = (
         float(request.runtime.max_sleeve_weight)
         if getattr(request.runtime, "max_sleeve_weight", None) is not None
         else 1.0
     )
+    capped_base = _cap_weights(inv_vol, max_single)
+    final_weights: dict[str, float] = {
+        code: w_base for code, w_base in capped_base.items() if trend_pass.get(code, False)
+    }
+    _cap_sleeve_weights(final_weights, meta_by_code, max_sleeve)
+
+    used = sum(final_weights.values())
+    idle = max(0.0, 1.0 - used)
     def_ladder = [c for c in defensive_codes if c in meta_by_code]
     for dcode in def_ladder:
         if idle <= 1e-12:
@@ -195,3 +196,23 @@ def _cap_weights(raw_weights: dict[str, float], max_single: float) -> dict[str, 
             budget = max(0.0, budget - max_single)
             remaining.pop(k, None)
     return capped
+
+
+def _cap_sleeve_weights(
+    weights: dict[str, float],
+    meta_by_code: dict[str, pd.Series],
+    max_sleeve: float,
+) -> None:
+    """Proportionally trim any sleeve exceeding max_sleeve in place."""
+    if max_sleeve >= 1.0 - 1e-12:
+        return
+    by_sleeve: dict[str, list[str]] = {}
+    for code, w in weights.items():
+        if w > 1e-12 and code in meta_by_code:
+            by_sleeve.setdefault(str(meta_by_code[code]["sleeve"]), []).append(code)
+    for sleeve_codes in by_sleeve.values():
+        total = sum(weights[c] for c in sleeve_codes)
+        if total > max_sleeve + 1e-12:
+            factor = max_sleeve / total
+            for c in sleeve_codes:
+                weights[c] = weights[c] * factor

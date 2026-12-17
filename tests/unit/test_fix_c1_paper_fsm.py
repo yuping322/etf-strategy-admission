@@ -14,7 +14,6 @@ import pandas as pd
 import pytest
 
 import etf_strategy_admission.daily_paper as daily_paper
-from etf_strategy_admission.accounting import TargetWeightAccount
 from etf_strategy_admission.config import StrategyAllocation
 from etf_strategy_admission.daily_paper import (
     DailyPaperConfig,
@@ -71,7 +70,9 @@ def _scenario() -> ExecutionScenario:
     )
 
 
-def _base_config(tmp_path: Path, source: Path, *, hard_risk_blocks: bool = True) -> DailyPaperConfig:
+def _base_config(
+    tmp_path: Path, source: Path, *, hard_risk_blocks: bool = True
+) -> DailyPaperConfig:
     return DailyPaperConfig(
         schema_version="etf_daily_paper/2.0",
         timezone="Asia/Shanghai",
@@ -289,12 +290,17 @@ def test_non_rebalance_and_blocked_sessions_execute_zero_trades(
         carried = pd.DataFrame(columns=["security_code", "target_weight"])
         intent = pd.DataFrame(columns=["security_code", "target_weight"])
     else:
-        # Hold 100,000 shares of 510300.SH (~40% weight vs 80% carried target -> would trade if executed!)
+        # Hold 100,000 shares of 510300.SH (~40% weight vs 80% carried target -> would trade if
+        # executed!)
         holdings = {"510300.SH": 100_000.0}
         cash = 600_000.0
         nav = 1_000_000.0
         carried = pd.DataFrame({"security_code": ["510300.SH"], "target_weight": [0.8]})
-        intent = carried if action == "REBALANCE" else pd.DataFrame(columns=["security_code", "target_weight"])
+        intent = (
+            carried
+            if action == "REBALANCE"
+            else pd.DataFrame(columns=["security_code", "target_weight"])
+        )
 
     plan_dir = _write_plan(
         root,
@@ -615,11 +621,24 @@ def test_strategy_explicit_cash_snapshot_maps_to_liquidate_to_cash(
         strategy_id="etf_momentum_return",
         execution=pd.DataFrame(),
         holdings=pd.DataFrame(
-            [{"trade_date": pd.Timestamp("2026-07-31"), "security_code": "510300.SH", "shares": 1000.0}]
+            [
+                {
+                    "trade_date": pd.Timestamp("2026-07-31"),
+                    "security_code": "510300.SH",
+                    "shares": 1000.0,
+                }
+            ]
         ),
         cash=pd.DataFrame([{"trade_date": pd.Timestamp("2026-07-31"), "cash": 500_000.0}]),
         daily_pnl=pd.DataFrame(
-            [{"trade_date": pd.Timestamp("2026-07-31"), "capital_usage": 0.5, "fill_ratio": 1.0, "nav": 1_000_000.0}]
+            [
+                {
+                    "trade_date": pd.Timestamp("2026-07-31"),
+                    "capital_usage": 0.5,
+                    "fill_ratio": 1.0,
+                    "nav": 1_000_000.0,
+                }
+            ]
         ),
     )
 
@@ -711,7 +730,9 @@ def test_mixed_timezone_known_at_localizes_naive_to_shanghai_before_utc() -> Non
 # ---------------------------------------------------------------------------
 # 5. Portfolio layer: LIQUIDATE_TO_CASH, ADR-018 BLOCKED_SIGNAL, [F2-6] REJECTED fallback
 # ---------------------------------------------------------------------------
-def _write_portfolio_policy(path: Path, *, max_single: float = 0.5, breach_policy: str = "reject") -> Path:
+def _write_portfolio_policy(
+    path: Path, *, max_single: float = 0.5, breach_policy: str = "reject"
+) -> Path:
     path.write_text(
         f"""
 schema_version: portfolio_policy/1.0
@@ -762,15 +783,29 @@ def test_portfolio_layer_liquidate_to_cash_and_rejected_fallback_and_blocked_sig
         strategy_id="p_test",
         execution=pd.DataFrame(),
         holdings=pd.DataFrame(
-            [{"trade_date": pd.Timestamp("2026-07-31"), "security_code": "510300.SH", "shares": 100_000.0}]
+            [
+                {
+                    "trade_date": pd.Timestamp("2026-07-31"),
+                    "security_code": "510300.SH",
+                    "shares": 100_000.0,
+                }
+            ]
         ),
         cash=pd.DataFrame([{"trade_date": pd.Timestamp("2026-07-31"), "cash": 600_000.0}]),
         daily_pnl=pd.DataFrame(
-            [{"trade_date": pd.Timestamp("2026-07-31"), "capital_usage": 0.4, "fill_ratio": 1.0, "nav": 1_000_000.0}]
+            [
+                {
+                    "trade_date": pd.Timestamp("2026-07-31"),
+                    "capital_usage": 0.4,
+                    "fill_ratio": 1.0,
+                    "nav": 1_000_000.0,
+                }
+            ]
         ),
     )
 
-    # Case A: [F2-6] REJECTED must persist fallback target_weights (0.4) & cash_weight (0.6), not empty/1.0
+    # Case A: [F2-6] REJECTED must persist fallback target_weights (0.4) & cash_weight (0.6), not
+    # empty/1.0
     sub_dir_reject = _write_plan(
         state_root / "paper",
         trade_date="2026-08-03",
@@ -780,12 +815,19 @@ def test_portfolio_layer_liquidate_to_cash_and_rejected_fallback_and_blocked_sig
         plan_status="READY",
         intent=pd.DataFrame({"security_code": ["510300.SH"], "target_weight": [0.9]}),
     )
-    policy_reject = _write_portfolio_policy(tmp_path / "policy_reject.yaml", max_single=0.5, breach_policy="reject")
+    policy_reject = _write_portfolio_policy(
+        tmp_path / "policy_reject.yaml", max_single=0.5, breach_policy="reject"
+    )
     summary_reject = _run_portfolio_layer(
         config=config,
         policy_path=policy_reject,
         strategy_results=[
-            {"strategy_id": "s1", "version": "v1", "status": "PASS", "artifact_path": str(sub_dir_reject)}
+            {
+                "strategy_id": "s1",
+                "version": "v1",
+                "status": "PASS",
+                "artifact_path": str(sub_dir_reject),
+            }
         ],
         instruments=instruments,
         frames={"etf_market_daily": prices},
@@ -798,7 +840,9 @@ def test_portfolio_layer_liquidate_to_cash_and_rejected_fallback_and_blocked_sig
     assert summary_reject["status"] == "REJECTED_RISK_LIMIT"
     assert summary_reject["target_weights"] == {"510300.SH": pytest.approx(0.4)}
     assert summary_reject["cash_weight"] == pytest.approx(0.6)
-    pt_json = json.loads((Path(summary_reject["artifact_path"]) / "portfolio_target.json").read_text())
+    pt_json = json.loads(
+        (Path(summary_reject["artifact_path"]) / "portfolio_target.json").read_text()
+    )
     assert pt_json["target_weights"] == {"510300.SH": pytest.approx(0.4)}
     assert pt_json["cash_weight"] == pytest.approx(0.6)
 
@@ -844,11 +888,24 @@ def test_portfolio_layer_liquidate_to_cash_and_rejected_fallback_and_blocked_sig
         strategy_id="p_test",
         execution=pd.DataFrame(),
         holdings=pd.DataFrame(
-            [{"trade_date": pd.Timestamp("2026-07-31"), "security_code": "510300.SH", "shares": 100_000.0}]
+            [
+                {
+                    "trade_date": pd.Timestamp("2026-07-31"),
+                    "security_code": "510300.SH",
+                    "shares": 100_000.0,
+                }
+            ]
         ),
         cash=pd.DataFrame([{"trade_date": pd.Timestamp("2026-07-31"), "cash": 600_000.0}]),
         daily_pnl=pd.DataFrame(
-            [{"trade_date": pd.Timestamp("2026-07-31"), "capital_usage": 0.4, "fill_ratio": 1.0, "nav": 1_000_000.0}]
+            [
+                {
+                    "trade_date": pd.Timestamp("2026-07-31"),
+                    "capital_usage": 0.4,
+                    "fill_ratio": 1.0,
+                    "nav": 1_000_000.0,
+                }
+            ]
         ),
     )
     sub_dir_liq = _write_plan(
@@ -865,7 +922,12 @@ def test_portfolio_layer_liquidate_to_cash_and_rejected_fallback_and_blocked_sig
         config=config,
         policy_path=policy_reject,
         strategy_results=[
-            {"strategy_id": "s1", "version": "v1", "status": "PASS", "artifact_path": str(sub_dir_liq)}
+            {
+                "strategy_id": "s1",
+                "version": "v1",
+                "status": "PASS",
+                "artifact_path": str(sub_dir_liq),
+            }
         ],
         instruments=instruments,
         frames={"etf_market_daily": prices},
@@ -1008,7 +1070,8 @@ def test_run_daily_paper_enforces_exclusive_flock(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 7. Forward v4: split_ratios before execution, planned_orders_sha256, _CORE_STATE_KEYS, official PnL
+# 7. Forward v4: split_ratios before execution, planned_orders_sha256, _CORE_STATE_KEYS, official
+# PnL
 # ---------------------------------------------------------------------------
 def test_forward_v4_split_before_execution_and_planned_orders_hash_and_core_keys(
     tmp_path: Path,
@@ -1016,7 +1079,13 @@ def test_forward_v4_split_before_execution_and_planned_orders_hash_and_core_keys
     root = tmp_path / "book"
     sid = "s_split"
     # Day 1: buy 1000 shares @ 4.0
-    _write_plan(root, trade_date="2026-08-03", expected="2026-08-04", strategy_id=sid, evidence_class="official")
+    _write_plan(
+        root,
+        trade_date="2026-08-03",
+        expected="2026-08-04",
+        strategy_id=sid,
+        evidence_class="official",
+    )
     plan1 = json.loads((session_path(root, sid, "2026-08-03") / "plan_manifest.json").read_text())
     assert "planned_orders_sha256" in plan1
 
@@ -1038,11 +1107,25 @@ def test_forward_v4_split_before_execution_and_planned_orders_hash_and_core_keys
         strategy_id=sid,
         execution=exec1,
         holdings=pd.DataFrame(
-            [{"trade_date": pd.Timestamp("2026-08-04"), "security_code": "510300.SH", "shares": 1000.0, "close_price": 4.0}]
+            [
+                {
+                    "trade_date": pd.Timestamp("2026-08-04"),
+                    "security_code": "510300.SH",
+                    "shares": 1000.0,
+                    "close_price": 4.0,
+                }
+            ]
         ),
         cash=pd.DataFrame([{"trade_date": pd.Timestamp("2026-08-04"), "cash": 96_000.0}]),
         daily_pnl=pd.DataFrame(
-            [{"trade_date": pd.Timestamp("2026-08-04"), "capital_usage": 0.04, "fill_ratio": 1.0, "nav": 100_000.0}]
+            [
+                {
+                    "trade_date": pd.Timestamp("2026-08-04"),
+                    "capital_usage": 0.04,
+                    "fill_ratio": 1.0,
+                    "nav": 100_000.0,
+                }
+            ]
         ),
     )
     st1 = rebuild_forward_state(root, sid, 100_000.0)
@@ -1059,7 +1142,14 @@ def test_forward_v4_split_before_execution_and_planned_orders_hash_and_core_keys
         evidence_class="official",
     )
     ca = pd.DataFrame(
-        [{"ex_date": pd.Timestamp("2026-08-05"), "security_code": "510300.SH", "action_type": "split", "split_ratio": 2.0}]
+        [
+            {
+                "ex_date": pd.Timestamp("2026-08-05"),
+                "security_code": "510300.SH",
+                "action_type": "split",
+                "split_ratio": 2.0,
+            }
+        ]
     )
     exec2 = pd.DataFrame(
         [
@@ -1079,11 +1169,25 @@ def test_forward_v4_split_before_execution_and_planned_orders_hash_and_core_keys
         strategy_id=sid,
         execution=exec2,
         holdings=pd.DataFrame(
-            [{"trade_date": pd.Timestamp("2026-08-05"), "security_code": "510300.SH", "shares": 4000.0, "close_price": 2.3}]
+            [
+                {
+                    "trade_date": pd.Timestamp("2026-08-05"),
+                    "security_code": "510300.SH",
+                    "shares": 4000.0,
+                    "close_price": 2.3,
+                }
+            ]
         ),
         cash=pd.DataFrame([{"trade_date": pd.Timestamp("2026-08-05"), "cash": 91_600.0}]),
         daily_pnl=pd.DataFrame(
-            [{"trade_date": pd.Timestamp("2026-08-05"), "capital_usage": 0.09, "fill_ratio": 1.0, "nav": 100_800.0}]
+            [
+                {
+                    "trade_date": pd.Timestamp("2026-08-05"),
+                    "capital_usage": 0.09,
+                    "fill_ratio": 1.0,
+                    "nav": 100_800.0,
+                }
+            ]
         ),
         corporate_actions=ca,
     )
@@ -1106,7 +1210,9 @@ def test_forward_v4_split_before_execution_and_planned_orders_hash_and_core_keys
 
     # Tampering planned_orders.parquet raises ForwardStateCorruptionError
     po_path = session_path(root, sid, "2026-08-04") / "planned_orders.parquet"
-    pd.DataFrame({"security_code": ["510500.SH"], "target_weight": [0.9]}).to_parquet(po_path, index=False)
+    pd.DataFrame({"security_code": ["510500.SH"], "target_weight": [0.9]}).to_parquet(
+        po_path, index=False
+    )
     with pytest.raises(ForwardStateCorruptionError, match="planned_orders hash"):
         rebuild_forward_state(root, sid, 100_000.0)
 
@@ -1114,7 +1220,9 @@ def test_forward_v4_split_before_execution_and_planned_orders_hash_and_core_keys
 # ---------------------------------------------------------------------------
 # 8. paper_book.py & paper.py hardening
 # ---------------------------------------------------------------------------
-def test_paper_book_replay_catches_nan_return_nav_step_and_missing_state_json(tmp_path: Path) -> None:
+def test_paper_book_replay_catches_nan_return_nav_step_and_missing_state_json(
+    tmp_path: Path,
+) -> None:
     root = tmp_path / "book_nan"
     init_paper_book(
         root,

@@ -74,7 +74,9 @@ def generate_jk2bt_intent(request: StrategyRequest) -> IntentBuildResult:
             status="NO_SIGNAL",
             reason_codes=("BROAD_MARKET_GATE_OFF",),
         )
-    ranked = _top_deterministic(ranked[ranked["score_raw"] > 0], max(1, int(signal.get("top_n", 1))))
+    ranked = _top_deterministic(
+        ranked[ranked["score_raw"] > 0], max(1, int(signal.get("top_n", 1)))
+    )
     if not ranked.empty:
         ranked["gate_state"] = "RISK_ON"
         ranked["gate_id"] = "bbi_v1"
@@ -177,7 +179,12 @@ def get_rank(
         sub = prices.loc[prices["security_code"].astype(str).eq(code)]
         if "trade_date" in sub.columns:
             sub = sub.sort_values("trade_date", kind="mergesort")
-        values = pd.to_numeric(sub["close"], errors="coerce").dropna().astype(float).tail(required_sessions)
+        values = (
+            pd.to_numeric(sub["close"], errors="coerce")
+            .dropna()
+            .astype(float)
+            .tail(required_sessions)
+        )
         if len(values) < required_sessions:
             continue
         arr = values.to_numpy(dtype=float)

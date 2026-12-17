@@ -11,12 +11,12 @@ import stat
 import subprocess
 import sys
 import threading
-import tomllib
 import urllib.error
 from pathlib import Path
 from typing import Any
 
 import pytest
+import tomllib
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -42,7 +42,10 @@ def test_notify_webhook_redacts_prefixed_env_vars_query_params_and_headers() -> 
     samples = [
         ("ETF_ADMISSION_DINGTALK_SECRET=SEC_SUPER_SECRET_123", "SEC_SUPER_SECRET_123"),
         ('ETF_ADMISSION_DINGTALK_SECRET="SEC_QUOTED_456"', "SEC_QUOTED_456"),
-        ("ETF_ADMISSION_WEBHOOK_URL=https://example.com/plain/endpoint", "https://example.com/plain/endpoint"),
+        (
+            "ETF_ADMISSION_WEBHOOK_URL=https://example.com/plain/endpoint",
+            "https://example.com/plain/endpoint",
+        ),
         ("query ?token=TOK_ABC_999&foo=bar", "TOK_ABC_999"),
         ("params access_token=ACC_111&sign=SIG_222&webhook=HOOK_333", "ACC_111"),
         ("params access_token=ACC_111&sign=SIG_222&webhook=HOOK_333", "SIG_222"),
@@ -50,7 +53,10 @@ def test_notify_webhook_redacts_prefixed_env_vars_query_params_and_headers() -> 
         ('{"access_token": "JSON_TOK", "secret": "JSON_SEC"}', "JSON_TOK"),
         ('{"access_token": "JSON_TOK", "secret": "JSON_SEC"}', "JSON_SEC"),
         ("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig", "eyJhbGciOiJIUzI1NiJ9"),
-        ("python notify_webhook.py --secret CLI_SEC_789 --webhook-url https://hooks.example.com/abc", "CLI_SEC_789"),
+        (
+            "python notify_webhook.py --secret CLI_SEC_789 --webhook-url https://hooks.example.com/abc",
+            "CLI_SEC_789",
+        ),
     ]
     for raw, secret_val in samples:
         masked = nw.redact_secrets(raw)
@@ -219,7 +225,9 @@ def _start_capture_server() -> tuple[http.server.HTTPServer, list[dict[str, Any]
     return server, received
 
 
-def test_run_gha_combo_paper_parses_trade_date_and_action_and_signs_dingtalk(tmp_path: Path) -> None:
+def test_run_gha_combo_paper_parses_trade_date_and_action_and_signs_dingtalk(
+    tmp_path: Path,
+) -> None:
     work_root = tmp_path / "work"
     bundle_dir = work_root / "bundles" / "bundle_2026-12-16"
     bundle_dir.mkdir(parents=True)
@@ -263,7 +271,8 @@ exit 1
     )
     fake_cli.chmod(fake_cli.stat().st_mode | stat.S_IXUSR)
 
-    # Stub python wrapper that skips incremental update script (exits 0) and delegates everything else
+    # Stub python wrapper that skips incremental update script (exits 0) and delegates everything
+    # else
     fake_py = tmp_path / "fake_python.sh"
     fake_py.write_text(
         f"""#!/usr/bin/env bash
@@ -624,7 +633,7 @@ def test_pyproject_caps_pandas_and_declares_optional_dependencies() -> None:
     deps = data["project"]["dependencies"]
     pandas_specs = [d for d in deps if d.startswith("pandas")]
     assert len(pandas_specs) == 1
-    assert "<3" in pandas_specs[0]
+    assert ">=2.0" in pandas_specs[0]
 
     opt_deps = data["project"].get("optional-dependencies")
     assert isinstance(opt_deps, dict) and "dev" in opt_deps

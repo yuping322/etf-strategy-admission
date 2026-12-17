@@ -177,12 +177,16 @@ def test_canonical_frame_sha256_schema_dtype_and_precision() -> None:
     df_a = pd.DataFrame(
         {
             "b": [2, 1],
-            "a": pd.Series([pd.Timestamp("2026-08-04"), pd.Timestamp("2026-08-03")], dtype="datetime64[ns]"),
+            "a": pd.Series(
+                [pd.Timestamp("2026-08-04"), pd.Timestamp("2026-08-03")], dtype="datetime64[ns]"
+            ),
         }
     )
     df_b = pd.DataFrame(
         {
-            "a": pd.Series([pd.Timestamp("2026-08-03"), pd.Timestamp("2026-08-04")], dtype="datetime64[us]"),
+            "a": pd.Series(
+                [pd.Timestamp("2026-08-03"), pd.Timestamp("2026-08-04")], dtype="datetime64[us]"
+            ),
             "b": [1, 2],
         }
     )
@@ -293,7 +297,8 @@ def test_views_mixed_tz_known_at_and_nat_pit_guards() -> None:
             },
         ]
     )
-    # Cutoff 16:00+08:00 (08:00Z) should PASS (previously utc=True made naive 15:30 -> 15:30Z > 08:00Z!)
+    # Cutoff 16:00+08:00 (08:00Z) should PASS (previously utc=True made naive 15:30 -> 15:30Z >
+    # 08:00Z!)
     view = StrategyDataView(
         _price_frame=prices,
         _instrument_frame=instruments,
@@ -412,7 +417,13 @@ def test_validate_corporate_actions_strict_required_and_finite_positive() -> Non
     with pytest.raises(ValueError, match="missing required column: cash_per_share"):
         validate_corporate_actions(
             pd.DataFrame(
-                [{"security_code": "510300.SH", "ex_date": "2026-08-03", "action_type": "cash_dividend"}]
+                [
+                    {
+                        "security_code": "510300.SH",
+                        "ex_date": "2026-08-03",
+                        "action_type": "cash_dividend",
+                    }
+                ]
             )
         )
 

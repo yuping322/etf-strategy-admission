@@ -128,7 +128,11 @@ def verify(root: Path) -> dict[str, object]:
             result[digest_key] = digest
         if digest_key in raw:
             expected_digest = raw.get(digest_key)
-            if not isinstance(expected_digest, str) or not expected_digest or digest != expected_digest:
+            if (
+                not isinstance(expected_digest, str)
+                or not expected_digest
+                or digest != expected_digest
+            ):
                 issues.append(f"{key_prefix}_sha256_mismatch")
     result["status"] = "PASS" if not issues else "BLOCK"
     return result

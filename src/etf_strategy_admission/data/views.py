@@ -53,7 +53,9 @@ class StrategyDataView:
                 if not pd.api.types.is_datetime64_any_dtype(current["trade_date"]):
                     current["trade_date"] = pd.to_datetime(current["trade_date"], errors="coerce")
                 if current["trade_date"].isna().any():
-                    raise ValueError(f"strategy data dataset contains invalid trade_date rows: {name}")
+                    raise ValueError(
+                        f"strategy data dataset contains invalid trade_date rows: {name}"
+                    )
                 if current["trade_date"].gt(as_of).any():
                     if name == "etf_market_daily":
                         raise ValueError("strategy data view contains future prices")

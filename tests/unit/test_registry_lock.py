@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 import yaml
 
 from etf_strategy_admission.dependency.registry_lock import verify_registry_lock

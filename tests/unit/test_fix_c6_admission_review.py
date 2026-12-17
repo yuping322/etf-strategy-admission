@@ -1,4 +1,7 @@
-"""Regression tests for C6 admission engine, intent validation, review boards, and periodic review fixes."""
+"""
+Regression tests for C6 admission engine, intent validation, review boards, and periodic review
+fixes.
+"""
 
 from __future__ import annotations
 
@@ -226,7 +229,12 @@ def test_intent_cascade_rejects_sibling_rows_and_checks_effective_weight() -> No
         [
             # intent_bad: row 0 valid, row 1 UNKNOWN_ETF -> both must be rejected
             _make_intent_row(intent_id="intent_bad", security_code="510300.SH", target_weight=0.3),
-            _make_intent_row(intent_id="intent_bad", security_code="999999.SH", target_weight=0.2, clone_group_id="CG2"),
+            _make_intent_row(
+                intent_id="intent_bad",
+                security_code="999999.SH",
+                target_weight=0.2,
+                clone_group_id="CG2",
+            ),
             # intent_good: target_weight=0.4 * exposure_multiplier=0.5 = 0.2 <= max_single=0.3
             _make_intent_row(
                 intent_id="intent_good",
@@ -293,7 +301,8 @@ def test_rules_unknown_family_full_scan_and_no_excess_fallback() -> None:
     assert "unknown_evaluation_profile" in set(compiled["rule_id"])
     assert aggregate_rule_results(compiled["result"]) == "DataBlocked"
 
-    # Full-table scan on engineering & product_quality + no annual_excess_return -> annual_return fallback
+    # Full-table scan on engineering & product_quality + no annual_excess_return -> annual_return
+    # fallback
     eng_multi = pd.DataFrame(
         [
             {

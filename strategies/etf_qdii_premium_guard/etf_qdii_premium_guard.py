@@ -80,6 +80,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     min_bars = max(z_window + nav_lag, trend_window, vol_window + 1)
     obs_rows: list[dict[str, object]] = []
     candidates: list[dict[str, object]] = []
+    stale_nav_skipped = False
 
     nav_clean = nav_df.copy()
     nav_clean["security_code"] = nav_clean["security_code"].astype(str)
@@ -117,12 +118,20 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         merged = px_raw[["trade_date", "close"]].merge(nav_sub, on="trade_date", how="left")
         merged[nav_field] = merged[nav_field].astype(float)
         # Strict PIT NAV lag for cross-border QDII publication delay (raw close vs raw unit NAV)
-        lagged_nav = merged[nav_field].shift(nav_lag)
-        lagged_close = merged["close"].astype(float).shift(nav_lag)
-        prem = (lagged_close / lagged_nav) - 1.0
+        lagged_nav = pd.to_numeric(merged[nav_field], errors="coerce").shift(nav_lag)
+        lagged_close = pd.to_numeric(merged["close"], errors="coerce").shift(nav_lag)
+        valid_ratio = (
+            np.isfinite(lagged_nav)
+            & np.isfinite(lagged_close)
+            & lagged_nav.gt(0.0)
+            & lagged_close.gt(0.0)
+        )
+        prem = (lagged_close.where(valid_ratio) / lagged_nav.where(valid_ratio)) - 1.0
         prem = prem.where(prem.abs() <= max_abs_prem)
         # Fail-closed freshness guard: skip if lagged NAV is stale beyond max_nav_staleness sessions
         if not prem.tail(max_nav_staleness).notna().any():
+            if prem.notna().any():
+                stale_nav_skipped = True
             continue
 
         prem_tail = prem.dropna().tail(z_window)
@@ -136,7 +145,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         z_score = (latest_prem - mean_prem) / std_prem
 
         closes = px_hfq["close"].astype(float).to_numpy()
-        if (closes <= 0).any():
+        if (closes <= 0).any() or not np.isfinite(closes).all():
             continue
         latest_close = float(closes[-1])
         ma_trend = float(np.mean(closes[-trend_window:]))
@@ -163,8 +172,22 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         if trend_ok and cheap_ok:
             candidates.append(row)
 
-    candidates.sort(key=lambda r: float(r["premium_zscore"]))
+    if not obs_rows and not stale_nav_skipped:
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=pd.DataFrame(),
+            status="NO_REBALANCE",
+            reason_codes=("INSUFFICIENT_QDII_HISTORY",),
+        )
+
+    candidates.sort(key=lambda r: (float(r["premium_zscore"]), str(r["security_code"])))
     selected = candidates[:top_n]
+    max_sleeve = (
+        float(request.runtime.max_sleeve_weight)
+        if getattr(request.runtime, "max_sleeve_weight", None) is not None
+        else 1.0
+    )
 
     final_weights: dict[str, float] = {}
     if selected:
@@ -178,12 +201,19 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         scale = min(1.0, max_risky_total / tot) if tot > max_risky_total else 1.0
         for code, val in raw.items():
             final_weights[code] = min(val * scale, max_single)
+        _cap_sleeve_weights(final_weights, meta_by_code, max_sleeve)
+
     idle = max(0.0, 1.0 - sum(final_weights.values()))
     def_ladder = [c for c in defensive_codes if c in meta_by_code]
     for dcode in def_ladder:
         if idle <= 1e-12:
             break
-        room = max(0.0, max_single - final_weights.get(dcode, 0.0))
+        d_sleeve = str(meta_by_code[dcode]["sleeve"])
+        sleeve_used = sum(
+            w for c, w in final_weights.items() if str(meta_by_code[c]["sleeve"]) == d_sleeve
+        )
+        sleeve_room = max(0.0, max_sleeve - sleeve_used)
+        room = min(max(0.0, max_single - final_weights.get(dcode, 0.0)), sleeve_room)
         def_w = min(idle, room)
         if def_w > 1e-12:
             final_weights[dcode] = final_weights.get(dcode, 0.0) + def_w
@@ -218,3 +248,23 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         rebalance_reason="qdii_premium_zscore_trend_guard",
         cash_target_weight=cash_target,
     )
+
+
+def _cap_sleeve_weights(
+    weights: dict[str, float],
+    meta_by_code: dict[str, pd.Series],
+    max_sleeve: float,
+) -> None:
+    """Proportionally trim any sleeve exceeding max_sleeve in place."""
+    if max_sleeve >= 1.0 - 1e-12:
+        return
+    by_sleeve: dict[str, list[str]] = {}
+    for code, w in weights.items():
+        if w > 1e-12 and code in meta_by_code:
+            by_sleeve.setdefault(str(meta_by_code[code]["sleeve"]), []).append(code)
+    for sleeve_codes in by_sleeve.values():
+        total = sum(weights[c] for c in sleeve_codes)
+        if total > max_sleeve + 1e-12:
+            factor = max_sleeve / total
+            for c in sleeve_codes:
+                weights[c] = weights[c] * factor

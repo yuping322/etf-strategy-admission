@@ -259,9 +259,7 @@ def generate_simple_epo_intent(request: StrategyRequest) -> IntentBuildResult:
         for c in valid_codes:
             s = mom_window_frame[c].dropna().astype(float)
             if len(s) >= momentum_window + 1 and float(s.iloc[-(momentum_window + 1)]) > 0:
-                mom_scores[c] = max(
-                    float(s.iloc[-1] / s.iloc[-(momentum_window + 1)] - 1.0), 0.0
-                )
+                mom_scores[c] = max(float(s.iloc[-1] / s.iloc[-(momentum_window + 1)] - 1.0), 0.0)
             else:
                 mom_scores[c] = 0.0
 
@@ -348,7 +346,9 @@ def epo_simple_weights(
     if signal_mode == "mean":
         sig = clean.mean().fillna(0.0).to_numpy(dtype=float)
     elif signal_mode == "momentum_vol" and momentum_scores is not None:
-        mom_arr = np.array([max(float(momentum_scores.get(c, 0.0)), 0.0) for c in cols], dtype=float)
+        mom_arr = np.array(
+            [max(float(momentum_scores.get(c, 0.0)), 0.0) for c in cols], dtype=float
+        )
         if float(np.sum(mom_arr)) > 1e-6:
             sig = mom_arr / std
             sig = sig / np.sum(sig)
@@ -383,9 +383,7 @@ def get_rank(
         if len(values) < lookback or float(values.iloc[0]) <= 0:
             continue
         histories[code] = (
-            hist.set_index("trade_date")["close"]
-            .pct_change(fill_method=None)
-            .dropna()
+            hist.set_index("trade_date")["close"].pct_change(fill_method=None).dropna()
         )
         rows.append(
             {

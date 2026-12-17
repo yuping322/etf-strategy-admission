@@ -44,7 +44,9 @@ class TargetWeightAccount:
         for code, shares in self.holdings.items():
             sh = float(shares)
             if not math.isfinite(sh) or sh < -ACCOUNTING_TOLERANCE:
-                raise ValueError(f"short position (negative shares) is not allowed for {code}: {shares}")
+                raise ValueError(
+                    f"short position (negative shares) is not allowed for {code}: {shares}"
+                )
         if self.previous_nav is None:
             self.previous_nav = self.capital_base
         if self.previous_cash is None:
@@ -75,7 +77,8 @@ class TargetWeightAccount:
         if day_actions.empty:
             return 0.0
         action_rows = list(day_actions.itertuples())
-        # Enforce deterministic same-day ordering: cash_dividend strictly before split/reverse_split.
+        # Enforce deterministic same-day ordering: cash_dividend strictly before
+        # split/reverse_split.
         priority = {"cash_dividend": 0, "split": 1, "reverse_split": 1}
         action_rows.sort(
             key=lambda r: priority.get(str(getattr(r, "action_type", "")).strip().lower(), 2)
@@ -126,7 +129,9 @@ class TargetWeightAccount:
         ):
             return 0.0
         target = pd.Timestamp(trade_date).normalize()
-        delist_dates = pd.to_datetime(instrument_master["delisting_date"], errors="coerce").dt.normalize()
+        delist_dates = pd.to_datetime(
+            instrument_master["delisting_date"], errors="coerce"
+        ).dt.normalize()
         delisted_mask = delist_dates.notna() & delist_dates.le(target)
         if not delisted_mask.any():
             return 0.0
@@ -289,7 +294,9 @@ class TargetWeightAccount:
             raise ValueError(f"negative cash invariant violated: {cash_now}")
         for code, sh in self.holdings.items():
             if not math.isfinite(float(sh)) or float(sh) < -ACCOUNTING_TOLERANCE:
-                raise ValueError(f"short position (negative shares) invariant violated for {code}: {sh}")
+                raise ValueError(
+                    f"short position (negative shares) invariant violated for {code}: {sh}"
+                )
 
         for code, raw in close_prices.items():
             if raw is not None and pd.notna(raw):
@@ -515,9 +522,7 @@ def assert_accounting_invariants(
         }
         if ledger_cols.issubset(cash_ledger.columns):
             other_cf = (
-                cash_ledger["other_cash_flow"]
-                if "other_cash_flow" in cash_ledger.columns
-                else 0.0
+                cash_ledger["other_cash_flow"] if "other_cash_flow" in cash_ledger.columns else 0.0
             )
             expected = (
                 cash_ledger["sell_notional"]

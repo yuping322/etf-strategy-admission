@@ -8,17 +8,20 @@ import re
 from pathlib import Path
 
 import pandas as pd
-import pytest
 import yaml
 
 from etf_strategy_admission.accounting import TargetWeightAccount
-from etf_strategy_admission.cards import _ALLOWED_CARD_KEYS, _ALLOWED_RISK_BUDGET_KEYS, validate_card
+from etf_strategy_admission.cards import (
+    _ALLOWED_CARD_KEYS,
+    _ALLOWED_RISK_BUDGET_KEYS,
+    validate_card,
+)
 from etf_strategy_admission.data.bundle import (
     DATASET_READINESS_POLICY,
     PRICE_BASIS_VALUES,
-    SCHEMA_VERSION as BUNDLE_MANIFEST_SCHEMA_VERSION,
     build_bundle_manifest,
 )
+from etf_strategy_admission.data.bundle import SCHEMA_VERSION as BUNDLE_MANIFEST_SCHEMA_VERSION
 from etf_strategy_admission.forward import settle_forward_plan_v4, write_forward_plan_v4
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -200,7 +203,9 @@ def test_evaluation_rule_board_schema_contract() -> None:
 
 
 def test_forward_session_plan_and_settlement_manifest_contracts(tmp_path: Path) -> None:
-    """forward_session.schema.md declares plan/settlement manifest keys matching runtime artifacts."""
+    """
+    forward_session.schema.md declares plan/settlement manifest keys matching runtime artifacts.
+    """
     text = (SCHEMA_DIR / "forward_session.schema.md").read_text(encoding="utf-8")
     assert "paper_session/4.0" in text
     assert "paper_book_config/2.0" in text
@@ -322,7 +327,9 @@ def test_forward_session_plan_and_settlement_manifest_contracts(tmp_path: Path) 
         ]
     )
     account.apply_execution(exec_df, 49_980.0, {"510300.SH": 10_000.0})
-    account.close_day(pd.Timestamp("2026-08-04"), {"510300.SH": 5.1}, {"510300.SH": 0.5}, exec_df, 20.0)
+    account.close_day(
+        pd.Timestamp("2026-08-04"), {"510300.SH": 5.1}, {"510300.SH": 0.5}, exec_df, 20.0
+    )
     settle_forward_plan_v4(
         root,
         planned_date="2026-08-03",
@@ -333,7 +340,9 @@ def test_forward_session_plan_and_settlement_manifest_contracts(tmp_path: Path) 
         cash=account.cash_frame(),
         daily_pnl=account.daily_pnl(),
     )
-    settlement_manifest = json.loads((plan_dir / "settlement_manifest.json").read_text(encoding="utf-8"))
+    settlement_manifest = json.loads(
+        (plan_dir / "settlement_manifest.json").read_text(encoding="utf-8")
+    )
     assert expected_settlement_fields.issubset(settlement_manifest.keys())
 
 
@@ -344,7 +353,13 @@ def test_bundle_manifest_and_dataset_readiness_schema_contract(tmp_path: Path) -
     assert DATASET_READINESS_POLICY in text
     for basis in PRICE_BASIS_VALUES:
         assert basis in text
-    for keyword in ("source_by_entity", "price_basis", "corporate_action_warnings", "READY", "LATE"):
+    for keyword in (
+        "source_by_entity",
+        "price_basis",
+        "corporate_action_warnings",
+        "READY",
+        "LATE",
+    ):
         assert keyword in text
 
     yaml_blocks = _extract_code_blocks(text, "yaml")
@@ -382,7 +397,15 @@ def test_bundle_manifest_and_dataset_readiness_schema_contract(tmp_path: Path) -
     manifest = build_bundle_manifest(tmp_path, price_basis="raw_with_adj_factor")
     assert manifest["schema_version"] == BUNDLE_MANIFEST_SCHEMA_VERSION
     assert manifest["price_basis"] == "raw_with_adj_factor"
-    assert {"schema_version", "bundle_id", "created_at", "source_provider", "source_version", "tables", "price_basis"}.issubset(manifest.keys())
+    assert {
+        "schema_version",
+        "bundle_id",
+        "created_at",
+        "source_provider",
+        "source_version",
+        "tables",
+        "price_basis",
+    }.issubset(manifest.keys())
 
 
 def test_strategy_card_execution_and_intent_schema_contracts() -> None:
@@ -413,7 +436,14 @@ def test_strategy_card_execution_and_intent_schema_contracts() -> None:
     assert {"READY", "NO_REBALANCE", "DATA_BLOCKED"}.issubset(_extract_backtick_tokens(intent_md))
     intent_blocks = _extract_code_blocks(intent_md, "text")
     forbidden_block = "\n".join(intent_blocks)
-    for forbidden in ("future_return", "entry_price", "filled_notional", "commission", "slippage", "nav"):
+    for forbidden in (
+        "future_return",
+        "entry_price",
+        "filled_notional",
+        "commission",
+        "slippage",
+        "nav",
+    ):
         assert forbidden in forbidden_block
 
 

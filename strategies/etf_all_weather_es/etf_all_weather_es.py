@@ -42,7 +42,9 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         sub = prices.loc[prices["security_code"].astype(str).eq(code)]
         if "trade_date" in sub.columns:
             sub = sub.sort_values("trade_date", kind="mergesort")
-        series = pd.to_numeric(sub["close"], errors="coerce").dropna().astype(float).tail(es_window + 1)
+        series = (
+            pd.to_numeric(sub["close"], errors="coerce").dropna().astype(float).tail(es_window + 1)
+        )
         if len(series) < es_window + 1:
             continue
         arr = series.to_numpy(dtype=float)

@@ -174,7 +174,9 @@ def execute_rebalance(
     for code in all_codes:
         if deltas[code] >= 0:
             continue
-        is_full_exit = float(target_weights.get(code, 0.0)) <= 1e-12 and holdings.get(code, 0.0) > 1e-12
+        is_full_exit = (
+            float(target_weights.get(code, 0.0)) <= 1e-12 and holdings.get(code, 0.0) > 1e-12
+        )
         if not is_full_exit and nav > 0 and abs(deltas[code]) / nav < scenario.drift_threshold:
             order_seq += 1
             requests.append(
@@ -255,9 +257,7 @@ def execute_rebalance(
     reserved_cash = max(0.0, float(nav) * float(scenario.cash_buffer)) if nav > 0 else 0.0
     available_buy_cash = max(0.0, cash - reserved_cash)
     total_buy_requested = sum(deltas[c] for c in eligible_buys)
-    buy_cost_mult = (
-        1.0 + (scenario.slippage_bps + scenario.impact_bps) / 10_000.0
-    ) * (
+    buy_cost_mult = (1.0 + (scenario.slippage_bps + scenario.impact_bps) / 10_000.0) * (
         1.0
         + scenario.commission_rate
         + scenario.exchange_fee_rate
@@ -307,11 +307,7 @@ def execute_rebalance(
     if records.empty:
         records = pd.DataFrame(columns=RECORD_COLUMNS)
     explicit_fees = (
-        float(
-            records[["commission", "exchange_fee", "tax", "premium_discount_cost"]]
-            .sum()
-            .sum()
-        )
+        float(records[["commission", "exchange_fee", "tax", "premium_discount_cost"]].sum().sum())
         if not records.empty
         else 0.0
     )
@@ -349,12 +345,12 @@ def _execute_one(
     buy_cash_limit: float | None = None,
 ) -> dict[str, object]:
     cash = float(cash_ref[0])
-    spendable_cash = max(0.0, float(buy_cash_limit)) if buy_cash_limit is not None else max(0.0, cash)
+    spendable_cash = (
+        max(0.0, float(buy_cash_limit)) if buy_cash_limit is not None else max(0.0, cash)
+    )
     requested_notional = abs(float(delta))
     is_full_exit = (
-        side == "sell"
-        and float(target_weight) <= 1e-12
-        and holdings.get(code, 0.0) > 1e-12
+        side == "sell" and float(target_weight) <= 1e-12 and holdings.get(code, 0.0) > 1e-12
     )
     base = {
         "run_id": run_id,

@@ -742,7 +742,7 @@ def _build_corporate_actions_frame(
         "source",
         "known_at",
     ]
-    capture_ts = known_at if known_at is not None else pd.Timestamp.now(tz="Asia/Shanghai")
+    del known_at
     prev_path = previous_dir / "corporate_actions.parquet"
     prev_ca = pd.read_parquet(prev_path) if prev_path.exists() else pd.DataFrame(columns=cols)
     if corporate_actions_fetcher is None:

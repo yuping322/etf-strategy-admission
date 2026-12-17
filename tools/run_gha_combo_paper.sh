@@ -18,13 +18,22 @@ TENCENT_ENDPOINT="${ETF_ADMISSION_TENCENT_ENDPOINT:-https://proxy.finance.qq.com
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --combo) COMBO_NAME="$2"; shift 2 ;;
-    --config) CONFIG="$2"; shift 2 ;;
-    --work-root) WORK_ROOT="$2"; shift 2 ;;
-    --target-date) TARGET_DATE="$2"; shift 2 ;;
-    --python) PYTHON_BIN="$2"; shift 2 ;;
-    --cli) CLI_BIN="$2"; shift 2 ;;
-    --version-tag) CODE_VERSION_TAG="$2"; shift 2 ;;
+    --combo|--config|--work-root|--target-date|--python|--cli|--version-tag)
+      if [ "$#" -lt 2 ]; then
+        echo "missing value for argument: $1" >&2
+        exit 2
+      fi
+      case "$1" in
+        --combo) COMBO_NAME="$2" ;;
+        --config) CONFIG="$2" ;;
+        --work-root) WORK_ROOT="$2" ;;
+        --target-date) TARGET_DATE="$2" ;;
+        --python) PYTHON_BIN="$2" ;;
+        --cli) CLI_BIN="$2" ;;
+        --version-tag) CODE_VERSION_TAG="$2" ;;
+      esac
+      shift 2
+      ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -228,6 +237,10 @@ PY
 else
   echo "[${COMBO_NAME}] Bootstrapping 2-year raw_with_adj_factor bundle (${BOOTSTRAP_START} ~ ${FETCH_END})..."
   NEW_BUNDLE="$BUNDLE_ROOT/bundle_${FETCH_END}"
+  BOOTSTRAP_NAV_ARGS=()
+  if [ "${ETF_ADMISSION_BOOTSTRAP_WITH_NAV:-0}" != "1" ]; then
+    BOOTSTRAP_NAV_ARGS+=(--skip-nav)
+  fi
   rm -rf "$NEW_BUNDLE"
   fetch_ok=0
   for attempt in 1 2 3; do
@@ -239,7 +252,7 @@ else
       --universe-config "$UNIVERSE_CONFIG" \
       --catalog "$CATALOG_CONFIG" \
       --price-basis raw_with_adj_factor \
-      --skip-nav; then
+      "${BOOTSTRAP_NAV_ARGS[@]}"; then
       fetch_ok=1
       break
     fi
@@ -277,7 +290,11 @@ if [ "$TARGET_DATE" = "latest_closed" ] || [ "$TARGET_DATE" = "auto" ]; then
 import sys, pandas as pd
 from pathlib import Path
 df = pd.read_parquet(Path(sys.argv[1]) / "etf_market_daily.parquet", columns=["trade_date"])
-print(pd.to_datetime(df["trade_date"]).max().date().isoformat())
+max_dt = pd.to_datetime(df["trade_date"], errors="coerce").max()
+if pd.isna(max_dt):
+    sys.stderr.write("ERROR: etf_market_daily.parquet has no valid trade_date rows\n")
+    sys.exit(1)
+print(max_dt.date().isoformat())
 PY
 )"
   echo "[${COMBO_NAME}] Resolved target_date=${TARGET_DATE} (CST ${NOW_HHMM}) -> ${RESOLVED_TARGET_DATE}"

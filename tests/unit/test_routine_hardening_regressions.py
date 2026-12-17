@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from etf_strategy_admission.data.bundle import write_bundle_manifest
-from etf_strategy_admission.data.fetchers.failover import FailoverMarketDataFetcher, FetchResult
+from etf_strategy_admission.data.fetchers.failover import FailoverMarketDataFetcher
 
 REPO_ROOT = Path(__file__).parents[2]
 
@@ -24,9 +24,7 @@ def test_partial_corporate_actions_failure_derives_fallback_for_failed_code(
 
     market = pd.DataFrame(
         {
-            "trade_date": pd.to_datetime(
-                ["2026-09-02", "2026-09-03", "2026-09-02", "2026-09-03"]
-            ),
+            "trade_date": pd.to_datetime(["2026-09-02", "2026-09-03", "2026-09-02", "2026-09-03"]),
             "security_code": ["510300.SH", "510300.SH", "510880.SH", "510880.SH"],
             "open": [4.0, 4.0, 3.0, 2.95],
             "close": [4.0, 4.0, 3.0, 2.95],
@@ -161,12 +159,12 @@ def test_update_bundle_handles_duplicate_dates_and_empty_csi300(
         }
     ).to_parquet(previous / "etf_market_daily.parquet", index=False)
     # Empty index_market_daily (no 000300.XSHG) + minimal other tables.
-    pd.DataFrame(
-        columns=["trade_date", "security_code", "nav", "iopv", "nav_source"]
-    ).to_parquet(previous / "nav_iopv.parquet", index=False)
-    pd.DataFrame(
-        columns=["trade_date", "benchmark_id", "benchmark_return"]
-    ).to_parquet(previous / "benchmark_returns.parquet", index=False)
+    pd.DataFrame(columns=["trade_date", "security_code", "nav", "iopv", "nav_source"]).to_parquet(
+        previous / "nav_iopv.parquet", index=False
+    )
+    pd.DataFrame(columns=["trade_date", "benchmark_id", "benchmark_return"]).to_parquet(
+        previous / "benchmark_returns.parquet", index=False
+    )
     pd.DataFrame(
         columns=[
             "trade_date",
@@ -177,18 +175,16 @@ def test_update_bundle_handles_duplicate_dates_and_empty_csi300(
             "tracking_index_id",
         ]
     ).to_parquet(previous / "tracking_benchmark_returns.parquet", index=False)
-    pd.DataFrame(
-        columns=["trade_date", "high", "low", "close", "security_code"]
-    ).to_parquet(previous / "index_market_daily.parquet", index=False)
+    pd.DataFrame(columns=["trade_date", "high", "low", "close", "security_code"]).to_parquet(
+        previous / "index_market_daily.parquet", index=False
+    )
     pd.DataFrame(columns=["trade_date", "regime_id"]).to_parquet(
         previous / "regime_daily.parquet", index=False
     )
     write_bundle_manifest(previous, source_provider="fixture", source_version="1")
 
     monkeypatch.setattr(upd, "SYMBOLS", {"510300.SH": ("sh510300", "broad", "CSI300")})
-    monkeypatch.setattr(
-        upd, "TRACKING_INDEXES", {"510300.SH": ("sh000300", "000300.SH", "CSI300")}
-    )
+    monkeypatch.setattr(upd, "TRACKING_INDEXES", {"510300.SH": ("sh000300", "000300.SH", "CSI300")})
     monkeypatch.setattr(
         upd, "sessions", lambda start, end: pd.DatetimeIndex([pd.Timestamp("2026-09-03")])
     )
@@ -217,9 +213,7 @@ def test_update_bundle_handles_duplicate_dates_and_empty_csi300(
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("NAV down")),
     )
 
-    dest = upd.update_bundle(
-        previous, tmp_path / "bundles", "2026-09-03", tmp_path / "current.txt"
-    )
+    dest = upd.update_bundle(previous, tmp_path / "bundles", "2026-09-03", tmp_path / "current.txt")
     mkt = pd.read_parquet(dest / "etf_market_daily.parquet")
     assert len(mkt) == 2
     assert pytest.approx(float(mkt.iloc[-1]["close"]), abs=1e-6) == 4.31
@@ -553,9 +547,7 @@ def test_rsrs_gate_survives_nan_and_flat_low_windows() -> None:
     # Inject a flat-low plateau and a NaN bar
     lows[10:30] = 3100.0
     highs[5] = np.nan
-    frame = pd.DataFrame(
-        {"trade_date": dates, "high": highs, "low": lows, "close": lows + 20.0}
-    )
+    frame = pd.DataFrame({"trade_date": dates, "high": highs, "low": lows, "close": lows + 20.0})
     res = rsrs_gate(frame, window=18, zscore_window=30, threshold=0.7)
     assert isinstance(res["risk_on"], bool)
     assert np.isfinite(float(res["rsrs_score"]))
@@ -697,7 +689,10 @@ def test_epo_lowcorr_duplicate_dates_and_jk2bt_single_weight_cap() -> None:
     rt_default = build_runtime_spec(card, allocation=1.0, profile_id="default", mode="admission")
     res_def = generate_intent(StrategyRequest(runtime=rt_default, context=ctx, data=view))
     assert not res_def.intents.empty
-    assert float(res_def.intents["target_weight"].max()) <= float(rt_default.max_single_etf_weight) + 1e-6
+    assert (
+        float(res_def.intents["target_weight"].max())
+        <= float(rt_default.max_single_etf_weight) + 1e-6
+    )
 
     # jk2bt_v1 path respects max_single_etf_weight even when EPO concentrates into 1 ETF.
     prof = load_profile(
@@ -711,4 +706,7 @@ def test_epo_lowcorr_duplicate_dates_and_jk2bt_single_weight_cap() -> None:
     )
     res_jk = generate_intent(StrategyRequest(runtime=rt_jk, context=ctx, data=view))
     if not res_jk.intents.empty:
-        assert float(res_jk.intents["target_weight"].max()) <= float(rt_jk.max_single_etf_weight) + 1e-6
+        assert (
+            float(res_jk.intents["target_weight"].max())
+            <= float(rt_jk.max_single_etf_weight) + 1e-6
+        )

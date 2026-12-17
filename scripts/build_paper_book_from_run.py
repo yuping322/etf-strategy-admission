@@ -101,9 +101,7 @@ def build_paper_book(
     scenarios = sorted(set(daily["scenario_id"].dropna().astype(str)))
     selected_scenario = scenario_id or (scenarios[0] if len(scenarios) == 1 else None)
     if selected_scenario is None or selected_scenario not in scenarios:
-        raise ValueError(
-            f"scenario_id must select exactly one DailyPnL scenario: {scenarios}"
-        )
+        raise ValueError(f"scenario_id must select exactly one DailyPnL scenario: {scenarios}")
 
     # Isolate ALL ledgers by selected_scenario before computing daily_dates.
     intent = _filter_scenario(intent, selected_scenario)
@@ -195,14 +193,15 @@ def build_paper_book(
     if "cash" in last_daily_frame.columns and pd.notna(last_row["cash"]):
         cash_val = float(last_row["cash"])
     elif "market_value" in last_holdings_frame.columns and not last_holdings_frame.empty:
-        cash_val = float(nav_val - pd.to_numeric(last_holdings_frame["market_value"], errors="coerce").fillna(0.0).sum())
+        cash_val = float(
+            nav_val
+            - pd.to_numeric(last_holdings_frame["market_value"], errors="coerce").fillna(0.0).sum()
+        )
     else:
         cash_val = nav_val
     last_session_hash: str | None = None
     if last_session_dir is not None and (last_session_dir / "manifest.json").exists():
-        last_manifest = json.loads(
-            (last_session_dir / "manifest.json").read_text(encoding="utf-8")
-        )
+        last_manifest = json.loads((last_session_dir / "manifest.json").read_text(encoding="utf-8"))
         last_session_hash = sha256_json(last_manifest)
     state: dict[str, Any] = {
         "schema_version": "paper_book_state/2.0",

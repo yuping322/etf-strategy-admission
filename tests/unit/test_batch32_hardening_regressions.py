@@ -44,7 +44,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 def test_update_tencent_cli_supports_catalog_alias_and_backfill_start() -> None:
     env = os.environ.copy()
     src_path = str(REPO_ROOT / "src")
-    env["PYTHONPATH"] = f"{src_path}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else src_path
+    env["PYTHONPATH"] = (
+        f"{src_path}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else src_path
+    )
     proc = subprocess.run(
         [sys.executable, str(REPO_ROOT / "scripts" / "update_tencent_etf_bundle.py"), "--help"],
         capture_output=True,
@@ -813,4 +815,3 @@ limits:
         profile_map={"etf_momentum_return/v2": "analysis_v2_v2"},
     )
     assert res["status"] == "PASS"
-

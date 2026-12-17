@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 from etf_strategy_admission.ai_judge import run_structured_judge
-from etf_strategy_admission.artifacts import artifact_hashes, sha256_json, write_json
+from etf_strategy_admission.artifacts import artifact_hashes, write_json
 from etf_strategy_admission.automated_governance import (
     build_ai_audit,
     build_automated_eligibility,
@@ -61,7 +61,6 @@ from etf_strategy_admission.lockbox import (
     verify_lockbox,
 )
 from etf_strategy_admission.registry import discover_strategy_registry
-
 
 # ---------------------------------------------------------------------------
 # Helpers

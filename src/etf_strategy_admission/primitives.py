@@ -55,6 +55,14 @@ def _normalize_single_shanghai_utc(
 
 @overload
 def normalize_shanghai_utc(
+    values: str | datetime | date | pd.Timestamp | np.datetime64 | None,
+    *,
+    errors: Literal["raise", "coerce"] = "raise",
+) -> pd.Timestamp: ...
+
+
+@overload
+def normalize_shanghai_utc(  # type: ignore[overload-cannot-match]
     values: pd.Series,
     *,
     errors: Literal["raise", "coerce"] = "raise",
@@ -62,19 +70,11 @@ def normalize_shanghai_utc(
 
 
 @overload
-def normalize_shanghai_utc(
+def normalize_shanghai_utc(  # type: ignore[overload-cannot-match]
     values: pd.Index,
     *,
     errors: Literal["raise", "coerce"] = "raise",
 ) -> pd.DatetimeIndex: ...
-
-
-@overload
-def normalize_shanghai_utc(
-    values: str | datetime | date | pd.Timestamp | np.datetime64 | None,
-    *,
-    errors: Literal["raise", "coerce"] = "raise",
-) -> pd.Timestamp: ...
 
 
 def normalize_shanghai_utc(
@@ -278,7 +278,7 @@ def canonical_frame_sha256(df: pd.DataFrame) -> str:
         json.dumps(header, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     )
     digest.update(b"\n")
-    digest.update(f"{len(work)}\n".encode("utf-8"))
+    digest.update(f"{len(work)}\n".encode())
     if len(work) > 0:
         row_hashes = pd.util.hash_pandas_object(work, index=True).to_numpy(dtype=np.uint64)
         digest.update(row_hashes.tobytes())

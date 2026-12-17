@@ -9,7 +9,6 @@ import json
 import sys
 import types
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 import pytest
@@ -211,12 +210,8 @@ def test_update_bundle_normalize_known_at_localizes_naive_as_shanghai() -> None:
         }
     )
     norm_naive = module._normalize_known_at(df_naive)
-    assert norm_naive["known_at"].iloc[0] == pd.Timestamp(
-        "2026-08-03 20:30:00", tz="Asia/Shanghai"
-    )
-    assert norm_naive["known_at"].iloc[1] == pd.Timestamp(
-        "2026-08-04 15:10:00", tz="Asia/Shanghai"
-    )
+    assert norm_naive["known_at"].iloc[0] == pd.Timestamp("2026-08-03 20:30:00", tz="Asia/Shanghai")
+    assert norm_naive["known_at"].iloc[1] == pd.Timestamp("2026-08-04 15:10:00", tz="Asia/Shanghai")
 
     df_mixed = pd.DataFrame(
         {
@@ -228,12 +223,8 @@ def test_update_bundle_normalize_known_at_localizes_naive_as_shanghai() -> None:
         }
     )
     norm_mixed = module._normalize_known_at(df_mixed)
-    assert norm_mixed["known_at"].iloc[0] == pd.Timestamp(
-        "2026-08-03 20:30:00", tz="Asia/Shanghai"
-    )
-    assert norm_mixed["known_at"].iloc[1] == pd.Timestamp(
-        "2026-08-04 20:30:00", tz="Asia/Shanghai"
-    )
+    assert norm_mixed["known_at"].iloc[0] == pd.Timestamp("2026-08-03 20:30:00", tz="Asia/Shanghai")
+    assert norm_mixed["known_at"].iloc[1] == pd.Timestamp("2026-08-04 20:30:00", tz="Asia/Shanghai")
     assert pd.isna(norm_mixed["known_at"].iloc[2])
 
 
@@ -294,10 +285,30 @@ def test_eastmoney_reverse_split_direction_and_dom_validation() -> None:
 def test_corporate_actions_per_symbol_failure_isolation() -> None:
     market = pd.DataFrame(
         [
-            {"trade_date": "2026-01-02", "security_code": "510300.SH", "close": 4.0, "adj_factor": 1.0},
-            {"trade_date": "2026-01-05", "security_code": "510300.SH", "close": 3.9, "adj_factor": 1.025641},
-            {"trade_date": "2026-01-02", "security_code": "510500.SH", "close": 6.0, "adj_factor": 1.0},
-            {"trade_date": "2026-01-05", "security_code": "510500.SH", "close": 3.0, "adj_factor": 2.0},
+            {
+                "trade_date": "2026-01-02",
+                "security_code": "510300.SH",
+                "close": 4.0,
+                "adj_factor": 1.0,
+            },
+            {
+                "trade_date": "2026-01-05",
+                "security_code": "510300.SH",
+                "close": 3.9,
+                "adj_factor": 1.025641,
+            },
+            {
+                "trade_date": "2026-01-02",
+                "security_code": "510500.SH",
+                "close": 6.0,
+                "adj_factor": 1.0,
+            },
+            {
+                "trade_date": "2026-01-05",
+                "security_code": "510500.SH",
+                "close": 3.0,
+                "adj_factor": 2.0,
+            },
         ]
     )
 
@@ -609,9 +620,7 @@ def test_build_historical_pit_bundle_localizes_naive_known_at_shanghai() -> None
         }
     )
     out, evidence = module._reconstruct_market_known_at(df)
-    assert out["captured_at"].iloc[0] == pd.Timestamp(
-        "2026-07-10 20:30:00", tz="Asia/Shanghai"
-    )
+    assert out["captured_at"].iloc[0] == pd.Timestamp("2026-07-10 20:30:00", tz="Asia/Shanghai")
     # Not shifted to 2026-07-11 04:30+08:00, so NOT falsely flagged as late capture!
     assert evidence["late_operational_capture_row_count"] == 0
 
@@ -689,7 +698,8 @@ def test_jk2bt_intraday_30m_8_buckets_and_extract_cutoff_anti_lookahead(
     assert len(ext_bars) == 8
     assert ext_bars.index.tolist() == expected_buckets.tolist()
 
-    # Verify daily cutoff anti-lookahead: intraday cutoff 2026-01-05 10:00 MUST NOT leak 2026-01-05 daily bar
+    # Verify daily cutoff anti-lookahead: intraday cutoff 2026-01-05 10:00 MUST NOT leak 2026-01-05
+    # daily bar
     daily_df = pd.DataFrame(
         {
             "open": [4.0, 4.1],
@@ -786,7 +796,8 @@ def test_build_paper_book_multi_scenario_isolation_and_state_json(tmp_path: Path
     assert res["status"] == "PASS"
     assert res["settled_sessions"] == 1
 
-    # Verify holdings & intent in scen_b session only contain scen_b (510500.SH), NOT scen_a (510300.SH)
+    # Verify holdings & intent in scen_b session only contain scen_b (510500.SH), NOT scen_a
+    # (510300.SH)
     sess_dir = out_b / "strategy_id=strat_a" / "trade_date=2026-01-02"
     sess_holdings = pd.read_parquet(sess_dir / "holdings.parquet")
     sess_intent = pd.read_parquet(sess_dir / "target_portfolio_intent.parquet")

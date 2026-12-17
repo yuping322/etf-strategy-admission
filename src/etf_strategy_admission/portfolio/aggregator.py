@@ -50,7 +50,16 @@ def _is_equity_instrument(row: object) -> bool:
     sleeve = getattr(row, "sleeve", None)
     if sleeve is not None and pd.notna(sleeve) and str(sleeve).strip():
         sl = str(sleeve).strip().lower()
-        if sl in {"broad_style", "sector_theme", "equity", "stock", "dividend", "growth", "value", "style"}:
+        if sl in {
+            "broad_style",
+            "sector_theme",
+            "equity",
+            "stock",
+            "dividend",
+            "growth",
+            "value",
+            "style",
+        }:
             return True
     return False
 

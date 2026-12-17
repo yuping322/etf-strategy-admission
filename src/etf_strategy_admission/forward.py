@@ -148,7 +148,9 @@ def _normalize_corporate_actions(
                 }
                 if atype in {"split", "reverse_split"}:
                     raw_ratio = getattr(row, "split_ratio", 1.0)
-                    ratio = float(raw_ratio) if raw_ratio is not None and pd.notna(raw_ratio) else 1.0
+                    ratio = (
+                        float(raw_ratio) if raw_ratio is not None and pd.notna(raw_ratio) else 1.0
+                    )
                     if math.isfinite(ratio) and ratio > 0:
                         entry["split_ratio"] = ratio
                         ratios[code] = ratios.get(code, 1.0) * ratio

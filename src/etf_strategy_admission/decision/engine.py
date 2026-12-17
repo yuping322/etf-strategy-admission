@@ -192,7 +192,11 @@ def build_decision_table(
         )
         data_status = (
             next(
-                (s for s in data_statuses if s in {"BLOCK", "DATA_BLOCKED", "FAILED", "REJECTED", "REJECT"}),
+                (
+                    s
+                    for s in data_statuses
+                    if s in {"BLOCK", "DATA_BLOCKED", "FAILED", "REJECTED", "REJECT"}
+                ),
                 str(data_statuses.iloc[0]),
             )
             if not data_statuses.empty
@@ -201,7 +205,11 @@ def build_decision_table(
         equivalence_status = (
             "rejected"
             if eq_statuses.eq("rejected").any()
-            else ("verified" if (not eq_statuses.empty and eq_statuses.eq("verified").all()) else str(eq_statuses.iloc[0]))
+            else (
+                "verified"
+                if (not eq_statuses.empty and eq_statuses.eq("verified").all())
+                else str(eq_statuses.iloc[0])
+            )
         )
         evaluation_profile = str(engineering.get("evaluation_profile", "legacy_default"))
         evaluation_profile_version = str(engineering.get("evaluation_profile_version", ""))
@@ -294,16 +302,10 @@ def build_decision_table(
             decision = "NotEvaluated" if not hard_blocks else "DataBlocked"
         capacity_status = (
             "failed"
-            if (
-                "capacity_fill_ratio_failed" in reasons
-                or "capacity_status_failed" in reasons
-            )
+            if ("capacity_fill_ratio_failed" in reasons or "capacity_status_failed" in reasons)
             else (
                 "data_missing"
-                if (
-                    "capacity_data_missing" in reasons
-                    or "execution_review_missing" in reasons
-                )
+                if ("capacity_data_missing" in reasons or "execution_review_missing" in reasons)
                 else "ok"
             )
         )

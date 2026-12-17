@@ -208,7 +208,10 @@ def aggregate_rule_results(results: pd.Series | list[str]) -> str:
     values = {
         str(value).strip()
         for value in results
-        if value is not None and not pd.isna(value) and str(value).strip() and str(value).strip().lower() != "nan"
+        if value is not None
+        and not pd.isna(value)
+        and str(value).strip()
+        and str(value).strip().lower() != "nan"
     }
     if not values:
         return "DataBlocked"
@@ -468,8 +471,8 @@ def compile_evaluation_rule_board(
                 else pd.Series(["BLOCKED"])
             )
             base_pass = not base_statuses.empty and base_statuses.eq("PASS").all()
-            base_status = "PASS" if base_pass else next(
-                (s for s in base_statuses if s != "PASS"), "BLOCKED"
+            base_status = (
+                "PASS" if base_pass else next((s for s in base_statuses if s != "PASS"), "BLOCKED")
             )
             rows.append(
                 {
@@ -770,7 +773,11 @@ def _compile_family_rows(
                         _value_at_weight(board, metric, 0.10)
                         if family == "diversifier"
                         and rule in {"combo_delta_sharpe", "combo_delta_drawdown"}
-                        else (_minimum_value(board, metric) if higher else _maximum_value(board, metric)),
+                        else (
+                            _minimum_value(board, metric)
+                            if higher
+                            else _maximum_value(board, metric)
+                        ),
                         promote,
                         reject,
                     )

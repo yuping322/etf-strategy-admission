@@ -1,4 +1,7 @@
-"""Unit tests for C4 fixes: 12 ETF strategies, strategy API, RuntimeSpec, profiles, cards, and YAML contracts."""
+"""
+Unit tests for C4 fixes: 12 ETF strategies, strategy API, RuntimeSpec, profiles, cards, and YAML
+contracts.
+"""
 
 from __future__ import annotations
 
@@ -38,7 +41,6 @@ def _ctx(as_of: str = "2026-06-30") -> DecisionContext:
         mode="research",
         data_snapshot_id="snap_c4",
     )
-
 
 
 def _pstate(as_of_date, code: str, price: float, holding_sessions: int) -> PortfolioStateView:
@@ -131,7 +133,9 @@ def test_cap_weights_with_cash_normal_and_overflow_to_cash() -> None:
     assert cash3 == pytest.approx(1.0)
 
 
-def test_intent_id_includes_version_and_profile_and_distinguishes_liquidation_from_no_signal() -> None:
+def test_intent_id_includes_version_and_profile_and_distinguishes_liquidation_from_no_signal() -> (
+    None
+):
     ctx = _ctx("2026-06-30")
     u = _universe(["510300.SH"])
     prices = pd.DataFrame(
@@ -164,7 +168,9 @@ def test_intent_id_includes_version_and_profile_and_distinguishes_liquidation_fr
     assert liq.snapshot.total_risk_target == pytest.approx(0.0)
 
     # NO_SIGNAL: normalized to NO_REBALANCE with snapshot=None
-    nosig = make_target_portfolio(StrategyRequest(rt1, ctx, view), pd.DataFrame(), status="NO_SIGNAL")
+    nosig = make_target_portfolio(
+        StrategyRequest(rt1, ctx, view), pd.DataFrame(), status="NO_SIGNAL"
+    )
     assert nosig.status == "NO_REBALANCE"
     assert nosig.snapshot is None
 
@@ -288,7 +294,8 @@ def test_industry_rotation_and_bbi_broad_fixed_window_and_finite_guard() -> None
     ind = importlib.import_module("etf_industry_rotation")
     bbi = importlib.import_module("etf_bbi_broad")
 
-    # Full history is up (+50%), but last 20 sessions are down (-10%) -> fixed gate_window must be RISK_OFF
+    # Full history is up (+50%), but last 20 sessions are down (-10%) -> fixed gate_window must be
+    # RISK_OFF
     dates = pd.bdate_range("2025-01-02", periods=60)
     closes = np.concatenate([np.linspace(100.0, 160.0, 40), np.linspace(160.0, 140.0, 20)])
     idx = pd.DataFrame({"trade_date": dates, "security_code": "000300.SH", "close": closes})
@@ -338,7 +345,8 @@ def test_etf_momentum_r2_exp_clip_strict_bool_and_tiebreak() -> None:
 
     ctx = _ctx(dates[-1].date().isoformat())
     view = StrategyDataView(prices, u, dates[-1], pd.Timestamp(ctx.known_cutoff))
-    # F1-5: "false" must parse as False (not bool("false") == True), so holding 510300.SH still rebalances
+    # F1-5: "false" must parse as False (not bool("false") == True), so holding 510300.SH still
+    # rebalances
     rt_false = _runtime(
         strategy_id="etf_momentum_r2",
         signal_config={
@@ -396,7 +404,9 @@ def test_etf_momentum_classic_window_alignment_and_exit_threshold() -> None:
     # Inside hysteresis band (exit_threshold < score <= entry_threshold) -> NO_REBALANCE hold
     closes_mid = np.full(24, 10.0)
     closes_mid[-1] = 10.005  # +0.0005 in (-0.01, 0.01]
-    prices_mid = pd.DataFrame({"trade_date": dates, "security_code": "510300.SH", "close": closes_mid})
+    prices_mid = pd.DataFrame(
+        {"trade_date": dates, "security_code": "510300.SH", "close": closes_mid}
+    )
     view_mid = StrategyDataView(prices_mid, u, dates[-1], pd.Timestamp(ctx.known_cutoff))
     res_hold = classic.generate_intent(StrategyRequest(rt, ctx, view_mid, portfolio_state=p_state))
     assert res_hold.status == "NO_REBALANCE"
@@ -413,7 +423,9 @@ def test_etf_momentum_return_max_weight_no_warning_and_profiles() -> None:
             strategy_version="v2",
             profile_id=prof_file.stem,
         )
-        rt = build_runtime_spec(card, allocation=1.0, profile_id=prof.profile_id, mode="research", profile=prof)
+        rt = build_runtime_spec(
+            card, allocation=1.0, profile_id=prof.profile_id, mode="research", profile=prof
+        )
         assert rt.strategy_version == "v2"
 
     dates = pd.bdate_range("2026-01-05", periods=70)
@@ -461,7 +473,10 @@ def test_etf_multi_sleeve_macd_min_months_and_suspension_filter() -> None:
     # Only 3 completed months -> must return False for MACD(12, 26, 9)
     short_dates = pd.bdate_range("2026-01-02", periods=90)
     short_s = pd.Series(np.linspace(1.0, 2.0, len(short_dates)), index=short_dates)
-    assert macd.completed_monthly_macd_pos(short_s, short_dates[-1], fast=12, slow=26, signal=9) is False
+    assert (
+        macd.completed_monthly_macd_pos(short_s, short_dates[-1], fast=12, slow=26, signal=9)
+        is False
+    )
 
     # Suspended bond ETF (amount=0 on as_of) must be filtered out and routed to cash ETF
     dates = pd.bdate_range("2024-01-02", periods=320)
@@ -474,13 +489,23 @@ def test_etf_multi_sleeve_macd_min_months_and_suspension_filter() -> None:
             rows.append({"trade_date": dt, "security_code": c, "close": 10.0, "amount": amt})
     prices = pd.DataFrame(rows)
     idx_df = pd.DataFrame(
-        {"trade_date": dates, "security_code": "000300.SH", "close": np.linspace(3000, 3500, len(dates))}
+        {
+            "trade_date": dates,
+            "security_code": "000300.SH",
+            "close": np.linspace(3000, 3500, len(dates)),
+        }
     )
     ctx = _ctx(dates[-1].date().isoformat())
     view = StrategyDataView(
-        prices, u, dates[-1], pd.Timestamp(ctx.known_cutoff), _dataset_frames={"index_market_daily": idx_df}
+        prices,
+        u,
+        dates[-1],
+        pd.Timestamp(ctx.known_cutoff),
+        _dataset_frames={"index_market_daily": idx_df},
     )
-    rt = _runtime(strategy_id="etf_multi_sleeve_macd", signal_config={"reference_index": "000300.SH"})
+    rt = _runtime(
+        strategy_id="etf_multi_sleeve_macd", signal_config={"reference_index": "000300.SH"}
+    )
     res = macd.generate_intent(StrategyRequest(rt, ctx, view))
     assert res.status == "READY"
     assert "511010.SH" not in set(res.intents["security_code"].astype(str))
@@ -501,7 +526,9 @@ def test_etf_premium_discount_raw_price_mode_and_missing_dataset_blocked() -> No
 
     dates = pd.bdate_range("2026-06-20", periods=5)
     u = _universe(["510300.SH"])
-    prices = pd.DataFrame({"trade_date": dates, "security_code": "510300.SH", "close": 4.0, "amount": 5e7})
+    prices = pd.DataFrame(
+        {"trade_date": dates, "security_code": "510300.SH", "close": 4.0, "amount": 5e7}
+    )
     ctx = _ctx(dates[-1].date().isoformat())
     view = StrategyDataView(prices, u, dates[-1], pd.Timestamp(ctx.known_cutoff))
     rt = _runtime(strategy_id="etf_premium_discount", signal_config={"price_mode": "raw"})
@@ -555,7 +582,9 @@ def test_all_weather_es_and_fixed_income_plus_zero_vol_and_missing_base_to_cash(
     assert res_static.status == "READY"
     assert res_static.snapshot is not None
     assert res_static.snapshot.cash_target_weight == pytest.approx(0.70, abs=1e-6)
-    w_map = dict(zip(res_static.intents["security_code"], res_static.intents["target_weight"], strict=True))
+    w_map = dict(
+        zip(res_static.intents["security_code"], res_static.intents["target_weight"], strict=True)
+    )
     assert w_map["518880.SH"] == pytest.approx(0.20, abs=1e-6)
     assert w_map["510880.SH"] == pytest.approx(0.10, abs=1e-6)
 
@@ -573,7 +602,9 @@ def test_all_weather_es_and_fixed_income_plus_zero_vol_and_missing_base_to_cash(
             ),
         }
     )
-    view_zv = StrategyDataView(prices_zero_vol, u.iloc[:2], dates[-1], pd.Timestamp(ctx.known_cutoff))
+    view_zv = StrategyDataView(
+        prices_zero_vol, u.iloc[:2], dates[-1], pd.Timestamp(ctx.known_cutoff)
+    )
     rt_vol = _runtime(
         strategy_id="etf_fixed_income_plus",
         signal_config={"implementation": "vol_balance_v1", "vol_window": 40},
@@ -582,8 +613,11 @@ def test_all_weather_es_and_fixed_income_plus_zero_vol_and_missing_base_to_cash(
     res_vol = fi_mod.generate_intent(StrategyRequest(rt_vol, ctx, view_zv))
     assert res_vol.status == "READY"
     assert np.all(np.isfinite(res_vol.intents["target_weight"]))
-    # Zero-vol asset gets median variance (equal to the other asset), so 50/50 instead of 99.99/0.01!
-    w_vol = dict(zip(res_vol.intents["security_code"], res_vol.intents["target_weight"], strict=True))
+    # Zero-vol asset gets median variance (equal to the other asset), so 50/50 instead of
+    # 99.99/0.01!
+    w_vol = dict(
+        zip(res_vol.intents["security_code"], res_vol.intents["target_weight"], strict=True)
+    )
     assert w_vol["511010.SH"] == pytest.approx(0.50, abs=1e-6)
 
     # All-weather ES: single eligible ETF with cap=0.60 -> 0.60 ETF + 0.40 cash
@@ -617,7 +651,11 @@ def test_contrarian_fear_greed_standard_gate_states_only() -> None:
     idx = pd.DataFrame({"trade_date": dates, "security_code": "000001.SH", "close": [3000.0] * 5})
     ctx = _ctx(dates[-1].date().isoformat())
     view = StrategyDataView(
-        prices, u, dates[-1], pd.Timestamp(ctx.known_cutoff), _dataset_frames={"index_market_daily": idx}
+        prices,
+        u,
+        dates[-1],
+        pd.Timestamp(ctx.known_cutoff),
+        _dataset_frames={"index_market_daily": idx},
     )
     rt = _runtime(
         strategy_id="etf_contrarian_fear_greed",
@@ -637,11 +675,15 @@ def test_contrarian_fear_greed_standard_gate_states_only() -> None:
 
 
 def test_universe_memberships_canonical_sh_sz_suffixes() -> None:
-    raw = yaml.safe_load((REPO_ROOT / "config/universe_memberships.yaml").read_text(encoding="utf-8"))
+    raw = yaml.safe_load(
+        (REPO_ROOT / "config/universe_memberships.yaml").read_text(encoding="utf-8")
+    )
     for name, entry in raw["universes"].items():
         for field in ("tradable_codes", "signal_only_codes"):
             for code in entry.get(field, []) or []:
-                assert str(code).endswith((".SH", ".SZ")), f"{name}.{field} has non-canonical code: {code}"
+                assert str(code).endswith((".SH", ".SZ")), (
+                    f"{name}.{field} has non-canonical code: {code}"
+                )
 
 
 @pytest.mark.parametrize(

@@ -273,9 +273,7 @@ def build_ai_audit(
     """
     checks: dict[str, str] = {}
     checks["candidate_status"] = "PASS" if candidate_report.get("status") == "PASS" else "BLOCK"
-    checks["data_policy"] = (
-        "PASS" if data_policy.get("technical_status") == "PASS" else "BLOCK"
-    )
+    checks["data_policy"] = "PASS" if data_policy.get("technical_status") == "PASS" else "BLOCK"
     checks["trial_census"] = (
         "PASS"
         if trial_census.get("trial_census_status", trial_census.get("status"))
@@ -300,22 +298,18 @@ def build_ai_audit(
         checks["trial_matrix"] = "PASS" if not matrix_issues else "BLOCK"
     else:
         matrix_issues = []
-    checks["release_manifest"] = (
-        "PASS" if release_manifest.get("release_sha256") else "BLOCK"
-    )
+    checks["release_manifest"] = "PASS" if release_manifest.get("release_sha256") else "BLOCK"
     thresholds = candidate_report.get("thresholds", {})
     checks["precision"] = (
         "PASS"
-        if _number(candidate_report.get("precision")) >= _number(
-            thresholds.get("min_precision", 0.99), 0.99
-        )
+        if _number(candidate_report.get("precision"))
+        >= _number(thresholds.get("min_precision", 0.99), 0.99)
         else "BLOCK"
     )
     checks["recall"] = (
         "PASS"
-        if _number(candidate_report.get("recall")) >= _number(
-            thresholds.get("min_recall", 0.99), 0.99
-        )
+        if _number(candidate_report.get("recall"))
+        >= _number(thresholds.get("min_recall", 0.99), 0.99)
         else "BLOCK"
     )
     checks["jaccard"] = "PASS" if _number(candidate_report.get("jaccard")) >= 0.99 else "BLOCK"
@@ -363,7 +357,9 @@ def build_ai_audit(
         hard_blocks.append("ai_judge_confidence_invalid")
         status = "BLOCK"
     else:
-        status = "PASS" if technical_status == "PASS" and model.get("decision") == "PASS" else "BLOCK"
+        status = (
+            "PASS" if technical_status == "PASS" and model.get("decision") == "PASS" else "BLOCK"
+        )
     attestation.update(
         {
             "engine": model.get("engine", ""),
@@ -432,7 +428,10 @@ def build_equivalence_audit(
     ):
         hard_blocks.append("candidate_source_evidence_mismatch")
     ai_input_hashes = ai_audit.get("input_hashes")
-    if not isinstance(ai_input_hashes, dict) or ai_input_hashes.get("candidate_report") != candidate_sha:
+    if (
+        not isinstance(ai_input_hashes, dict)
+        or ai_input_hashes.get("candidate_report") != candidate_sha
+    ):
         hard_blocks.append("ai_audit_candidate_report_hash_mismatch")
     allowed = not hard_blocks
     payload = {
@@ -604,9 +603,8 @@ def build_automated_eligibility(
         blocks.append("equivalence_blocked")
     if ai_raw.get("audit_status") != "PASS":
         blocks.append("ai_audit_blocked")
-    if (
-        not equivalence_raw.get("ai_audit_id")
-        or equivalence_raw.get("ai_audit_id") != ai_raw.get("audit_id")
+    if not equivalence_raw.get("ai_audit_id") or equivalence_raw.get("ai_audit_id") != ai_raw.get(
+        "audit_id"
     ):
         blocks.append("equivalence_ai_audit_id_mismatch")
     ai_input_hashes = ai_raw.get("input_hashes")
@@ -683,9 +681,7 @@ def build_automated_eligibility(
         "created_at": _now(),
     }
     identity = {
-        key: value
-        for key, value in payload.items()
-        if key not in {"eligibility_id", "created_at"}
+        key: value for key, value in payload.items() if key not in {"eligibility_id", "created_at"}
     }
     payload["eligibility_id"] = sha256_json(identity)[:20]
     return payload
@@ -747,9 +743,7 @@ def build_technical_evidence_set(
         "created_at": _now(),
     }
     identity = {
-        key: value
-        for key, value in payload.items()
-        if key not in {"evidence_set_id", "created_at"}
+        key: value for key, value in payload.items() if key not in {"evidence_set_id", "created_at"}
     }
     payload["evidence_set_id"] = sha256_json(identity)[:20]
     return _persist(

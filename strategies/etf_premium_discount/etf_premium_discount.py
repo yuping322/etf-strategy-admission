@@ -149,8 +149,12 @@ def rank_discount(
         price["amount"] = pd.to_numeric(price["amount"], errors="coerce")
     else:
         price["amount"] = np.nan
-    price = price.sort_values(["security_code", "trade_date"], kind="mergesort").drop_duplicates(subset=["security_code", "trade_date"], keep="last")
-    nav_frame = nav_frame.sort_values(["security_code", "trade_date"], kind="mergesort").drop_duplicates(subset=["security_code", "trade_date"], keep="last")
+    price = price.sort_values(["security_code", "trade_date"], kind="mergesort").drop_duplicates(
+        subset=["security_code", "trade_date"], keep="last"
+    )
+    nav_frame = nav_frame.sort_values(
+        ["security_code", "trade_date"], kind="mergesort"
+    ).drop_duplicates(subset=["security_code", "trade_date"], keep="last")
     if nav_field not in nav_frame.columns:
         raise KeyError(f"NAV/IOPV dataset missing configured field: {nav_field}")
     nav_frame[nav_field] = pd.to_numeric(nav_frame[nav_field], errors="coerce")

@@ -415,9 +415,9 @@ def anchor_adj_factor(
     if abs(scale - 1.0) <= 1e-12:
         return new_frame
     aligned = new_frame.copy()
-    aligned["adj_factor"] = (
-        pd.to_numeric(aligned["adj_factor"], errors="coerce") * scale
-    ).round(10)
+    aligned["adj_factor"] = (pd.to_numeric(aligned["adj_factor"], errors="coerce") * scale).round(
+        10
+    )
     return aligned
 
 
@@ -534,12 +534,7 @@ def derive_corporate_actions_from_adj_factor(
             prev_f = factors[idx - 1]
             curr_f = factors[idx]
             prev_c = closes[idx - 1]
-            if (
-                not math.isfinite(prev_f)
-                or not math.isfinite(curr_f)
-                or prev_f <= 0
-                or curr_f <= 0
-            ):
+            if not math.isfinite(prev_f) or not math.isfinite(curr_f) or prev_f <= 0 or curr_f <= 0:
                 continue
             ratio = curr_f / prev_f
             if abs(ratio - 1.0) <= tol:
@@ -666,9 +661,7 @@ def parse_eastmoney_corporate_actions_html(
     capture_ts = known_at or pd.Timestamp.now(tz="Asia/Shanghai").isoformat()
     rows: list[dict[str, object]] = []
     if not isinstance(html, str) or not html.strip():
-        raise ValueError(
-            f"Eastmoney corporate actions HTML is empty for {security_code}"
-        )
+        raise ValueError(f"Eastmoney corporate actions HTML is empty for {security_code}")
 
     tables = re.findall(r"<table[^>]*>.*?</table>", html, flags=re.IGNORECASE | re.DOTALL)
     matched_tables = 0
@@ -695,9 +688,7 @@ def parse_eastmoney_corporate_actions_html(
         for tr in tr_list[1:]:
             cells = [
                 re.sub(r"<[^>]+>", "", cell).strip()
-                for cell in re.findall(
-                    r"<td[^>]*>(.*?)</td>", tr, flags=re.IGNORECASE | re.DOTALL
-                )
+                for cell in re.findall(r"<td[^>]*>(.*?)</td>", tr, flags=re.IGNORECASE | re.DOTALL)
             ]
             if len(cells) < 3:
                 continue
@@ -792,9 +783,11 @@ def parse_eastmoney_corporate_actions_html(
     if not rows:
         return pd.DataFrame(columns=CORPORATE_ACTION_COLUMNS)
     frame = pd.DataFrame(rows, columns=CORPORATE_ACTION_COLUMNS)
-    return frame.drop_duplicates(
-        subset=["ex_date", "security_code", "action_type"], keep="last"
-    ).sort_values(["security_code", "ex_date"]).reset_index(drop=True)
+    return (
+        frame.drop_duplicates(subset=["ex_date", "security_code", "action_type"], keep="last")
+        .sort_values(["security_code", "ex_date"])
+        .reset_index(drop=True)
+    )
 
 
 def fetch_corporate_actions(
@@ -855,7 +848,9 @@ def resolve_corporate_actions_per_symbol(
     capture_ts = known_at or pd.Timestamp.now(tz="Asia/Shanghai").isoformat()
     frames: list[pd.DataFrame] = []
     errors: dict[str, str] = {}
-    ordered_codes = sorted({str(code).strip().upper() for code in target_codes if str(code).strip()})
+    ordered_codes = sorted(
+        {str(code).strip().upper() for code in target_codes if str(code).strip()}
+    )
     has_code_col = not market_frame.empty and "security_code" in market_frame.columns
 
     for code in ordered_codes:
@@ -927,9 +922,7 @@ def align_corporate_actions_ex_dates(
         corporate_actions_frame.empty
         or market_frame.empty
         or "adj_factor" not in market_frame.columns
-        or not {"ex_date", "security_code", "action_type"}.issubset(
-            corporate_actions_frame.columns
-        )
+        or not {"ex_date", "security_code", "action_type"}.issubset(corporate_actions_frame.columns)
     ):
         return corporate_actions_frame
 
@@ -945,12 +938,7 @@ def align_corporate_actions_ex_dates(
         for idx in range(1, len(dates)):
             prev_f = factors[idx - 1]
             curr_f = factors[idx]
-            if (
-                math.isfinite(prev_f)
-                and math.isfinite(curr_f)
-                and prev_f > 0
-                and curr_f > 0
-            ):
+            if math.isfinite(prev_f) and math.isfinite(curr_f) and prev_f > 0 and curr_f > 0:
                 ratios.append((pd.Timestamp(dates[idx]).normalize(), curr_f / prev_f))
         code_jumps[str(code).strip().upper()] = ratios
 
@@ -975,9 +963,7 @@ def align_corporate_actions_ex_dates(
             new_dates.append(ex_dt)
             continue
         # Check if ex_dt itself already matches the observed adj_factor jump.
-        exact_match = any(
-            d == ex_dt and _matches(action_type, split_ratio, r) for d, r in series
-        )
+        exact_match = any(d == ex_dt and _matches(action_type, split_ratio, r) for d, r in series)
         if exact_match:
             new_dates.append(ex_dt)
             continue
@@ -991,9 +977,7 @@ def align_corporate_actions_ex_dates(
 
     aligned["ex_date"] = new_dates
     return (
-        aligned.drop_duplicates(
-            subset=["ex_date", "security_code", "action_type"], keep="last"
-        )
+        aligned.drop_duplicates(subset=["ex_date", "security_code", "action_type"], keep="last")
         .sort_values(["ex_date", "security_code", "action_type"])
         .reset_index(drop=True)
     )
@@ -1029,12 +1013,7 @@ def check_unexplained_adj_factor_jumps(
         for idx in range(1, len(dates)):
             prev_f = factors[idx - 1]
             curr_f = factors[idx]
-            if (
-                not math.isfinite(prev_f)
-                or not math.isfinite(curr_f)
-                or prev_f <= 0
-                or curr_f <= 0
-            ):
+            if not math.isfinite(prev_f) or not math.isfinite(curr_f) or prev_f <= 0 or curr_f <= 0:
                 continue
             ratio = curr_f / prev_f
             if abs(ratio - 1.0) <= tol:

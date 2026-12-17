@@ -95,7 +95,6 @@ def generate_static_drift_band_intent(request: StrategyRequest) -> IntentBuildRe
             reason_codes=("NO_AVAILABLE_TARGET_CODES",),
         )
 
-    risk_budget = max(0.0, 1.0 - cash_from_missing)
     cap = request.runtime.max_single_etf_weight
     if cash_from_missing > 1e-12:
         # Preserve exact target weights for available sleeves; cap any single sleeve if needed.
@@ -176,7 +175,9 @@ def generate_vol_balance_intent(request: StrategyRequest) -> IntentBuildResult:
         sub = prices.loc[prices["security_code"].astype(str).eq(code)]
         if "trade_date" in sub.columns:
             sub = sub.sort_values("trade_date", kind="mergesort")
-        series = pd.to_numeric(sub["close"], errors="coerce").dropna().astype(float).tail(vol_window)
+        series = (
+            pd.to_numeric(sub["close"], errors="coerce").dropna().astype(float).tail(vol_window)
+        )
         if len(series) < vol_window:
             continue
         arr = series.to_numpy(dtype=float)

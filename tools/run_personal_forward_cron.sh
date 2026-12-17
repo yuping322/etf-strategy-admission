@@ -202,8 +202,7 @@ if [ "${ETF_ADMISSION_FETCH_DAILY:-1}" = "1" ]; then
   [ -f "$UNIVERSE_CONFIG" ] && update_extra_args+=(--universe-config "$UNIVERSE_CONFIG")
   [ -f "$CATALOG_CONFIG" ] && update_extra_args+=(--catalog "$CATALOG_CONFIG")
   if [ -n "${ETF_ADMISSION_UNIVERSES:-}" ]; then
-    # shellcheck disable=SC2206
-    _target_universes=(${ETF_ADMISSION_UNIVERSES})
+    read -r -a _target_universes <<< "${ETF_ADMISSION_UNIVERSES}"
     update_extra_args+=(--universes "${_target_universes[@]}")
   fi
   while [ "$attempt" -le "$update_attempts" ]; do
@@ -302,9 +301,12 @@ root = pathlib.Path(sys.argv[1])
 manifests = list(root.glob("job_id=*/manifest.json"))
 if manifests:
     latest = max(manifests, key=lambda p: p.stat().st_mtime)
-    print(json.load(open(latest, encoding="utf-8")).get("status", ""))
-' "$STATE_ROOT/jobs" 2>/dev/null || true)"
-  if [ "$LATEST_JOB_FOR_REVIEW" = "NO_NEW_SESSION" ] || [ "$LATEST_JOB_FOR_REVIEW" = "DATA_BLOCKED" ]; then
+    try:
+        print(json.load(open(latest, encoding="utf-8")).get("status", ""))
+    except Exception:
+        print("CORRUPT_MANIFEST")
+' "$STATE_ROOT/jobs" 2>/dev/null || printf '%s' "CORRUPT_MANIFEST")"
+  if [ "$LATEST_JOB_FOR_REVIEW" = "NO_NEW_SESSION" ] || [ "$LATEST_JOB_FOR_REVIEW" = "DATA_BLOCKED" ] || [ "$LATEST_JOB_FOR_REVIEW" = "CORRUPT_MANIFEST" ]; then
     SKIP_PERIODIC_REVIEW=1
   fi
 fi

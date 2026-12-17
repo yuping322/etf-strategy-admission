@@ -34,6 +34,7 @@ from .execution import execute_rebalance
 from .forward import (
     ForwardState,
     ForwardStateCorruptionError,
+    load_forward_daily_pnl,
     load_forward_state,
     read_forward_target,
     session_path,
@@ -896,6 +897,17 @@ def _run_one(
     required.update(profile.required_history_sessions)
     if allocation.strategy_id in {"etf_momentum_rsrs", "etf_bbi_broad", "etf_industry_rotation"}:
         required.add("etf_market_intraday")
+    t_minus_1_datasets = {
+        spec.logical_name
+        for spec in _catalog_specs()
+        if spec.known_at_rule == "T_minus_1_close"
+    }
+    prior_sessions = calendar[calendar < as_of]
+    t_minus_1_floor = (
+        pd.Timestamp(prior_sessions[-1]).normalize()
+        if len(prior_sessions)
+        else (as_of - pd.offsets.BDay(1)).normalize()
+    )
     for dataset in required:
         frame = frames.get(dataset)
         if frame is None or frame.empty:
@@ -903,7 +915,8 @@ def _run_one(
             continue
         if "trade_date" in frame:
             dates = pd.to_datetime(frame["trade_date"], errors="coerce").dropna()
-            if dates.empty or dates.max().normalize() < as_of:
+            min_fresh_date = t_minus_1_floor if dataset in t_minus_1_datasets else as_of
+            if dates.empty or dates.max().normalize() < min_fresh_date:
                 blocks.append(f"stale_dataset:{dataset}")
             required_sessions = profile.required_history_sessions.get(dataset)
             actual_sessions = int(dates.nunique())
@@ -1008,16 +1021,18 @@ def _run_one(
     if next_session is None:
         raise ValueError(f"no next execution session after {as_of.date()}")
     known_at = _known_at(frames, as_of)
+    decision_at = _decision_timestamp(
+        as_of,
+        pd.Timestamp(next_session),
+        known_at=known_at,
+        timing_version=config.decision_timing_version,
+    )
+    effective_known_cutoff = min(_shanghai_timestamp(known_at), _shanghai_timestamp(decision_at))
     context = DecisionContext(
         run_id=f"daily_paper_{as_of.date().isoformat()}",
         as_of_date=as_of.date(),
-        known_cutoff=known_at,
-        decision_at=_decision_timestamp(
-            as_of,
-            pd.Timestamp(next_session),
-            known_at=known_at,
-            timing_version=config.decision_timing_version,
-        ),
+        known_cutoff=effective_known_cutoff,
+        decision_at=decision_at,
         effective_from=_execution_window_start(pd.Timestamp(next_session)),
         mode=config.mode,
         data_snapshot_id=bundle_hash,
@@ -1031,7 +1046,11 @@ def _run_one(
     bounded: dict[str, pd.DataFrame] = {}
     for name, frame in frames.items():
         if "trade_date" in frame.columns:
-            bounded[name] = frame.loc[pd.to_datetime(frame["trade_date"]).le(as_of)].copy()
+            cur = frame.loc[pd.to_datetime(frame["trade_date"]).le(as_of)].copy()
+            if "known_at" in cur.columns and not cur.empty:
+                known_utc = _to_utc_series(cur["known_at"], default_tz="Asia/Shanghai")
+                cur = cur.loc[known_utc.le(cutoff_utc)]
+            bounded[name] = cur
         elif "ex_date" in frame.columns:
             cur = frame.loc[pd.to_datetime(frame["ex_date"], errors="coerce").le(as_of)].copy()
             if "known_at" in cur.columns and not cur.empty:
@@ -1168,6 +1187,11 @@ def _run_one(
                 runtime=runtime,
                 context=context,
                 instruments=view.universe(),
+                cash_target_weight=(
+                    result.snapshot.cash_target_weight
+                    if result.status == "READY" and result.snapshot is not None
+                    else None
+                ),
                 hard_risk_blocks=config.hard_risk_blocks,
             )
             if not validation.rejected.empty:
@@ -1677,6 +1701,7 @@ def _settle_one_v4(
     )
     account.on_session_start()
     account.apply_corporate_actions(settlement_date, corporate_actions)
+    account.apply_delistings(settlement_date, instruments, open_prices)
     for sec_code, raw_open in open_prices.items():
         if raw_open is not None and pd.notna(raw_open):
             px_open = float(raw_open)
@@ -1765,17 +1790,25 @@ def _settle_one_v4(
 
 
 def _catalog_specs() -> tuple[DatasetSpec, ...]:
+    t_close_names = (
+        "etf_nav_iopv",
+        "etf_market_intraday",
+        "index_market_daily",
+        "regime_daily",
+        "industry_membership",
+        "cross_border_calendar",
+        "corporate_actions",
+    )
+    t_minus_1_names = (
+        "macro_bond_yield",
+        "index_valuation",
+    )
     return tuple(
-        DatasetSpec(name, f"{name}/1.0", "T_close", optional=True)
-        for name in (
-            "etf_nav_iopv",
-            "etf_market_intraday",
-            "index_market_daily",
-            "regime_daily",
-            "industry_membership",
-            "cross_border_calendar",
-            "corporate_actions",
-        )
+        [DatasetSpec(name, f"{name}/1.0", "T_close", optional=True) for name in t_close_names]
+        + [
+            DatasetSpec(name, f"{name}/1.0", "T_minus_1_close", optional=True)
+            for name in t_minus_1_names
+        ]
     )
 
 
@@ -2023,7 +2056,97 @@ def _run_portfolio_layer(
             post_cap_attribution_by_code={},
         )
     else:
-        aggregation = allocator.aggregate(strategy_targets, instrument_master=instruments)
+        from .portfolio.aggregator import _coerce_bool
+
+        overlay_cfg = policy.vol_target_overlay or {}
+        use_vol_overlay = _coerce_bool(overlay_cfg.get("enabled", False))
+        use_meta_weights = policy.allocation_mode in {"hrp", "inv_vol"}
+
+        realized_ann_vol: float | None = None
+        if use_vol_overlay:
+            raw_vlb = overlay_cfg.get("vol_lookback", overlay_cfg.get("lookback", 20))
+            vol_lookback = max(2, int(raw_vlb)) if isinstance(raw_vlb, (int, float, str)) else 20
+            try:
+                port_pnl = load_forward_daily_pnl(
+                    portfolio_book_root,
+                    portfolio_id,
+                    capital_base=config.initial_capital,
+                )
+            except Exception:
+                port_pnl = pd.DataFrame()
+            if (
+                not port_pnl.empty
+                and "trade_date" in port_pnl.columns
+                and "nav" in port_pnl.columns
+            ):
+                td_series = pd.to_datetime(port_pnl["trade_date"], errors="coerce")
+                nav_series = pd.to_numeric(port_pnl["nav"], errors="coerce")
+                pit_mask = (
+                    td_series.notna()
+                    & td_series.lt(as_of)
+                    & nav_series.notna()
+                    & nav_series.gt(0)
+                )
+                pit_df = (
+                    pd.DataFrame({"trade_date": td_series[pit_mask], "nav": nav_series[pit_mask]})
+                    .sort_values("trade_date")
+                    .drop_duplicates(subset=["trade_date"], keep="last")
+                )
+                if len(pit_df) >= 3:
+                    rets = pit_df["nav"].pct_change().dropna().tail(vol_lookback)
+                    if len(rets) >= 2:
+                        vol_val = float(rets.std(ddof=1) * math.sqrt(243.0))
+                        if math.isfinite(vol_val) and vol_val > 0.0:
+                            realized_ann_vol = vol_val
+
+        strategy_returns_pit: pd.DataFrame | None = None
+        if use_meta_weights:
+            meta_cfg = policy.meta_weighting or {}
+            raw_mlb = meta_cfg.get("lookback", 60)
+            meta_lookback = max(5, int(raw_mlb)) if isinstance(raw_mlb, (int, float, str)) else 60
+            paper_book_root = state_root / "paper"
+            ret_cols: dict[tuple[str, str], pd.Series] = {}
+            for spec in policy.strategy_weights:
+                try:
+                    sub_pnl = load_forward_daily_pnl(
+                        paper_book_root,
+                        spec.strategy_id,
+                        capital_base=config.initial_capital,
+                    )
+                except Exception:
+                    sub_pnl = pd.DataFrame()
+                if (
+                    sub_pnl.empty
+                    or "trade_date" not in sub_pnl.columns
+                    or "nav" not in sub_pnl.columns
+                ):
+                    continue
+                sub_td = pd.to_datetime(sub_pnl["trade_date"], errors="coerce")
+                sub_nav = pd.to_numeric(sub_pnl["nav"], errors="coerce")
+                sub_mask = sub_td.notna() & sub_td.lt(as_of) & sub_nav.notna() & sub_nav.gt(0)
+                sub_pit = (
+                    pd.DataFrame({"trade_date": sub_td[sub_mask], "nav": sub_nav[sub_mask]})
+                    .sort_values("trade_date")
+                    .drop_duplicates(subset=["trade_date"], keep="last")
+                )
+                if len(sub_pit) >= 3:
+                    s_nav = pd.Series(
+                        sub_pit["nav"].to_numpy(dtype=float),
+                        index=pd.DatetimeIndex(sub_pit["trade_date"]),
+                    )
+                    s_ret = s_nav.pct_change().dropna().tail(meta_lookback)
+                    if not s_ret.empty:
+                        ret_cols[(spec.strategy_id, spec.version)] = s_ret
+            if ret_cols:
+                strategy_returns_pit = pd.DataFrame(ret_cols).sort_index()
+
+        aggregation = allocator.aggregate(
+            strategy_targets,
+            instrument_master=instruments,
+            strategy_returns_pit=strategy_returns_pit,
+            realized_ann_vol=realized_ann_vol,
+            as_of_date=as_of,
+        )
     effective_target_weights = dict(aggregation.target_weights)
     if aggregation.status == "REJECTED":
         fallback_date = state.last_rebalance_date or state.last_plan_date

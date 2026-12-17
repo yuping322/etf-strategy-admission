@@ -1,0 +1,169 @@
+name: "paper@main / combo-g-zero-eq-all-weather-4"
+
+on:
+  schedule:
+    # 18:13 Asia/Shanghai (UTC+8) Monday-Friday, staggered 5m after combo-f-all-weather-5
+    - cron: "13 10 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      target_date:
+        description: "Trade date: auto, latest_closed (default), or YYYY-MM-DD"
+        required: false
+        default: "latest_closed"
+      code_ref:
+        description: "Pinned git version tag or ref to execute"
+        required: false
+        default: "main"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: paper-combo-g-zero-eq-all-weather-4
+  cancel-in-progress: false
+
+env:
+  # Code pin: checkout this tag for bugfix / replay. Bump name + defaults together when releasing.
+  CODE_VERSION_TAG: main
+  # Stable routine id (matches portfolio_id stem combo_g_zero_eq_all_weather_4_*).
+  COMBO_NAME: combo_g_zero_eq_all_weather_4
+  CONFIG_REL: config/daily_paper_combo_g.yaml
+  STATE_BRANCH: paper-state/combo-g-zero-eq-all-weather-4
+
+jobs:
+  daily-paper-combo-g-zero-eq-all-weather-4:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout pinned strategy code (${{ inputs.code_ref || env.CODE_VERSION_TAG }})
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.code_ref || env.CODE_VERSION_TAG }}
+          path: app
+          fetch-depth: 0
+
+      - name: Prepare isolated state branch (${{ env.STATE_BRANCH }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p paper_state
+          git -C paper_state init -b "$STATE_BRANCH"
+          git -C paper_state config user.name "github-actions[bot]"
+          git -C paper_state config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C paper_state remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          rc=0
+          git -C paper_state ls-remote --exit-code --heads origin "$STATE_BRANCH" >/dev/null 2>&1 || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            git -C paper_state fetch --depth=1 origin "$STATE_BRANCH"
+            git -C paper_state checkout -B "$STATE_BRANCH" FETCH_HEAD
+          elif [ "$rc" -eq 2 ]; then
+            git -C paper_state checkout --orphan "$STATE_BRANCH"
+            printf '# Paper state branch for %s\n' "$COMBO_NAME" > paper_state/README.md
+          else
+            echo "ERROR: git ls-remote failed with exit code ${rc} for branch ${STATE_BRANCH}; refusing to create orphan branch." >&2
+            exit "$rc"
+          fi
+
+      - name: Set up uv and Python environment
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: "app/uv.lock"
+
+      - name: Install frozen dependencies
+        working-directory: app
+        run: uv sync --frozen --no-dev
+
+      - name: Run combo-g-zero-eq-all-weather-4 daily paper pipeline
+        id: paper
+        env:
+          ETF_ADMISSION_WEBHOOK_URL: ${{ secrets.ETF_ADMISSION_WEBHOOK_URL }}
+          ETF_ADMISSION_WEBHOOK_TYPE: ${{ secrets.ETF_ADMISSION_WEBHOOK_TYPE }}
+          ETF_ADMISSION_DINGTALK_WEBHOOK: ${{ secrets.ETF_ADMISSION_DINGTALK_WEBHOOK }}
+          ETF_ADMISSION_DINGTALK_SECRET: ${{ secrets.ETF_ADMISSION_DINGTALK_SECRET }}
+          ETF_ADMISSION_TELEGRAM_CHAT_ID: ${{ secrets.ETF_ADMISSION_TELEGRAM_CHAT_ID }}
+          ETF_ADMISSION_TENCENT_ENDPOINT: ${{ vars.ETF_ADMISSION_TENCENT_ENDPOINT || 'https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get' }}
+          INPUT_TARGET_DATE: ${{ inputs.target_date || 'latest_closed' }}
+          INPUT_CODE_REF: ${{ inputs.code_ref || env.CODE_VERSION_TAG }}
+        run: |
+          bash app/tools/run_gha_combo_paper.sh \
+            --combo "$COMBO_NAME" \
+            --config "app/$CONFIG_REL" \
+            --work-root "$PWD/paper_state" \
+            --target-date "$INPUT_TARGET_DATE" \
+            --version-tag "$INPUT_CODE_REF"
+
+      - name: Persist immutable state & reports to ${{ env.STATE_BRANCH }}
+        if: always()
+        shell: bash
+        env:
+          INPUT_CODE_REF: ${{ inputs.code_ref || env.CODE_VERSION_TAG }}
+          PAPER_OUTCOME: ${{ steps.paper.outcome }}
+        run: |
+          set -euo pipefail
+          [ -d paper_state/.git ] || exit 0
+          if [ "$PAPER_OUTCOME" != "success" ] && [ "$PAPER_OUTCOME" != "failure" ]; then
+            echo "Skipping state persistence because PAPER_OUTCOME=${PAPER_OUTCOME}."
+            exit 0
+          fi
+          cd paper_state
+          if [ "$PAPER_OUTCOME" = "success" ]; then
+            git add -A
+          else
+            for p in reports state/jobs; do
+              if [ -e "$p" ]; then
+                git add -A -- "$p"
+              fi
+            done
+          fi
+          if ! git diff --cached --quiet; then
+            git commit -m "paper(${COMBO_NAME}): $(TZ=Asia/Shanghai date +%F) [${INPUT_CODE_REF}]"
+            pushed=0
+            for attempt in 1 2 3; do
+              if git push origin "HEAD:${STATE_BRANCH}"; then
+                pushed=1
+                break
+              fi
+              if [ "$attempt" -lt 3 ]; then
+                echo "Push attempt ${attempt} failed; fetching and rebasing onto origin/${STATE_BRANCH}..." >&2
+                if ! git fetch origin "$STATE_BRANCH" || ! git rebase --autostash "origin/${STATE_BRANCH}"; then
+                  echo "Fetch or rebase onto origin/${STATE_BRANCH} failed on attempt ${attempt}; aborting rebase." >&2
+                  git rebase --abort 2>/dev/null || true
+                fi
+              fi
+            done
+            if [ "$pushed" -ne 1 ]; then
+              echo "ERROR: failed to push to ${STATE_BRANCH} after 3 attempts." >&2
+              exit 1
+            fi
+          else
+            echo "No state changes to commit."
+          fi
+
+      - name: Upload daily HTML report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: report-${{ env.COMBO_NAME }}-${{ github.run_number }}
+          path: paper_state/reports
+          retention-days: 30
+          if-no-files-found: ignore
+
+      - name: Notify webhook on workflow failure
+        if: failure() && steps.paper.outcome != 'failure'
+        shell: bash
+        env:
+          ETF_ADMISSION_WEBHOOK_URL: ${{ secrets.ETF_ADMISSION_WEBHOOK_URL }}
+          ETF_ADMISSION_WEBHOOK_TYPE: ${{ secrets.ETF_ADMISSION_WEBHOOK_TYPE }}
+          ETF_ADMISSION_DINGTALK_WEBHOOK: ${{ secrets.ETF_ADMISSION_DINGTALK_WEBHOOK }}
+          ETF_ADMISSION_DINGTALK_SECRET: ${{ secrets.ETF_ADMISSION_DINGTALK_SECRET }}
+          ETF_ADMISSION_TELEGRAM_CHAT_ID: ${{ secrets.ETF_ADMISSION_TELEGRAM_CHAT_ID }}
+          INPUT_CODE_REF: ${{ inputs.code_ref || env.CODE_VERSION_TAG }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ETF_ADMISSION_WEBHOOK_URL:-${ETF_ADMISSION_DINGTALK_WEBHOOK:-}}" ] && [ -f app/tools/notify_webhook.py ]; then
+            python3 app/tools/notify_webhook.py --best-effort \
+              --level error \
+              --title "[ETF Paper ${COMBO_NAME} WORKFLOW FAILED] Run #${{ github.run_number }}" \
+              --message "GitHub Actions workflow failed for \`${COMBO_NAME}\` (ref=\`${INPUT_CODE_REF}\`, run=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})."
+          fi

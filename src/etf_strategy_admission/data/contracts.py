@@ -49,6 +49,8 @@ PLATFORM_OPTIONAL_DATASETS = {
     "regime_daily": frozenset({"trade_date", "regime_id"}),
     "industry_membership": frozenset({"security_code", "group_id", "effective_from"}),
     "cross_border_calendar": frozenset({"trade_date", "market_open"}),
+    "macro_bond_yield": frozenset({"trade_date", "cn_10y", "us_10y"}),
+    "index_valuation": frozenset({"trade_date", "pe_ttm"}),
 }
 
 
@@ -229,6 +231,19 @@ def validate_corporate_actions(frame: pd.DataFrame) -> None:
     bad = sorted(set(action_types) - valid_types)
     if bad:
         raise ValueError(f"corporate_actions has unsupported action_type: {bad}")
+
+    normalized_ex_date = pd.to_datetime(frame["ex_date"], errors="coerce").dt.normalize()
+    dup_key_df = pd.DataFrame(
+        {
+            "security_code": frame[code_col].astype(str).str.strip(),
+            "ex_date": normalized_ex_date,
+            "action_type": action_types,
+        }
+    )
+    if dup_key_df.duplicated().any():
+        raise ValueError(
+            "corporate_actions contains duplicate (security_code, ex_date, action_type) keys"
+        )
 
     has_dividend = action_types.eq("cash_dividend")
     has_split = action_types.isin({"split", "reverse_split"})

@@ -1,0 +1,21 @@
+schema_version: etf_strategy_profile/1.0
+strategy_id: etf_vol_managed_mm
+strategy_version: v1
+profile_id: fixture_v1
+required_history_sessions: {etf_market_daily: 80}
+universe: null
+signal:
+  implementation: vol_managed_mm_v1
+  vol_window: 20
+  median_window: 120
+  min_median_sessions: 40
+  variance_power: 2.0
+  base_risky_weight: 0.70
+  max_gross_risky_weight: 0.85
+  max_single_risky_weight: 0.25
+  scale_min: 0.20
+  scale_max: 1.50
+  defensive_security_code: 511010.SH
+rebalance: {frequency: monthly}
+risk_budget: {max_single_etf_weight: 0.45, max_total_exposure: 1.0}
+execution_policy: {policy_id: etf_execution_policy, policy_version: "1.0"}

@@ -39,6 +39,8 @@ OPTIONAL_TABLES = (
     "industry_membership",
     "cross_border_calendar",
     "corporate_actions",
+    "macro_bond_yield",
+    "index_valuation",
 )
 
 
@@ -111,7 +113,7 @@ def build_bundle_manifest(
             if stem in CORE_TABLES:
                 raise FileNotFoundError(f"required ETF bundle table is missing: {stem}")
             continue
-        frame = _read_table(path)
+        frame = _read_table(path, root=root)
         if stem == "instrument_master":
             validate_instrument_master(frame)
         elif stem == "etf_market_daily":
@@ -185,13 +187,48 @@ def verify_bundle_manifest(
         if path is None:
             issues.append(f"table_missing:{logical_name}")
             continue
-        frame = _read_table(path)
-        actual = _table_entry(bundle_root, logical_name, path, frame)
+        try:
+            frame = _read_table(path, root=bundle_root)
+            actual = _table_entry(bundle_root, logical_name, path, frame)
+        except ValueError as exc:
+            if str(exc).startswith("bundle_symlink_escape:"):
+                issue = str(exc)
+                if issue not in issues:
+                    issues.append(issue)
+                checked.append({"logical_name": logical_name, "status": "BLOCK"})
+                continue
+            raise
         mismatches = [
             key
             for key in ("relative_path", "row_count", "file_sha256")
             if actual.get(key) != expected.get(key)
         ]
+        if "columns" in expected:
+            if not isinstance(expected["columns"], list):
+                mismatches.append("columns")
+            else:
+                expected_cols = [str(col) for col in expected["columns"]]
+                if actual.get("columns") != expected_cols:
+                    mismatches.append("columns")
+        for date_key in ("date_min", "date_max"):
+            if date_key not in expected:
+                continue
+            expected_date = expected[date_key]
+            actual_date = actual.get(date_key)
+            if expected_date is None:
+                if actual_date is not None:
+                    mismatches.append(date_key)
+            elif actual_date is None:
+                mismatches.append(date_key)
+            else:
+                try:
+                    exp_ts = pd.Timestamp(expected_date)
+                    act_ts = pd.Timestamp(actual_date)
+                    if pd.isna(exp_ts) or pd.isna(act_ts) or act_ts != exp_ts:
+                        mismatches.append(date_key)
+                except (TypeError, ValueError):
+                    if str(actual_date) != str(expected_date):
+                        mismatches.append(date_key)
         expected_frame = expected.get("frame_sha256")
         # Accept canonical or pre-v2.1.1 legacy digests. When the on-disk bytes
         # already match file_sha256, skip a frame digest mismatch caused by
@@ -210,13 +247,16 @@ def verify_bundle_manifest(
     if bundle_root.is_dir():
         for child in sorted(bundle_root.rglob("*")):
             if child.is_symlink():
+                issue = f"bundle_symlink_escape:{child.relative_to(bundle_root)}"
                 try:
                     resolved = child.resolve()
                 except OSError:
-                    issues.append(f"bundle_symlink_escape:{child.relative_to(bundle_root)}")
+                    if issue not in issues:
+                        issues.append(issue)
                     continue
                 if not resolved.is_relative_to(base_resolved):
-                    issues.append(f"bundle_symlink_escape:{child.relative_to(bundle_root)}")
+                    if issue not in issues:
+                        issues.append(issue)
     issues.extend(_verify_dataset_readiness(bundle_root, raw, entries))
     issues.extend(_verify_price_basis(bundle_root, raw, entries))
     return {
@@ -266,7 +306,13 @@ def _verify_dataset_readiness(
         if required not in datasets:
             issues.append(f"dataset_readiness_missing:{required}")
 
-    active_codes = _active_security_codes(root, target)
+    try:
+        active_codes = _active_security_codes(root, target)
+    except ValueError as exc:
+        if str(exc).startswith("bundle_symlink_escape:"):
+            issues.append(str(exc))
+            return issues
+        raise
     for logical_name, evidence in sorted(datasets.items()):
         if logical_name not in entries:
             issues.append(f"dataset_readiness_table_missing:{logical_name}")
@@ -308,7 +354,13 @@ def _verify_dataset_readiness(
             issues.append(f"dataset_readiness_relative_path_mismatch:{logical_name}")
             continue
 
-        frame = _read_table(table_path)
+        try:
+            frame = _read_table(table_path, root=root)
+        except ValueError as exc:
+            if str(exc).startswith("bundle_symlink_escape:"):
+                issues.append(str(exc))
+                continue
+            raise
         actual_latest = _latest_dates_by_entity(frame, entity_key, expected_values)
         declared_latest = evidence.get("latest_date_by_entity")
         if declared_latest != actual_latest:
@@ -341,7 +393,7 @@ def _active_security_codes(root: Path, target: pd.Timestamp) -> list[str]:
     path = _resolve_table(root, "instrument_master")
     if path is None:
         return []
-    frame = _read_table(path)
+    frame = _read_table(path, root=root)
     listing = pd.to_datetime(frame["listing_date"], errors="coerce")
     if "delisting_date" in frame.columns:
         delisting = pd.to_datetime(frame["delisting_date"], errors="coerce")
@@ -379,7 +431,7 @@ def _table_entry(root: Path, logical_name: str, path: Path, frame: pd.DataFrame)
         "relative_path": str(path.relative_to(root)),
         "row_count": int(len(frame)),
         "columns": [str(column) for column in frame.columns],
-        "file_sha256": _path_sha256(path),
+        "file_sha256": _path_sha256(path, root=root),
         "frame_sha256": _frame_sha256(frame),
         "date_min": _date_bound(frame, minimum=True),
         "date_max": _date_bound(frame, minimum=False),
@@ -401,7 +453,28 @@ def _resolve_table(root: Path, stem: str) -> Path | None:
     return None
 
 
-def _read_table(path: Path) -> pd.DataFrame:
+def _assert_no_symlink_escape(path: Path, *, root: Path | None = None) -> None:
+    anchor = root if root is not None else path
+    base_resolved = anchor.resolve()
+    targets = [path]
+    if path.is_dir():
+        targets.extend(sorted(path.rglob("*")))
+    for candidate in targets:
+        try:
+            rel: Path | str = candidate.relative_to(anchor)
+        except ValueError:
+            rel = candidate.name
+        try:
+            resolved = candidate.resolve()
+        except OSError as exc:
+            raise ValueError(f"bundle_symlink_escape:{rel}") from exc
+        if not resolved.is_relative_to(base_resolved):
+            raise ValueError(f"bundle_symlink_escape:{rel}")
+
+
+def _read_table(path: Path, *, root: Path | None = None) -> pd.DataFrame:
+    if path.is_dir() or root is not None:
+        _assert_no_symlink_escape(path, root=root)
     if path.is_dir():
         return pd.read_parquet(path)
     if path.suffix == ".parquet":
@@ -420,7 +493,9 @@ def _date_bound(frame: pd.DataFrame, *, minimum: bool) -> str | None:
     return str(values.min() if minimum else values.max())
 
 
-def _path_sha256(path: Path) -> str:
+def _path_sha256(path: Path, *, root: Path | None = None) -> str:
+    if path.is_dir() or root is not None:
+        _assert_no_symlink_escape(path, root=root)
     digest = hashlib.sha256()
     if path.is_dir():
         for child in sorted(item for item in path.rglob("*") if item.is_file()):
@@ -487,7 +562,13 @@ def _verify_price_basis(
             except ValueError:
                 issues.append("raw_with_adj_factor_path_traversal")
                 return issues
-            market = _read_table(market_path)
+            try:
+                market = _read_table(market_path, root=root)
+            except ValueError as exc:
+                if str(exc).startswith("bundle_symlink_escape:"):
+                    issues.append(str(exc))
+                    return issues
+                raise
             if "adj_factor" not in market.columns:
                 issues.append("raw_with_adj_factor_missing_adj_factor_column")
             else:
@@ -506,7 +587,13 @@ def _verify_price_basis(
                                 issues.append("raw_with_adj_factor_ca_path_traversal")
                                 return issues
                             if ca_path.exists():
-                                ca_frame = _read_table(ca_path)
+                                try:
+                                    ca_frame = _read_table(ca_path, root=root)
+                                except ValueError as exc:
+                                    if str(exc).startswith("bundle_symlink_escape:"):
+                                        issues.append(str(exc))
+                                        return issues
+                                    raise
                     issues.extend(_verify_corporate_action_integrity(market, ca_frame))
     return issues
 
@@ -563,15 +650,35 @@ def _verify_corporate_action_integrity(
 
     if corporate_actions is None or corporate_actions.empty:
         return issues
-    if not {"security_code", "ex_date", "action_type", "cash_per_share"}.issubset(
-        corporate_actions.columns
-    ):
+    if not {"security_code", "ex_date", "action_type"}.issubset(corporate_actions.columns):
         return issues
 
     ca = corporate_actions.copy()
     ca["ex_date"] = pd.to_datetime(ca["ex_date"], errors="coerce").dt.normalize()
+    sec_norm = ca["security_code"].astype(str).str.strip()
+    type_norm = ca["action_type"].astype(str).str.strip().str.lower()
+    dup_keys = pd.DataFrame(
+        {"security_code": sec_norm, "ex_date": ca["ex_date"], "action_type": type_norm}
+    )
+    dup_mask = dup_keys.duplicated(keep=False)
+    if dup_mask.any():
+        seen_dups: set[tuple[str, str, str]] = set()
+        for sec, ex_dt, atype in zip(
+            sec_norm.loc[dup_mask],
+            ca.loc[dup_mask, "ex_date"],
+            type_norm.loc[dup_mask],
+            strict=True,
+        ):
+            dt_str = pd.Timestamp(ex_dt).date().isoformat() if pd.notna(ex_dt) else "NaT"
+            key = (str(sec), dt_str, str(atype))
+            if key not in seen_dups:
+                seen_dups.add(key)
+                issues.append(f"corporate_action_duplicate_key:{sec}:{dt_str}:{atype}")
+
+    if "cash_per_share" not in ca.columns:
+        return issues
     ca["cash_per_share"] = pd.to_numeric(ca["cash_per_share"], errors="coerce").fillna(0.0)
-    ca_div = ca.loc[ca["action_type"].astype(str).str.lower().eq("cash_dividend")]
+    ca_div = ca.loc[type_norm.eq("cash_dividend")]
     if ca_div.empty:
         return issues
 

@@ -1,0 +1,18 @@
+schema_version: etf_strategy_card/1.0
+strategy_id: etf_absorption_hrp
+version: v1
+display_name: ETF Absorption-Ratio Systemic-Risk Guarded HRP
+status: registered
+family: allocation
+hypothesis: {economic_logic: "combine global multi-asset Hierarchical Risk Parity with the Kritzman et al. (JPM 2011) Eigenvalue Absorption Ratio Z-score, dynamically stepping down risky budget from 65% to 25% into treasury bonds and gold whenever cross-asset correlation eigenvalues spike", expected_edge: "detect systemic market coupling before deep drawdowns unfold, slashing HRP maximum drawdown by ~40% while lifting Sharpe and Calmar with minimal extra turnover", falsification: "idiosyncratic slow-bleed bear markets where cross-asset correlation does not spike fail to trigger absorption de-risking"}
+universe: {sleeves: [broad_style, commodity, defensive, diversifier], universe_policy: liquid_etf_v1, min_listing_days: 0, min_adv_20d_cny: 0, clone_policy: best_liquidity_tracking_cost}
+signal_definition: {implementation: absorption_hrp_v1, cov_window: 120, corr_window: 40, ar_z_high: 1.2, ar_z_mid: 0.5, score: hrp_absorption_weight, selection: {type: all_clustered}, allocation: {type: absorption_guarded_hrp}, rebalance: {type: weekly}}
+execution: {decision_time: T_close, effective_from: T_plus_1_open, primary_model: next_open, alternatives: [], max_participation: 0.02, min_trade_notional_cny: 10000, allow_renormalize_after_reject: false}
+data:
+  sources: [{logical_name: etf_market_daily, known_at: T_close}, {logical_name: etf_instrument_master, known_at: effective_interval}]
+  point_in_time_risks: [listing_history, eigen_correlation_window]
+evidence: {external_project: institutional_round7_final_20261217, external_code_revision: pending, source_evidence_id: round7_absorption_hrp_cw40_zhi12_20261217, equivalence_status: pending, experiment_family: etf_absorption_hrp, final_experiment_id: pending, trial_census_status: missing, research_period: [2016-01-04, 2021-12-31], validation_period: [2022-01-04, 2022-12-30], lockbox_period: [2023-01-03, 2026-12-14]}
+expected_defects: [false_positive_coupling_during_coordinated_rally, simultaneous_bond_gold_selloff]
+risk_budget: {max_portfolio_weight: 1.0, max_single_etf_weight: 0.45, max_sleeve_weight: 0.70, max_underlying_index_weight: 0.45, max_monthly_turnover: 0.6}
+admission: {requested_role: Diversifier, minimum_decision: Watch, hard_blocks: [pit_failed, accounting_unbalanced, no_lockbox]}
+ownership: {owner: etf_research, created_at: 2026-12-17T14:00:00+08:00, strategy_entrypoint: etf_absorption_hrp:generate_intent}

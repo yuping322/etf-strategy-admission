@@ -1,0 +1,25 @@
+schema_version: etf_strategy_profile/1.0
+strategy_id: etf_absorption_hrp
+strategy_version: v1
+profile_id: fixture_v1
+required_history_sessions: {etf_market_daily: 100}
+universe: null
+signal:
+  implementation: absorption_hrp_v1
+  cov_window: 60
+  corr_window: 30
+  fast_window: 5
+  slow_window: 60
+  n_eigs: 2
+  ar_z_high: 1.2
+  ar_z_mid: 0.5
+  risk_budget_normal: 0.65
+  risk_budget_mid: 0.45
+  risk_budget_high: 0.25
+  gold_boost_mid: 0.05
+  gold_boost_high: 0.15
+  gold_security_code: 518880.SH
+  defensive_security_code: 511010.SH
+rebalance: {frequency: weekly}
+risk_budget: {max_single_etf_weight: 0.45, max_total_exposure: 1.0}
+execution_policy: {policy_id: etf_execution_policy, policy_version: "1.0"}

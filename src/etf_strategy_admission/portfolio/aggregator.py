@@ -5,8 +5,10 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import yaml
 
@@ -14,8 +16,12 @@ from ..accounting import TargetWeightAccount
 from ..execution import execute_rebalance
 from ..execution.contracts import ExecutionResult
 from ..models import ExecutionScenario
+from .enhancements import apply_vol_target_bond_overlay, compute_meta_strategy_weights
 
 SCHEMA_VERSION = "portfolio_policy/1.0"
+SUPPORTED_ALLOCATION_MODES = frozenset(
+    {"static_weight", "static_weights", "fixed_weight", "hrp", "inv_vol"}
+)
 
 
 def _coerce_bool(value: object) -> bool:
@@ -124,10 +130,14 @@ class PortfolioPolicy:
     strategy_weights: tuple[StrategyWeightSpec, ...]
     risk_limits: PortfolioRiskLimits
     breach_policy: str = "cap_and_park_cash"
+    meta_weighting: Mapping[str, object] = field(default_factory=dict)
+    vol_target_overlay: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.schema_version != SCHEMA_VERSION:
             raise ValueError(f"unsupported portfolio policy schema: {self.schema_version}")
+        if self.allocation_mode not in SUPPORTED_ALLOCATION_MODES:
+            raise ValueError(f"unsupported allocation_mode: {self.allocation_mode}")
         if self.breach_policy not in {"cap_and_park_cash", "reject"}:
             raise ValueError(f"unsupported breach_policy: {self.breach_policy}")
         if not self.strategy_weights:
@@ -188,6 +198,14 @@ def load_portfolio_policy(path: str | Path) -> PortfolioPolicy:
         max_equity_weight=float(limits_raw.get("max_equity_weight", 1.0)),
         max_cross_border_weight=float(limits_raw.get("max_cross_border_weight", 1.0)),
     )
+    raw_meta = raw.get("meta_weighting")
+    meta_weighting: dict[str, object] = (
+        {str(k): v for k, v in raw_meta.items()} if isinstance(raw_meta, Mapping) else {}
+    )
+    raw_overlay = raw.get("vol_target_overlay")
+    vol_target_overlay: dict[str, object] = (
+        {str(k): v for k, v in raw_overlay.items()} if isinstance(raw_overlay, Mapping) else {}
+    )
     return PortfolioPolicy(
         schema_version=str(raw.get("schema_version", "")),
         portfolio_id=str(raw.get("portfolio_id", "")),
@@ -195,6 +213,8 @@ def load_portfolio_policy(path: str | Path) -> PortfolioPolicy:
         strategy_weights=weights,
         risk_limits=limits,
         breach_policy=str(raw.get("breach_policy", "cap_and_park_cash")),
+        meta_weighting=meta_weighting,
+        vol_target_overlay=vol_target_overlay,
     )
 
 
@@ -204,16 +224,109 @@ class PortfolioAllocator:
     def __init__(self, policy: PortfolioPolicy) -> None:
         self.policy = policy
 
+    def _resolve_strategy_weights(
+        self,
+        strategy_returns_pit: pd.DataFrame | None,
+    ) -> dict[tuple[str, str], float]:
+        static_weights = {
+            (spec.strategy_id, spec.version): spec.weight for spec in self.policy.strategy_weights
+        }
+        if (
+            self.policy.allocation_mode not in {"hrp", "inv_vol"}
+            or strategy_returns_pit is None
+            or strategy_returns_pit.empty
+        ):
+            return static_weights
+
+        # Match columns to (strategy_id, version), "strategy_id/version", or unique strategy_id.
+        id_counts: dict[str, int] = {}
+        for spec in self.policy.strategy_weights:
+            id_counts[spec.strategy_id] = id_counts.get(spec.strategy_id, 0) + 1
+
+        col_lookup: dict[tuple[str, str], object] = {}
+        available_cols = set(strategy_returns_pit.columns)
+        for spec in self.policy.strategy_weights:
+            key = (spec.strategy_id, spec.version)
+            label = f"{spec.strategy_id}/{spec.version}"
+            if key in available_cols:
+                col_lookup[key] = key
+            elif label in available_cols:
+                col_lookup[key] = label
+            elif id_counts.get(spec.strategy_id, 0) == 1 and spec.strategy_id in available_cols:
+                col_lookup[key] = spec.strategy_id
+
+        if len(col_lookup) != len(self.policy.strategy_weights):
+            return static_weights
+
+        meta_cfg = self.policy.meta_weighting or {}
+        raw_lookback = meta_cfg.get("lookback", 60)
+        lookback = max(2, int(raw_lookback)) if isinstance(raw_lookback, (int, float, str)) else 60
+        raw_min_hist = meta_cfg.get("min_history", 5)
+        min_history = (
+            max(2, int(raw_min_hist)) if isinstance(raw_min_hist, (int, float, str)) else 5
+        )
+        raw_min_w = meta_cfg.get("min_weight", 0.0)
+        min_weight = float(raw_min_w) if isinstance(raw_min_w, (int, float, str)) else 0.0
+        raw_max_w = meta_cfg.get("max_weight", 1.0)
+        max_weight = float(raw_max_w) if isinstance(raw_max_w, (int, float, str)) else 1.0
+
+        ordered_keys = [(spec.strategy_id, spec.version) for spec in self.policy.strategy_weights]
+        matched = pd.DataFrame(
+            {
+                key: pd.to_numeric(strategy_returns_pit[col_lookup[key]], errors="coerce")
+                for key in ordered_keys
+            },
+            index=strategy_returns_pit.index,
+        )
+        for key in ordered_keys:
+            col_vals = matched[key].to_numpy(dtype=float)
+            if int(np.isfinite(col_vals).sum()) < min_history:
+                return static_weights
+
+        computed = compute_meta_strategy_weights(
+            matched,
+            method=self.policy.allocation_mode,
+            lookback=lookback,
+            min_weight=min_weight,
+            max_weight=max_weight,
+        )
+        if computed.empty:
+            return static_weights
+
+        total_budget = sum(static_weights.values())
+        if total_budget <= 0.0:
+            return static_weights
+
+        resolved: dict[tuple[str, str], float] = {}
+        comp_sum = 0.0
+        for key in ordered_keys:
+            val = float(computed.get(key, 0.0))
+            if not math.isfinite(val) or val < 0.0:
+                return static_weights
+            resolved[key] = val
+            comp_sum += val
+        if comp_sum <= 1e-12:
+            return static_weights
+        if comp_sum <= 1.0 + 1e-12:
+            return {key: val * total_budget for key, val in resolved.items()}
+        return {key: (val / comp_sum) * total_budget for key, val in resolved.items()}
+
     def aggregate(
         self,
         strategy_targets: Mapping[tuple[str, str], Mapping[str, float]],
         instrument_master: pd.DataFrame | None = None,
+        *,
+        strategy_returns_pit: pd.DataFrame | None = None,
+        realized_ann_vol: float | None = None,
+        as_of_date: date | pd.Timestamp | str | None = None,
     ) -> PortfolioAggregationResult:
         # Stage 1: weighted synthesis and attribution
+        effective_strategy_weights = self._resolve_strategy_weights(strategy_returns_pit)
         raw_weights: dict[str, float] = {}
         attribution: dict[str, dict[str, float]] = {}
         for spec in self.policy.strategy_weights:
             key = (spec.strategy_id, spec.version)
+            eff_weight = effective_strategy_weights[key]
             sub_targets = strategy_targets.get(key) or {}
             label = f"{spec.strategy_id}/{spec.version}"
             sub_total = 0.0
@@ -226,7 +339,7 @@ class PortfolioAllocator:
                 sub_total += w
                 if w == 0.0:
                     continue
-                contrib = spec.weight * w
+                contrib = eff_weight * w
                 raw_weights[code] = raw_weights.get(code, 0.0) + contrib
                 attribution.setdefault(code, {})[label] = (
                     attribution.setdefault(code, {}).get(label, 0.0) + contrib
@@ -235,6 +348,94 @@ class PortfolioAllocator:
                 raise ValueError(
                     f"sub-strategy {label} target weight sum exceeds 1.0: {sub_total:.6f}"
                 )
+
+        # Stage 1b: optional vol-target bond overlay (applied BEFORE Stage-2 hard risk limits)
+        overlay_cfg = self.policy.vol_target_overlay or {}
+        if (
+            _coerce_bool(overlay_cfg.get("enabled", False))
+            and realized_ann_vol is not None
+            and raw_weights
+        ):
+            raw_tv = overlay_cfg.get("target_vol", 0.10)
+            target_vol = float(raw_tv) if isinstance(raw_tv, (int, float, str)) else 0.10
+            raw_vf = overlay_cfg.get("vol_floor", 0.05)
+            vol_floor = float(raw_vf) if isinstance(raw_vf, (int, float, str)) else 0.05
+            raw_ms = overlay_cfg.get("max_scale", 1.0)
+            max_scale = float(raw_ms) if isinstance(raw_ms, (int, float, str)) else 1.0
+            raw_def = overlay_cfg.get("defensive_code", "511010.SH")
+            defensive_code = (
+                str(raw_def).strip()
+                if raw_def is not None and str(raw_def).strip()
+                else None
+            )
+            if (
+                defensive_code is not None
+                and instrument_master is not None
+                and not instrument_master.empty
+                and "security_code" in instrument_master.columns
+            ):
+                def_rows = instrument_master.loc[
+                    instrument_master["security_code"].astype(str).str.strip().eq(defensive_code)
+                ]
+                if def_rows.empty:
+                    defensive_code = None
+                else:
+                    delist_cols = [
+                        c for c in ("delisting_date", "delist_date") if c in def_rows.columns
+                    ]
+                    if delist_cols:
+                        as_of_ts = (
+                            pd.Timestamp(as_of_date).normalize()
+                            if as_of_date is not None
+                            else None
+                        )
+                        is_active = pd.Series(True, index=def_rows.index, dtype=bool)
+                        for dcol in delist_cols:
+                            delist_ts = pd.to_datetime(
+                                def_rows[dcol], errors="coerce"
+                            ).dt.normalize()
+                            if as_of_ts is not None:
+                                is_active = is_active & (delist_ts.isna() | delist_ts.gt(as_of_ts))
+                            else:
+                                is_active = is_active & delist_ts.isna()
+                        if not is_active.any():
+                            defensive_code = None
+            raw_msw = overlay_cfg.get(
+                "max_single_weight",
+                self.policy.risk_limits.max_single_instrument_weight,
+            )
+            max_single_weight = (
+                float(raw_msw)
+                if isinstance(raw_msw, (int, float, str))
+                else self.policy.risk_limits.max_single_instrument_weight
+            )
+            pre_overlay_weights = dict(raw_weights)
+            adjusted_weights, _ = apply_vol_target_bond_overlay(
+                raw_weights,
+                realized_ann_vol,
+                target_vol=target_vol,
+                vol_floor=vol_floor,
+                max_scale=max_scale,
+                defensive_code=defensive_code,
+                max_single_weight=max_single_weight,
+            )
+            new_attribution: dict[str, dict[str, float]] = {}
+            for code, adj_w in adjusted_weights.items():
+                prev_w = pre_overlay_weights.get(code, 0.0)
+                if prev_w > 1e-12 and code in attribution:
+                    is_def_boost = (
+                        defensive_code is not None and code == defensive_code and adj_w > prev_w
+                    )
+                    scale_ratio = min(adj_w, prev_w) / prev_w if is_def_boost else adj_w / prev_w
+                    code_attr = {lbl: c * scale_ratio for lbl, c in attribution[code].items()}
+                    added = adj_w - sum(code_attr.values())
+                    if added > 1e-12:
+                        code_attr["__vol_target_overlay__"] = added
+                    new_attribution[code] = code_attr
+                else:
+                    new_attribution[code] = {"__vol_target_overlay__": adj_w}
+            raw_weights = adjusted_weights
+            attribution = new_attribution
 
         # Build metadata lookups for clone_group_id, sector, sleeve, equity, cross_border
         clone_map: dict[str, str] = {}

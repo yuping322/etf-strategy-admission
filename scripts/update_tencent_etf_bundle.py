@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import inspect
 import json
 import os
+import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -49,7 +51,6 @@ from etf_strategy_admission.data.fetchers import (
     TencentFqklineFetcher,
     align_corporate_actions_ex_dates,
     check_unexplained_adj_factor_jumps,
-    derive_corporate_actions_from_adj_factor,
     fetch_corporate_actions,
     fetch_dual_basis_daily,
     resolve_universe_symbols,
@@ -65,6 +66,13 @@ _DEFAULT_FETCH_DAILY = fetch_daily
 EXPORTER_RELEASE = "update_tencent_etf_bundle@20261214"
 KNOWN_AT_POLICY = "operational_capture_preserve_unchanged/v2"
 MARKET_VALUE_COLUMNS = ("open", "close", "amount")
+CARRY_FORWARD_OPTIONAL_TABLES = (
+    "macro_bond_yield",
+    "index_valuation",
+    "underlying_calendar",
+    "cross_border_calendar",
+    "industry_membership",
+)
 DATASET_SCHEMAS = {
     "instrument_master": "instrument_master/2.0",
     "etf_market_daily": "etf_market_daily/2.0",
@@ -154,7 +162,9 @@ def _assert_post_close_cutoff(
         if now.tzinfo is None
         else now.tz_convert("Asia/Shanghai")
     )
-    cutoff_cst = pd.Timestamp(target.date(), tz="Asia/Shanghai") + pd.Timedelta(INTRADAY_CUTOFF_HOUR * 60 + INTRADAY_CUTOFF_MINUTE, unit="min")
+    cutoff_cst = pd.Timestamp(target.date(), tz="Asia/Shanghai") + pd.Timedelta(
+        INTRADAY_CUTOFF_HOUR * 60 + INTRADAY_CUTOFF_MINUTE, unit="min"
+    )
     if now_cst < cutoff_cst:
         raise RuntimeError(
             f"Refusing to publish official daily bundle for {target.date().isoformat()} "
@@ -184,12 +194,12 @@ def update_bundle(
         raise ValueError(f"previous bundle verification failed: {receipt}")
     target = pd.Timestamp(target_date).normalize()
     if target not in set(sessions(target, target)):
-        _write_pointer(pointer, previous)
+        _write_pointer_no_regress(pointer, previous)
         return previous
     old_market = pd.read_parquet(previous / "etf_market_daily.parquet")
     latest = pd.Timestamp(old_market["trade_date"].max()).normalize()
     if target <= latest:
-        _write_pointer(pointer, previous)
+        _write_pointer_no_regress(pointer, previous)
         return previous
 
     now_cst = (
@@ -209,7 +219,7 @@ def update_bundle(
         existing = verify_bundle_manifest(destination)
         if existing["status"] != "PASS":
             raise ValueError(f"existing daily bundle is invalid: {existing}")
-        _write_pointer(pointer, destination)
+        _write_pointer_no_regress(pointer, destination)
         return destination
 
     staging = output_root / f".staging-bundle_date={target.date().isoformat()}-{os.getpid()}"
@@ -682,6 +692,18 @@ def update_bundle(
         else:
             active_schemas.pop("corporate_actions", None)
 
+        for opt_name in CARRY_FORWARD_OPTIONAL_TABLES:
+            dst_file = staging / f"{opt_name}.parquet"
+            dst_dir = staging / opt_name
+            if dst_file.exists() or dst_dir.exists():
+                continue
+            src_file = previous / f"{opt_name}.parquet"
+            src_dir = previous / opt_name
+            if src_file.is_file():
+                shutil.copy2(src_file, dst_file)
+            elif src_dir.is_dir():
+                shutil.copytree(src_dir, dst_dir)
+
         write_bundle_manifest(
             staging,
             source_provider=(
@@ -711,7 +733,7 @@ def update_bundle(
         if published["status"] != "PASS":
             raise ValueError(f"published bundle verification failed: {published}")
         os.replace(staging, destination)
-        _write_pointer(pointer, destination)
+        _write_pointer_no_regress(pointer, destination)
         print(json.dumps({"dataset_readiness": readiness}, ensure_ascii=False, sort_keys=True))
         return destination
     except Exception:
@@ -742,30 +764,41 @@ def _build_corporate_actions_frame(
         "source",
         "known_at",
     ]
-    del known_at
+    capture_ts = known_at if known_at is not None else pd.Timestamp.now(tz="Asia/Shanghai")
     prev_path = previous_dir / "corporate_actions.parquet"
     prev_ca = pd.read_parquet(prev_path) if prev_path.exists() else pd.DataFrame(columns=cols)
-    if corporate_actions_fetcher is None:
-        return derive_corporate_actions_from_adj_factor(market)
+    resolve_kwargs: dict[str, Any] = {
+        "start": start,
+        "end": end,
+        "start_by_code": start_by_code,
+        "fetcher": corporate_actions_fetcher,
+    }
+    if "known_at" in inspect.signature(resolve_corporate_actions_per_symbol).parameters:
+        resolve_kwargs["known_at"] = capture_ts.isoformat()
     resolved_new, per_symbol_errors = resolve_corporate_actions_per_symbol(
         target_codes,
         market,
-        start=start,
-        end=end,
-        start_by_code=start_by_code,
-        fetcher=corporate_actions_fetcher,
+        **resolve_kwargs,
     )
     if errors_out is not None and per_symbol_errors:
         errors_out.update(per_symbol_errors)
     parts: list[pd.DataFrame] = []
     if not prev_ca.empty:
         prev_tagged = prev_ca.copy()
-        prev_src = prev_tagged["source"].astype(str) if "source" in prev_tagged.columns else pd.Series("", index=prev_tagged.index)
+        prev_src = (
+            prev_tagged["source"].astype(str)
+            if "source" in prev_tagged.columns
+            else pd.Series("", index=prev_tagged.index)
+        )
         prev_tagged["_priority"] = prev_src.ne("derived_from_adj_factor").astype(int)
         parts.append(prev_tagged)
     if not resolved_new.empty:
         new_tagged = resolved_new.copy()
-        new_src = new_tagged["source"].astype(str) if "source" in new_tagged.columns else pd.Series("", index=new_tagged.index)
+        new_src = (
+            new_tagged["source"].astype(str)
+            if "source" in new_tagged.columns
+            else pd.Series("", index=new_tagged.index)
+        )
         new_tagged["_priority"] = new_src.ne("derived_from_adj_factor").astype(int) * 2
         parts.append(new_tagged)
     if not parts:
@@ -995,14 +1028,20 @@ def _merge_market_rows_preserving_known_at(
         missing = sorted(required - set(frame.columns))
         if missing:
             raise ValueError(f"{label} market frame missing columns: {missing}")
+
+    old_norm = old.copy()
+    old_norm["trade_date"] = pd.to_datetime(old_norm["trade_date"]).dt.normalize()
+    updates = new.copy()
+    updates["trade_date"] = pd.to_datetime(updates["trade_date"]).dt.normalize()
+
+    for label, frame in (("old", old_norm), ("new", updates)):
         if frame.duplicated(keys).any():
             raise ValueError(f"{label} market frame contains duplicate keys")
         if frame["known_at"].isna().any():
             raise ValueError(f"{label} market frame contains missing known_at")
 
     failover_set = set(failover_codes or set())
-    old_lookup = old.set_index(keys)
-    updates = new.copy()
+    old_lookup = old_norm.set_index(keys)
     update_index = pd.MultiIndex.from_frame(updates[keys])
     matched = update_index.isin(old_lookup.index)
     if matched.any():
@@ -1044,11 +1083,11 @@ def _merge_market_rows_preserving_known_at(
             updates.loc[fo_positions, "amount"] = previous.loc[
                 failover_unchanged_mask, "amount"
             ].to_numpy()
-    return _replace_rows(old, updates, keys)
+    return _replace_rows(old_norm, updates, keys)
 
 
 def _parse_known_at_shanghai(series: pd.Series) -> pd.Series:
-    """Parse known_at by localizing tz-naive timestamps to Asia/Shanghai before converting to UTC."""
+    """Parse known_at by localizing tz-naive timestamps to Asia/Shanghai before UTC conversion."""
     if isinstance(series.dtype, pd.DatetimeTZDtype):
         return series.dt.tz_convert("UTC").dt.tz_convert("Asia/Shanghai").dt.as_unit("us")
     if pd.api.types.is_datetime64_any_dtype(series.dtype):
@@ -1094,6 +1133,64 @@ def _ensure_operational_known_at(
     current = _normalize_known_at(current)
     current["known_at"] = current["known_at"].fillna(captured_at)
     return current
+
+
+_BUNDLE_DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
+
+
+def _bundle_sort_date(bundle_dir: Path) -> pd.Timestamp | None:
+    match = _BUNDLE_DATE_RE.search(bundle_dir.name)
+    if match:
+        try:
+            return pd.Timestamp(match.group(1)).normalize()
+        except Exception:
+            pass
+    market_path = bundle_dir / "etf_market_daily.parquet"
+    if market_path.is_file():
+        try:
+            dates = pd.read_parquet(market_path, columns=["trade_date"])["trade_date"]
+            if not dates.empty:
+                max_dt = pd.to_datetime(dates, errors="coerce").max()
+                return None if pd.isna(max_dt) else pd.Timestamp(max_dt).normalize()
+        except Exception:
+            pass
+    return None
+
+
+def _pointer_is_newer(pointer: Path, candidate: Path) -> bool:
+    if not pointer.is_file():
+        return False
+    try:
+        raw = pointer.read_text(encoding="utf-8").strip()
+    except OSError:
+        return False
+    if not raw:
+        return False
+    existing = Path(raw)
+    if not existing.is_absolute():
+        existing = (pointer.parent / existing).resolve()
+    else:
+        existing = existing.resolve()
+    if not existing.is_dir():
+        return False
+    candidate_resolved = candidate.resolve()
+    if existing == candidate_resolved:
+        return False
+    existing_date = _bundle_sort_date(existing)
+    candidate_date = _bundle_sort_date(candidate_resolved)
+    if existing_date is not None and candidate_date is not None:
+        return bool(existing_date > candidate_date)
+    if existing_date is not None and candidate_date is None:
+        return True
+    if existing_date is None and candidate_date is not None:
+        return False
+    return existing.name > candidate_resolved.name
+
+
+def _write_pointer_no_regress(pointer: Path, bundle: Path) -> None:
+    if _pointer_is_newer(pointer, bundle):
+        return
+    _write_pointer(pointer, bundle)
 
 
 def _write_pointer(pointer: Path, bundle: Path) -> None:

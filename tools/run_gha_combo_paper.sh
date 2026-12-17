@@ -15,6 +15,8 @@ CLI_BIN=""
 CODE_VERSION_TAG="${ETF_ADMISSION_RELEASE_ID:-v2.1.2-paper-combos}"
 BOOTSTRAP_DAYS="${ETF_ADMISSION_BOOTSTRAP_DAYS:-760}"
 TENCENT_ENDPOINT="${ETF_ADMISSION_TENCENT_ENDPOINT:-https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get}"
+SYNC_MACRO="${ETF_ADMISSION_SYNC_MACRO:-0}"
+SYNC_NAV="${ETF_ADMISSION_BOOTSTRAP_WITH_NAV:-0}"
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -33,6 +35,15 @@ while [ "$#" -gt 0 ]; do
         --version-tag) CODE_VERSION_TAG="$2" ;;
       esac
       shift 2
+      ;;
+    --sync-macro)
+      SYNC_MACRO="1"
+      shift 1
+      ;;
+    --sync-nav)
+      SYNC_NAV="1"
+      export ETF_ADMISSION_BOOTSTRAP_WITH_NAV="1"
+      shift 1
       ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -165,6 +176,8 @@ PY
 else
   FETCH_END="$TODAY_CST"
 fi
+EXPECTED_FETCH_END="$FETCH_END"
+BUNDLE_STALE_FALLBACK=0
 echo "[${COMBO_NAME}] Resolved FETCH_END=${FETCH_END} (target_date=${TARGET_DATE}, CST ${NOW_HHMM})"
 BOOTSTRAP_START="$("$PYTHON_BIN" - "$FETCH_END" "$BOOTSTRAP_DAYS" <<'PY'
 import datetime, sys
@@ -192,46 +205,26 @@ if [ -n "$PREV_BUNDLE" ] && [ -f "$PREV_BUNDLE/bundle_manifest.yaml" ]; then
   echo "[${COMBO_NAME}] Updating data bundle incrementally from ${PREV_BUNDLE} (target=${FETCH_END})..."
   TMP_POINTER="$RUNTIME_DIR/pointer.txt"
   fetch_ok=0
-  fetch_targets=("$FETCH_END")
-  # If providers lag the just-closed session, fall back one closed session.
-  FALLBACK_END="$("$PYTHON_BIN" - "$FETCH_END" <<'PY'
-import datetime, sys
-import pandas as pd
-from etf_strategy_admission.data.trading_calendar import sessions
-end = pd.Timestamp(sys.argv[1]).normalize()
-prev = sessions(end - pd.Timedelta(days=15), end - pd.Timedelta(days=1))
-if len(prev):
-    print(prev[-1].date().isoformat())
-else:
-    print((datetime.date.fromisoformat(sys.argv[1]) - datetime.timedelta(days=1)).isoformat())
-PY
-)"
-  if [ -n "$FALLBACK_END" ] && [ "$FALLBACK_END" != "$FETCH_END" ]; then
-    fetch_targets+=("$FALLBACK_END")
-  fi
-  for fetch_target in "${fetch_targets[@]}"; do
-    for attempt in 1 2 3; do
-      if "$PYTHON_BIN" "$REPO_ROOT/scripts/update_tencent_etf_bundle.py" \
-        --previous "$PREV_BUNDLE" \
-        --output-root "$BUNDLE_ROOT" \
-        --target-date "$fetch_target" \
-        --pointer "$TMP_POINTER" \
-        --source-config "$RUNTIME_SOURCES" \
-        --universe-config "$UNIVERSE_CONFIG" \
-        --catalog "$CATALOG_CONFIG"; then
-        fetch_ok=1
-        FETCH_END="$fetch_target"
-        break 2
-      fi
-      echo "[${COMBO_NAME}] Incremental update target=${fetch_target} attempt ${attempt} failed; retrying..." >&2
-      sleep $((attempt * 10))
-    done
-    echo "[${COMBO_NAME}] Incremental update failed for ${fetch_target}; trying older closed session if available..." >&2
+  for attempt in 1 2 3; do
+    if "$PYTHON_BIN" "$REPO_ROOT/scripts/update_tencent_etf_bundle.py" \
+      --previous "$PREV_BUNDLE" \
+      --output-root "$BUNDLE_ROOT" \
+      --target-date "$FETCH_END" \
+      --pointer "$TMP_POINTER" \
+      --source-config "$RUNTIME_SOURCES" \
+      --universe-config "$UNIVERSE_CONFIG" \
+      --catalog "$CATALOG_CONFIG"; then
+      fetch_ok=1
+      break
+    fi
+    echo "[${COMBO_NAME}] Incremental update target=${FETCH_END} attempt ${attempt} failed; retrying..." >&2
+    sleep $((attempt * 10))
   done
   if [ "$fetch_ok" -eq 1 ] && [ -f "$TMP_POINTER" ]; then
     ACTIVE_BUNDLE="$(sed -n '1p' "$TMP_POINTER" | tr -d '\r\n')"
   else
-    echo "[${COMBO_NAME}] Incremental update failed after retries; falling back to prior verified bundle for fail-closed check." >&2
+    BUNDLE_STALE_FALLBACK=1
+    echo "[${COMBO_NAME}] Incremental update failed for ${FETCH_END} after retries; falling back to prior verified bundle for fail-closed check." >&2
     ACTIVE_BUNDLE="$PREV_BUNDLE"
   fi
 else
@@ -267,6 +260,37 @@ else
   ACTIVE_BUNDLE="$NEW_BUNDLE"
 fi
 
+# Optional: sync Tier-2 macro datasets (macro_bond_yield & index_valuation) into active bundle
+if [ "$SYNC_MACRO" = "1" ]; then
+  STAGE="macro_sync"
+  echo "[${COMBO_NAME}] Syncing optional macro datasets into ${ACTIVE_BUNDLE}..."
+  macro_ok=0
+  for attempt in 1 2 3; do
+    if "$PYTHON_BIN" "$REPO_ROOT/scripts/fetch_macro_datasets_akshare.py" \
+      --output-dir "$ACTIVE_BUNDLE" \
+      --refresh-manifest; then
+      macro_ok=1
+      break
+    fi
+    echo "[${COMBO_NAME}] Macro dataset sync attempt ${attempt} failed; retrying..." >&2
+    sleep $((attempt * 10))
+  done
+  if [ "$macro_ok" -ne 1 ] && [ -n "$PREV_BUNDLE" ]; then
+    echo "[${COMBO_NAME}] Macro sync failed; carrying forward prior macro tables if present..." >&2
+    copied=0
+    for tbl in macro_bond_yield.parquet index_valuation.parquet; do
+      if [ -f "$PREV_BUNDLE/$tbl" ] && [ ! -f "$ACTIVE_BUNDLE/$tbl" ]; then
+        cp "$PREV_BUNDLE/$tbl" "$ACTIVE_BUNDLE/$tbl"
+        copied=1
+      fi
+    done
+    if [ "$copied" -eq 1 ]; then
+      "$PYTHON_BIN" "$REPO_ROOT/scripts/fetch_macro_datasets_akshare.py" \
+        --output-dir "$ACTIVE_BUNDLE" --refresh-manifest-only || true
+    fi
+  fi
+fi
+
 # Verify active bundle integrity before running strategies
 STAGE="bundle_verify"
 "$CLI_BIN" data-bundle-verify --root "$ACTIVE_BUNDLE"
@@ -282,11 +306,12 @@ for d in "$BUNDLE_ROOT"/*; do
 done
 
 # Resolve paper target to the bundle's latest session for latest_closed/auto.
+# Fail closed if incremental update fell back to a stale cached bundle that lags EXPECTED_FETCH_END.
 # Explicit YYYY-MM-DD stays pinned so fail-closed stale checks remain meaningful.
 STAGE="resolve_target_date"
 RESOLVED_TARGET_DATE="$TARGET_DATE"
 if [ "$TARGET_DATE" = "latest_closed" ] || [ "$TARGET_DATE" = "auto" ]; then
-  RESOLVED_TARGET_DATE="$("$PYTHON_BIN" - "$ACTIVE_BUNDLE" <<'PY'
+  BUNDLE_MAX_DATE="$("$PYTHON_BIN" - "$ACTIVE_BUNDLE" <<'PY'
 import sys, pandas as pd
 from pathlib import Path
 df = pd.read_parquet(Path(sys.argv[1]) / "etf_market_daily.parquet", columns=["trade_date"])
@@ -297,6 +322,13 @@ if pd.isna(max_dt):
 print(max_dt.date().isoformat())
 PY
 )"
+  if [ "$BUNDLE_STALE_FALLBACK" -eq 1 ] || [[ "$BUNDLE_MAX_DATE" < "$EXPECTED_FETCH_END" ]]; then
+    STAGE="BUNDLE_STALE_FALLBACK"
+    RESOLVED_TARGET_DATE="$EXPECTED_FETCH_END"
+    echo "[${COMBO_NAME}] ERROR [BUNDLE_STALE_FALLBACK]: expected closed session ${EXPECTED_FETCH_END} could not be fetched (active bundle max trade_date=${BUNDLE_MAX_DATE}); failing closed instead of running stale cached session." >&2
+    exit 1
+  fi
+  RESOLVED_TARGET_DATE="$BUNDLE_MAX_DATE"
   echo "[${COMBO_NAME}] Resolved target_date=${TARGET_DATE} (CST ${NOW_HHMM}) -> ${RESOLVED_TARGET_DATE}"
 fi
 

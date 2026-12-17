@@ -1,0 +1,18 @@
+schema_version: etf_strategy_card/1.0
+strategy_id: etf_overnight_momentum
+version: v1
+display_name: ETF Overnight Gap Momentum Rotation
+status: registered
+family: momentum
+hypothesis: {economic_logic: "decompose daily ETF returns into overnight gaps (open[t]/close[t-1]) and intraday returns (close[t]/open[t]), selecting Top-K ETFs with strongest volatility-scaled overnight momentum above MA60 while applying a 12% portfolio vol-target overlay into treasury bonds", expected_edge: "isolate institutional and global macro pricing incorporated at the open from noisy T+1 intraday retail chasing, beating standard close-to-close momentum with half the drawdown", falsification: "overnight gap persistence vanishes if market microstructure shifts away from T+1 overnight-intraday segmentation"}
+universe: {sleeves: [broad_style, sector_theme, commodity, defensive, diversifier], universe_policy: liquid_etf_v1, min_listing_days: 0, min_adv_20d_cny: 0, clone_policy: best_liquidity_tracking_cost}
+signal_definition: {implementation: overnight_momentum_v1, fast_window: 20, slow_window: 60, trend_ma_window: 60, top_k: 3, target_vol: 0.12, score: vol_scaled_overnight_logret, selection: {type: top_k_above_ma}, allocation: {type: inv_vol_with_bond_overlay}, rebalance: {type: monthly}}
+execution: {decision_time: T_close, effective_from: T_plus_1_open, primary_model: next_open, alternatives: [], max_participation: 0.02, min_trade_notional_cny: 10000, allow_renormalize_after_reject: false}
+data:
+  sources: [{logical_name: etf_market_daily, known_at: T_close}, {logical_name: etf_instrument_master, known_at: effective_interval}]
+  point_in_time_risks: [listing_history, open_price_adjustment_consistency]
+evidence: {external_project: institutional_round7_final_20261217, external_code_revision: pending, source_evidence_id: round7_overnight_mom_k3_m_20261217, equivalence_status: pending, experiment_family: etf_overnight_momentum, final_experiment_id: pending, trial_census_status: missing, research_period: [2016-01-04, 2021-12-31], validation_period: [2022-01-04, 2022-12-30], lockbox_period: [2023-01-03, 2026-12-14]}
+expected_defects: [rapid_sector_whipsaw, open_auction_slippage_on_illiquid_themes]
+risk_budget: {max_portfolio_weight: 1.0, max_single_etf_weight: 0.45, max_sleeve_weight: 0.70, max_underlying_index_weight: 0.45, max_monthly_turnover: 0.9}
+admission: {requested_role: Core, minimum_decision: Watch, hard_blocks: [pit_failed, accounting_unbalanced, no_lockbox]}
+ownership: {owner: etf_research, created_at: 2026-12-17T14:00:00+08:00, strategy_entrypoint: etf_overnight_momentum:generate_intent}

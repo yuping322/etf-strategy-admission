@@ -153,6 +153,9 @@ class StrategyDataView:
         return pd.to_datetime(series, errors="coerce")
 
     def instrument_master(self) -> pd.DataFrame:
+        cached = getattr(self, "_cached_instrument_master", None)
+        if cached is not None:
+            return cached.copy()
         frame = self.dataset("etf_instrument_master")
         if "effective_from" in frame and not frame.empty:
             effective_from = self._as_dt(frame["effective_from"])
@@ -195,7 +198,9 @@ class StrategyDataView:
                 codes = frame["security_code"].astype(str)
                 frame = frame.loc[codes.isin(role_map)].copy()
                 frame["member_role"] = frame["security_code"].astype(str).map(role_map)
-        return frame.reset_index(drop=True)
+        res = frame.reset_index(drop=True)
+        object.__setattr__(self, "_cached_instrument_master", res)
+        return res.copy()
 
     def field(self, dataset: str, name: str) -> pd.Series:
         frame = self.dataset(dataset)

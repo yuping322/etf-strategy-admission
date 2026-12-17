@@ -121,6 +121,7 @@ datasets:
   - trade_date
   - cn_10y
   - us_10y
+  - known_at
 - logical_name: index_valuation
   schema_version: index_valuation/1.0
   known_at_rule: T_minus_1_close
@@ -129,4 +130,6 @@ datasets:
   optional: true
   required_columns:
   - trade_date
+  - index_code
   - pe_ttm
+  - known_at

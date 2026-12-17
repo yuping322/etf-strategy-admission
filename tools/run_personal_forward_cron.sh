@@ -102,7 +102,7 @@ PY
   [ -f "$CRON_LOG" ] && log_args+=(--log-file "$CRON_LOG" --tail-lines 20)
   notify_webhook --level error \
     --title "[ETF Paper ALERT] ${reason}" \
-    --message "$alert_msg" "${log_args[@]}"
+    --message "$alert_msg" ${log_args[@]+"${log_args[@]}"}
   ping_heartbeat "fail"
 }
 
@@ -203,14 +203,16 @@ if [ "${ETF_ADMISSION_FETCH_DAILY:-1}" = "1" ]; then
   [ -f "$CATALOG_CONFIG" ] && update_extra_args+=(--catalog "$CATALOG_CONFIG")
   if [ -n "${ETF_ADMISSION_UNIVERSES:-}" ]; then
     read -r -a _target_universes <<< "${ETF_ADMISSION_UNIVERSES}"
-    update_extra_args+=(--universes "${_target_universes[@]}")
+    if [ "${#_target_universes[@]}" -gt 0 ]; then
+      update_extra_args+=(--universes ${_target_universes[@]+"${_target_universes[@]}"})
+    fi
   fi
   while [ "$attempt" -le "$update_attempts" ]; do
     set +e
     "$PYTHON" "$RELEASE_ROOT/source/scripts/update_tencent_etf_bundle.py" \
       --previous "$PREVIOUS_BUNDLE" --output-root "$BUNDLE_ROOT" \
       --target-date "$(date +%F)" --pointer "$BUNDLE_POINTER" \
-      --source-config "$SOURCE_CONFIG" "${update_extra_args[@]}"
+      --source-config "$SOURCE_CONFIG" ${update_extra_args[@]+"${update_extra_args[@]}"}
     fetch_code=$?
     set -e
     [ "$fetch_code" -eq 0 ] && break
@@ -339,7 +341,7 @@ while IFS=$'\t' read -r sid ver; do
       --job-root "$STATE_ROOT/jobs" \
       --strategy-id "$sid" --version "$ver" \
       --output-root "$REVIEW_ROOT" --run-id "$REVIEW_ID" \
-      "${ev_args[@]}"
+      ${ev_args[@]+"${ev_args[@]}"}
     review_code=$?
     set -e
     if [ "$review_code" -ne 0 ]; then
@@ -416,7 +418,7 @@ if manifests:
     if [ "$JOB_STATUS" != "NO_NEW_SESSION" ] || [ "${ETF_ADMISSION_NOTIFY_HOLIDAY:-0}" = "1" ]; then
       warn_args=()
       [ -n "$CAL_WARNING" ] && warn_args+=(--calendar-warning "$CAL_WARNING")
-      notify_webhook --level info --job-manifest "$LATEST_JOB_MANIFEST" "${warn_args[@]}"
+      notify_webhook --level info --job-manifest "$LATEST_JOB_MANIFEST" ${warn_args[@]+"${warn_args[@]}"}
     fi
   fi
   ping_heartbeat "ok"

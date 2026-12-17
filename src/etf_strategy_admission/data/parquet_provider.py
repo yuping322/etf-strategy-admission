@@ -63,6 +63,8 @@ class ParquetETFProvider:
             "industry_membership": "industry_membership",
             "cross_border_calendar": "cross_border_calendar",
             "corporate_actions": "corporate_actions",
+            "macro_bond_yield": "macro_bond_yield",
+            "index_valuation": "index_valuation",
         }
         stem = paths.get(logical_name)
         if stem is None:

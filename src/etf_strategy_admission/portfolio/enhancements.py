@@ -47,7 +47,6 @@ def apply_rank_hysteresis(
     # Deterministic descending sort by score, tie-broken alphabetically by code.
     clean_items.sort(key=lambda kv: (-kv[1], kv[0]))
     ranked_codes = [c for c, _ in clean_items]
-    buffer_set = set(ranked_codes[:eff_buffer])
 
     prev_set = set(str(c) for c in prev_holdings)
     # Preserve rank ordering among retained holdings.
@@ -77,15 +76,25 @@ def apply_vol_target_bond_overlay(
     ``max_single_weight``. Any residual beyond ``max_single_weight`` remains in
     cash. Returns ``(adjusted_weights, scale_factor)``.
     """
-    clean = {str(k): float(v) for k, v in target_weights.items() if math.isfinite(float(v)) and float(v) > 1e-12}
+    clean = {
+        str(k): float(v)
+        for k, v in target_weights.items()
+        if math.isfinite(float(v)) and float(v) > 1e-12
+    }
     if not clean:
         return {}, 1.0
 
-    if realized_ann_vol is None or not math.isfinite(float(realized_ann_vol)) or float(realized_ann_vol) <= 0.0:
-        scale = 1.0
+    orig_total = min(1.0, sum(clean.values()))
+    eff_max_scale = max(0.0, float(max_scale))
+    if (
+        realized_ann_vol is None
+        or not math.isfinite(float(realized_ann_vol))
+        or float(realized_ann_vol) <= 0.0
+    ):
+        scale = min(1.0, eff_max_scale)
     else:
         eff_vol = max(float(realized_ann_vol), max(1e-4, float(vol_floor)))
-        scale = min(float(max_scale), max(0.0, float(target_vol) / eff_vol))
+        scale = min(eff_max_scale, max(0.0, float(target_vol) / eff_vol))
 
     scaled: dict[str, float] = {}
     for code, w in clean.items():
@@ -94,13 +103,16 @@ def apply_vol_target_bond_overlay(
         else:
             scaled[code] = min(w * scale, float(max_single_weight))
 
+    applied_scale = float(scale)
     total_after = sum(scaled.values())
     if total_after > 1.0 + 1e-12:
+        renorm = 1.0 / total_after
         for code in list(scaled):
-            scaled[code] = scaled[code] / total_after
+            scaled[code] = scaled[code] * renorm
+        applied_scale = applied_scale * renorm
         total_after = 1.0
 
-    idle = max(0.0, 1.0 - total_after)
+    idle = max(0.0, orig_total - total_after)
     if idle > 1e-12 and defensive_code:
         existing_def = scaled.get(defensive_code, 0.0)
         room = max(0.0, float(max_single_weight) - existing_def)
@@ -108,7 +120,7 @@ def apply_vol_target_bond_overlay(
         if add_def > 1e-12:
             scaled[defensive_code] = existing_def + add_def
 
-    return {k: v for k, v in scaled.items() if v > 1e-12}, float(scale)
+    return {k: v for k, v in scaled.items() if v > 1e-12}, float(applied_scale)
 
 
 def _single_linkage_order(dist: np.ndarray) -> list[int]:
@@ -151,10 +163,21 @@ def compute_hrp_weights(cov_df: pd.DataFrame) -> pd.Series:
     if cov_df.empty:
         return pd.Series(dtype=float)
     n = cov_df.shape[0]
+    raw_cov = np.asarray(cov_df.values, dtype=float)
+    raw_diag = np.diag(raw_cov)
+    healthy_mask = np.isfinite(raw_diag) & (raw_diag > 0.0)
+    if not healthy_mask.any():
+        return pd.Series(1.0 / n, index=cov_df.index, dtype=float)
+    if not healthy_mask.all():
+        healthy_pos = np.flatnonzero(healthy_mask)
+        sub_w = compute_hrp_weights(cov_df.iloc[healthy_pos, healthy_pos])
+        out = pd.Series(0.0, index=cov_df.index, dtype=float)
+        out.iloc[healthy_pos] = sub_w.to_numpy(dtype=float)
+        return out
     if n == 1:
         return pd.Series([1.0], index=cov_df.index, dtype=float)
 
-    cov = np.nan_to_num(np.asarray(cov_df.values, dtype=float), nan=0.0, posinf=0.0, neginf=0.0)
+    cov = np.nan_to_num(raw_cov, nan=0.0, posinf=0.0, neginf=0.0)
     cov = 0.5 * (cov + cov.T)
     diag = np.clip(np.diag(cov), 1e-10, None)
     std = np.sqrt(diag)
@@ -185,7 +208,8 @@ def compute_hrp_weights(cov_df: pd.DataFrame) -> pd.Series:
             left, right = cl[:mid], cl[mid:]
             v_left = _cluster_var(left)
             v_right = _cluster_var(right)
-            alpha = 1.0 - v_left / (v_left + v_right + 1e-12)
+            denom = v_left + v_right
+            alpha = 1.0 - v_left / denom if denom > 0.0 else 0.5
             weights.loc[left] *= alpha
             weights.loc[right] *= 1.0 - alpha
             if len(left) > 1:
@@ -199,6 +223,21 @@ def compute_hrp_weights(cov_df: pd.DataFrame) -> pd.Series:
     if total > 0.0:
         out = out / total
     return out
+
+
+def _inv_vol_weights(frame: pd.DataFrame) -> pd.Series:
+    cols = list(frame.columns)
+    vols = frame.std(ddof=1)
+    healthy = vols.notna() & np.isfinite(vols) & (vols > 1e-12)
+    if not healthy.any():
+        return pd.Series(1.0 / len(cols), index=cols, dtype=float)
+    iv = 1.0 / vols.loc[healthy]
+    iv_sum = float(iv.sum())
+    if not math.isfinite(iv_sum) or iv_sum <= 0.0:
+        return pd.Series(1.0 / len(cols), index=cols, dtype=float)
+    w = pd.Series(0.0, index=cols, dtype=float)
+    w.loc[healthy] = iv / iv_sum
+    return w
 
 
 def compute_meta_strategy_weights(
@@ -216,22 +255,22 @@ def compute_meta_strategy_weights(
     if strategy_returns.empty or strategy_returns.shape[1] == 0:
         return pd.Series(dtype=float)
 
-    tail = strategy_returns.tail(max(2, int(lookback))).dropna(axis=1, how="all")
+    tail = (
+        strategy_returns.tail(max(2, int(lookback)))
+        .replace([np.inf, -np.inf], np.nan)
+        .dropna(axis=1, how="all")
+    )
     cols = list(tail.columns)
     if not cols:
         return pd.Series(dtype=float)
     if len(cols) == 1 or len(tail) < 5 or method == "equal":
         w = pd.Series(1.0 / len(cols), index=cols, dtype=float)
     elif method == "inv_vol":
-        vols = tail.std(ddof=1).fillna(1.0).clip(lower=1e-6)
-        iv = 1.0 / vols
-        w = iv / iv.sum()
+        w = _inv_vol_weights(tail)
     elif method == "hrp":
         clean_tail = tail.dropna(how="any")
         if len(clean_tail) < 5:
-            vols = tail.std(ddof=1).fillna(1.0).clip(lower=1e-6)
-            iv = 1.0 / vols
-            w = iv / iv.sum()
+            w = _inv_vol_weights(tail)
         else:
             cov = clean_tail.cov() * 243.0
             w = compute_hrp_weights(cov)
@@ -244,7 +283,7 @@ def compute_meta_strategy_weights(
         # Iterative bounded projection onto {sum(w) = 1, lo <= w_i <= hi}
         vals = w.to_numpy(dtype=float).copy()
         n = len(vals)
-        if lo * n <= 1.0 <= hi * n:
+        if lo * n <= 1.0 + 1e-12 and hi * n >= 1.0 - 1e-12:
             for _ in range(32):
                 vals = np.clip(vals, lo, hi)
                 diff = 1.0 - float(vals.sum())
@@ -258,6 +297,62 @@ def compute_meta_strategy_weights(
         else:
             w = w.clip(lower=lo, upper=hi)
             total = float(w.sum())
-            if total > 0.0:
+            if total > 1.0 + 1e-12:
                 w = w / total
     return w.reindex(strategy_returns.columns).fillna(0.0)
+
+def compute_absorption_ratio_zscore(
+    returns_df: pd.DataFrame,
+    *,
+    corr_window: int = 40,
+    fast_window: int = 10,
+    slow_window: int = 120,
+    n_eigs: int = 2,
+    min_assets: int = 4,
+) -> float | None:
+    """Compute Kritzman et al. (JPM 2011) Eigenvalue Absorption Ratio Z-score.
+
+    Measures systemic market coupling by tracking the fraction of cross-asset
+    correlation variance absorbed by the top ``n_eigs`` eigenvalues, standardized
+    as ``(mean_fast - mean_slow) / std_slow``. Pure-NumPy, strictly causal.
+    """
+    if returns_df.empty or returns_df.shape[1] < min_assets:
+        return None
+    need_rows = corr_window + slow_window
+    if len(returns_df) < need_rows:
+        return None
+
+    tail = returns_df.tail(need_rows + 5)
+    min_valid_obs = max(10, int(corr_window * 0.7))
+    ar_series: list[float] = []
+    for i in range(corr_window - 1, len(tail)):
+        sub = tail.iloc[i - corr_window + 1 : i + 1].dropna(axis=1, thresh=min_valid_obs).fillna(0.0)
+        if sub.shape[1] < min_assets:
+            ar_series.append(float("nan"))
+            continue
+        vals = sub.to_numpy(dtype=float)
+        stds = np.std(vals, axis=0)
+        keep = stds > 1e-10
+        if int(np.sum(keep)) < min_assets:
+            ar_series.append(float("nan"))
+            continue
+        corr = np.corrcoef(vals[:, keep], rowvar=False)
+        corr = np.nan_to_num(corr, nan=0.0)
+        np.fill_diagonal(corr, 1.0)
+        eigs = np.sort(np.linalg.eigvalsh(corr))[::-1]
+        total = float(np.sum(np.clip(eigs, 0.0, None)))
+        if total <= 1e-9:
+            ar_series.append(float("nan"))
+            continue
+        k = min(max(1, int(n_eigs)), len(eigs))
+        ar_series.append(float(np.sum(np.clip(eigs[:k], 0.0, None)) / total))
+
+    s = pd.Series(ar_series, dtype=float).dropna()
+    if len(s) < slow_window:
+        return None
+    fast_mean = float(s.tail(max(1, int(fast_window))).mean())
+    slow_slice = s.tail(int(slow_window))
+    slow_mean = float(slow_slice.mean())
+    slow_std = max(0.01, float(slow_slice.std(ddof=1)))
+    z = (fast_mean - slow_mean) / slow_std
+    return float(z) if math.isfinite(z) else None

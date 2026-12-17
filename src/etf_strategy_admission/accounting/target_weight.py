@@ -7,11 +7,35 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
 
+import numpy as np
 import pandas as pd
 
 from ..models import PortfolioStateView, PositionSnapshot
 
 ACCOUNTING_TOLERANCE = 1e-9
+
+
+def deduplicate_day_corporate_actions(day_ca: pd.DataFrame) -> pd.DataFrame:
+    """Deduplicate same-day corporate action rows on (security_code, ex_date, action_type)."""
+    if day_ca is None or day_ca.empty:
+        return day_ca
+    reset_df = day_ca.reset_index(drop=True)
+    code_col = "security_code" if "security_code" in reset_df.columns else "code"
+    if (
+        code_col in reset_df.columns
+        and "ex_date" in reset_df.columns
+        and "action_type" in reset_df.columns
+    ):
+        dedup_keys = pd.DataFrame(
+            {
+                "_code": reset_df[code_col].astype(str).str.strip(),
+                "_ex_date": pd.to_datetime(reset_df["ex_date"]).dt.normalize(),
+                "_action_type": reset_df["action_type"].astype(str).str.strip().str.lower(),
+            },
+            index=reset_df.index,
+        )
+        return reset_df.loc[~dedup_keys.duplicated(keep="last")].reset_index(drop=True)
+    return reset_df
 
 
 @dataclass
@@ -73,9 +97,10 @@ class TargetWeightAccount:
             return 0.0
         target = pd.Timestamp(trade_date).normalize()
         ex_dates = pd.to_datetime(corporate_actions["ex_date"]).dt.normalize()
-        day_actions = corporate_actions.loc[ex_dates.eq(target)]
+        day_actions = corporate_actions.loc[ex_dates.eq(target)].reset_index(drop=True)
         if day_actions.empty:
             return 0.0
+        day_actions = deduplicate_day_corporate_actions(day_actions)
         action_rows = list(day_actions.itertuples())
         # Enforce deterministic same-day ordering: cash_dividend strictly before
         # split/reverse_split.
@@ -472,6 +497,20 @@ def assert_accounting_invariants(
 ) -> None:
     if daily.empty:
         return
+    for col in (
+        "nav",
+        "nav_open",
+        "nav_close",
+        "capital_usage",
+        "fill_ratio",
+        "cash_weight",
+        "cash_after",
+        "cash_before",
+    ):
+        if col in daily.columns:
+            vals = pd.to_numeric(daily[col], errors="coerce").to_numpy(dtype=float)
+            if not np.isfinite(vals).all():
+                raise ValueError(f"non-finite value (NaN/Inf) in accounting column: {col}")
     if (daily["capital_usage"] > 1.0 + tolerance).any():
         raise ValueError("capital usage invariant violated")
     if (daily["fill_ratio"] < -tolerance).any() or (daily["fill_ratio"] > 1.0 + tolerance).any():

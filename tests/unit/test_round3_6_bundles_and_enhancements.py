@@ -182,10 +182,14 @@ def _make_request(
     datasets: dict[str, pd.DataFrame] = {}
     if include_macro_bond_yield and (bundle_dir / "macro_bond_yield.parquet").exists():
         ydf = pd.read_parquet(bundle_dir / "macro_bond_yield.parquet")
-        datasets["macro_bond_yield"] = ydf.loc[pd.to_datetime(ydf["trade_date"]) <= decision_ts].copy()
+        datasets["macro_bond_yield"] = ydf.loc[
+            pd.to_datetime(ydf["trade_date"]) <= decision_ts
+        ].copy()
     if include_index_valuation and (bundle_dir / "index_valuation.parquet").exists():
         vdf = pd.read_parquet(bundle_dir / "index_valuation.parquet")
-        datasets["index_valuation"] = vdf.loc[pd.to_datetime(vdf["trade_date"]) <= decision_ts].copy()
+        datasets["index_valuation"] = vdf.loc[
+            pd.to_datetime(vdf["trade_date"]) <= decision_ts
+        ].copy()
 
     known_cutoff = pd.Timestamp(f"{decision_ts.date().isoformat()} 16:00:00+08:00")
     view = StrategyDataView(
@@ -195,7 +199,9 @@ def _make_request(
         known_cutoff=known_cutoff,
         _dataset_frames=datasets,
     )
-    decision_dt = datetime(decision_ts.year, decision_ts.month, decision_ts.day, 15, 0, tzinfo=timezone.utc)
+    decision_dt = datetime(
+        decision_ts.year, decision_ts.month, decision_ts.day, 15, 0, tzinfo=timezone.utc
+    )
     req = StrategyRequest(
         context=DecisionContext(
             run_id=f"test_{strategy_id}",
@@ -228,7 +234,9 @@ def test_round3_6_cards_profiles_and_registry_discovery(
     for pid in (profile_id, "fixture_v1"):
         p_path = reg.profile_path(pid)
         assert p_path is not None and p_path.exists()
-        profile = load_profile(p_path, strategy_id=strategy_id, strategy_version="v1", profile_id=pid)
+        profile = load_profile(
+            p_path, strategy_id=strategy_id, strategy_version="v1", profile_id=pid
+        )
         assert profile.profile_id == pid
 
 
@@ -240,10 +248,22 @@ def test_round3_6_stateless_intent_and_pit_invariance(
     _: str,
 ) -> None:
     codes = [
-        "510300.SH", "510500.SH", "510880.SH", "159915.SZ", "510050.SH",
-        "513100.SH", "513500.SH", "513030.SH", "513520.SH",
-        "518880.SH", "510170.SH", "159985.SZ", "159981.SZ", "159980.SZ",
-        "511010.SH", "511260.SH",
+        "510300.SH",
+        "510500.SH",
+        "510880.SH",
+        "159915.SZ",
+        "510050.SH",
+        "513100.SH",
+        "513500.SH",
+        "513030.SH",
+        "513520.SH",
+        "518880.SH",
+        "510170.SH",
+        "159985.SZ",
+        "159981.SZ",
+        "159980.SZ",
+        "511010.SH",
+        "511260.SH",
     ]
     dates_full = pd.bdate_range("2022-01-03", periods=280)
     cut_idx = 240
@@ -278,7 +298,9 @@ def test_round3_6_stateless_intent_and_pit_invariance(
         v_full.loc[pd.to_datetime(v_full["trade_date"]) <= decision_ts].to_parquet(
             trunc_dir / "index_valuation.parquet", index=False
         )
-    write_bundle_manifest(trunc_dir, bundle_id="synthetic_round3_6_trunc", price_basis="raw_with_adj_factor")
+    write_bundle_manifest(
+        trunc_dir, bundle_id="synthetic_round3_6_trunc", price_basis="raw_with_adj_factor"
+    )
 
     entry_f, req_f = _make_request(
         full_dir,
@@ -302,9 +324,13 @@ def test_round3_6_stateless_intent_and_pit_invariance(
 
     assert res_full.status == "READY"
     assert not res_full.intents.empty
-    cash_w = float(res_full.snapshot.cash_target_weight or 0.0) if res_full.snapshot is not None else 0.0
+    cash_w = (
+        float(res_full.snapshot.cash_target_weight or 0.0) if res_full.snapshot is not None else 0.0
+    )
     assert abs(float(res_full.intents["target_weight"].sum()) + cash_w - 1.0) < 1e-6
-    assert (res_full.intents["target_weight"] <= float(req_f.runtime.max_single_etf_weight) + 1e-12).all()
+    assert (
+        res_full.intents["target_weight"] <= float(req_f.runtime.max_single_etf_weight) + 1e-12
+    ).all()
 
     w_full = res_full.intents.set_index("security_code")["target_weight"].sort_index()
     w_trunc = res_trunc.intents.set_index("security_code")["target_weight"].sort_index()

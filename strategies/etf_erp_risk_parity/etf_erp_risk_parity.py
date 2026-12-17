@@ -20,10 +20,12 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     vol_window = max(15, int(signal.get("vol_window", 60)))
     erp_window = max(20, int(signal.get("erp_percentile_window", 1210)))
     min_erp_obs = max(10, int(signal.get("min_erp_observations", 240)))
+    max_staleness_days = max(1, int(signal.get("max_macro_staleness_days", 20)))
     use_trend_guard = bool(signal.get("use_trend_guard", False))
     trend_ma_window = max(20, int(signal.get("trend_ma_window", 120)))
     vol_floor = max(1e-4, float(signal.get("vol_floor", 0.045)))
-    equity_codes = [str(c).strip() for c in signal.get("equity_codes", ["510300.SH", "510500.SH", "510880.SH"])]
+    raw_eq = signal.get("equity_codes", ["510300.SH", "510500.SH", "510880.SH"])
+    equity_codes = [str(c).strip() for c in raw_eq]
     gold_code = str(signal.get("gold_code", "518880.SH")).strip()
     bond_code = str(signal.get("bond_code", "511010.SH")).strip()
     max_single = (
@@ -65,30 +67,39 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             reason_codes=("MACRO_VALUATION_DATA_UNAVAILABLE",),
         )
 
+    as_of_ts = pd.Timestamp(request.context.as_of_date).normalize()
     bdf = bond_df[["trade_date", "cn_10y"]].copy()
-    bdf["trade_date"] = pd.to_datetime(bdf["trade_date"])
-    bdf["cn_10y"] = pd.to_numeric(bdf["cn_10y"], errors="coerce")
+    bdf_dt = pd.to_datetime(bdf["trade_date"], errors="coerce")
+    if bdf_dt.dt.tz is not None:
+        bdf_dt = bdf_dt.dt.tz_convert("Asia/Shanghai").dt.tz_localize(None)
+    bdf["trade_date"] = bdf_dt.dt.normalize().astype("datetime64[ns]")
+    bdf = bdf.loc[bdf["trade_date"] <= as_of_ts]
+    bdf["cn_10y"] = pd.to_numeric(bdf["cn_10y"], errors="coerce").replace(
+        [np.inf, -np.inf], np.nan
+    )
     bdf = bdf.dropna().sort_values("trade_date").drop_duplicates("trade_date", keep="last")
 
     vdf = val_df.copy()
-    vdf["trade_date"] = pd.to_datetime(vdf["trade_date"])
-    vdf["pe_ttm"] = pd.to_numeric(vdf["pe_ttm"], errors="coerce")
+    vdf_dt = pd.to_datetime(vdf["trade_date"], errors="coerce")
+    if vdf_dt.dt.tz is not None:
+        vdf_dt = vdf_dt.dt.tz_convert("Asia/Shanghai").dt.tz_localize(None)
+    vdf["trade_date"] = vdf_dt.dt.normalize().astype("datetime64[ns]")
+    vdf = vdf.loc[vdf["trade_date"] <= as_of_ts]
+    vdf["pe_ttm"] = pd.to_numeric(vdf["pe_ttm"], errors="coerce").replace(
+        [np.inf, -np.inf], np.nan
+    )
     vdf = vdf.dropna(subset=["trade_date", "pe_ttm"])
     vdf = vdf.loc[(vdf["pe_ttm"] > 3.0) & (vdf["pe_ttm"] < 150.0)]
     if "index_code" in vdf.columns:
         v_daily = vdf.groupby("trade_date", as_index=False)["pe_ttm"].mean()
     else:
-        v_daily = vdf[["trade_date", "pe_ttm"]].sort_values("trade_date").drop_duplicates("trade_date", keep="last")
+        v_daily = (
+            vdf[["trade_date", "pe_ttm"]]
+            .sort_values("trade_date")
+            .drop_duplicates("trade_date", keep="last")
+        )
 
-    merged = pd.merge_asof(
-        v_daily.sort_values("trade_date"),
-        bdf.sort_values("trade_date"),
-        on="trade_date",
-        direction="backward",
-    ).dropna()
-
-    # Strictly lag by 1 observation to guarantee zero lookahead.
-    if len(merged) <= min_erp_obs:
+    if bdf.empty or v_daily.empty:
         return make_target_portfolio(
             request,
             pd.DataFrame(),
@@ -96,7 +107,65 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             status="NO_REBALANCE",
             reason_codes=("INSUFFICIENT_ERP_HISTORY",),
         )
-    merged = merged.iloc[:-1].copy()
+
+    merged = pd.merge_asof(
+        v_daily.sort_values("trade_date"),
+        bdf.sort_values("trade_date"),
+        on="trade_date",
+        direction="backward",
+        tolerance=pd.Timedelta(days=max_staleness_days),
+    ).dropna()
+
+    if merged.empty:
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=pd.DataFrame(),
+            status="NO_REBALANCE",
+            reason_codes=("INSUFFICIENT_ERP_HISTORY",),
+        )
+
+    # Strictly exclude rows on/after as_of_date (avoid double-lagging PIT T-1).
+    merged = merged.loc[merged["trade_date"] < as_of_ts].copy()
+
+    if len(merged) < min_erp_obs:
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=pd.DataFrame(),
+            status="NO_REBALANCE",
+            reason_codes=("INSUFFICIENT_ERP_HISTORY",),
+        )
+
+    latest_erp_dt = pd.Timestamp(merged["trade_date"].iloc[-1]).normalize()
+    latest_bond_dt = bdf.loc[bdf["trade_date"] < as_of_ts, "trade_date"].max()
+    if (
+        int((as_of_ts - latest_erp_dt).days) > max_staleness_days
+        or pd.isna(latest_bond_dt)
+        or int((as_of_ts - pd.Timestamp(latest_bond_dt).normalize()).days) > max_staleness_days
+    ):
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=pd.DataFrame(),
+            status="NO_REBALANCE",
+            reason_codes=("STALE_MACRO_ERP_DATA",),
+        )
+
+    cn_10y_tail = merged["cn_10y"].tail(erp_window).to_numpy(dtype=float)
+    if (
+        not np.isfinite(cn_10y_tail).all()
+        or np.any(np.abs(cn_10y_tail) > 30.0)
+        or np.any((cn_10y_tail > 0.0) & (cn_10y_tail < 0.05))
+    ):
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=pd.DataFrame(),
+            status="NO_REBALANCE",
+            reason_codes=("INVALID_MACRO_UNIT",),
+        )
+
     merged["erp"] = (1.0 / merged["pe_ttm"]) - (merged["cn_10y"] / 100.0)
     erp_tail = merged["erp"].tail(erp_window).to_numpy(dtype=float)
     erp_now = float(erp_tail[-1])
@@ -127,19 +196,20 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             .dropna()
             .astype(float)
         )
-        if len(series) < min_bars or (series <= 0).any():
-            continue
         arr = series.to_numpy(dtype=float)
+        if len(arr) < min_bars or not np.isfinite(arr).all() or (arr <= 0.0).any():
+            continue
         rets = np.diff(arr[-(vol_window + 1) :]) / arr[-(vol_window + 1) : -1]
         ann_vol = float(np.std(rets, ddof=1) * math.sqrt(243.0))
         if not math.isfinite(ann_vol) or ann_vol <= 1e-6:
             continue
         iv = 1.0 / max(ann_vol, vol_floor)
+        below_ma = use_trend_guard and float(arr[-1]) < float(np.mean(arr[-trend_ma_window:]))
         if code in eq_set:
             iv *= eq_mult
-            if use_trend_guard and float(arr[-1]) < float(np.mean(arr[-trend_ma_window:])):
+            if below_ma:
                 iv *= 0.35
-        elif code == gold_code and use_trend_guard and float(arr[-1]) < float(np.mean(arr[-trend_ma_window:])):
+        elif code == gold_code and below_ma:
             iv *= 0.50
         inv_vol[code] = iv
 
@@ -209,7 +279,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         )
 
     invested = sum(float(r["target_weight"]) for r in target_rows)
-    cash_target = max(0.0, 1.0 - invested) if invested < 1.0 - 1e-9 else None
+    cash_target = max(0.0, 1.0 - invested) if invested < 1.0 - 1e-12 else None
     return make_target_portfolio(
         request,
         pd.DataFrame(target_rows),

@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import math
 import shutil
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from .accounting import TargetWeightAccount, assert_accounting_invariants
+from .accounting.target_weight import deduplicate_day_corporate_actions
 from .artifacts import (
     artifact_hashes,
     base_manifest,
@@ -750,6 +752,16 @@ def _parse_known_at_utc(series: pd.Series) -> pd.Series:
     return pd.Series([_one(v) for v in series], index=series.index, dtype="datetime64[ns, UTC]")
 
 
+@dataclass(frozen=True)
+class _PreparedFrame:
+    kind: str
+    frame: pd.DataFrame
+    trade_dates_ns: Any = None
+    known_at_ns: Any = None
+    ex_dates: pd.Series | None = None
+    known_at_utc: pd.Series | None = None
+
+
 def _run_strategy_scenario(
     *,
     allocation: StrategyAllocation,
@@ -771,6 +783,65 @@ def _run_strategy_scenario(
 ) -> _ScenarioResult:
     prices = prices.copy()
     prices["trade_date"] = pd.to_datetime(prices["trade_date"])
+    prices = prices.sort_values("trade_date", kind="mergesort").reset_index(drop=True)
+    prices_dates_ns = prices["trade_date"].to_numpy(dtype="datetime64[ns]")
+    prices_known_ns = (
+        _parse_known_at_utc(prices["known_at"])
+        .dt.tz_convert("UTC")
+        .dt.tz_localize(None)
+        .to_numpy(dtype="datetime64[ns]")
+        if "known_at" in prices.columns and not prices.empty
+        else None
+    )
+    bars_by_date: dict[pd.Timestamp, pd.DataFrame] = {
+        pd.Timestamp(dt): grp for dt, grp in prices.groupby("trade_date", sort=False)
+    }
+    close_by_date: dict[pd.Timestamp, dict[str, float]] = {
+        dt: dict(zip(grp["security_code"], grp["close"], strict=False))
+        for dt, grp in bars_by_date.items()
+    }
+    prepared_frames: dict[str, _PreparedFrame] = {}
+    for _name, _frame in data_frames.items():
+        _cur = _frame.copy()
+        if "trade_date" in _cur.columns:
+            _cur["trade_date"] = pd.to_datetime(_cur["trade_date"])
+            _cur = _cur.sort_values("trade_date", kind="mergesort").reset_index(drop=True)
+            _known_ns = (
+                _parse_known_at_utc(_cur["known_at"])
+                .dt.tz_convert("UTC")
+                .dt.tz_localize(None)
+                .to_numpy(dtype="datetime64[ns]")
+                if "known_at" in _cur.columns and not _cur.empty
+                else None
+            )
+            prepared_frames[_name] = _PreparedFrame(
+                kind="trade_date",
+                frame=_cur,
+                trade_dates_ns=_cur["trade_date"].to_numpy(dtype="datetime64[ns]"),
+                known_at_ns=_known_ns,
+            )
+        elif "ex_date" in _cur.columns:
+            _ex_dt = pd.to_datetime(_cur["ex_date"], errors="coerce")
+            _known_utc = (
+                _parse_known_at_utc(_cur["known_at"])
+                if "known_at" in _cur.columns and not _cur.empty
+                else None
+            )
+            prepared_frames[_name] = _PreparedFrame(
+                kind="ex_date",
+                frame=_cur,
+                ex_dates=_ex_dt,
+                known_at_utc=_known_utc,
+            )
+        else:
+            prepared_frames[_name] = _PreparedFrame(kind="static", frame=_cur)
+    ca_frame_orig = data_frames.get("corporate_actions")
+    ca_by_ex_date: dict[pd.Timestamp, pd.DataFrame] = {}
+    if ca_frame_orig is not None and not ca_frame_orig.empty and "ex_date" in ca_frame_orig.columns:
+        _ca_ex_norm = pd.to_datetime(ca_frame_orig["ex_date"], errors="coerce").dt.normalize()
+        for _ex_dt_val, _ca_grp in ca_frame_orig.groupby(_ca_ex_norm, sort=False):
+            if pd.notna(_ex_dt_val):
+                ca_by_ex_date[pd.Timestamp(_ex_dt_val)] = deduplicate_day_corporate_actions(_ca_grp)
     account = TargetWeightAccount(capital_base=1_000_000.0)
     intent_frames: list[pd.DataFrame] = []
     rejected_frames: list[pd.DataFrame] = []
@@ -821,26 +892,41 @@ def _run_strategy_scenario(
         )
         if scheduled:
             as_of_ts = pd.Timestamp(context.as_of_date)
-            bounded_prices = prices[prices["trade_date"].le(as_of_ts)]
-            bounded_frames: dict[str, pd.DataFrame] = {}
+            as_of_ns = np.datetime64(as_of_ts.value, "ns")
             cutoff_ts = pd.Timestamp(context.known_cutoff)
             cutoff_utc = (
                 cutoff_ts.tz_localize("Asia/Shanghai").tz_convert("UTC")
                 if cutoff_ts.tzinfo is None
                 else cutoff_ts.tz_convert("UTC")
             )
-            for name, frame in data_frames.items():
-                current = frame.copy()
-                if "trade_date" in current.columns:
-                    current["trade_date"] = pd.to_datetime(current["trade_date"])
-                    current = current.loc[current["trade_date"].le(as_of_ts)]
-                elif "ex_date" in current.columns:
-                    ex_dt = pd.to_datetime(current["ex_date"], errors="coerce")
-                    current = current.loc[ex_dt.le(as_of_ts)]
-                    if "known_at" in current.columns and not current.empty:
-                        known_utc = _parse_known_at_utc(current["known_at"])
-                        current = current.loc[known_utc.le(cutoff_utc)]
-                bounded_frames[name] = current
+            cutoff_ns = np.datetime64(cutoff_utc.tz_localize(None).value, "ns")
+            p_pos = int(np.searchsorted(prices_dates_ns, as_of_ns, side="right"))
+            bounded_prices = prices.iloc[:p_pos]
+            if prices_known_ns is not None and p_pos > 0:
+                pk_arr = prices_known_ns[:p_pos]
+                pk_mask = np.isnat(pk_arr) | (pk_arr <= cutoff_ns)
+                if not bool(pk_mask.all()):
+                    bounded_prices = bounded_prices.loc[pk_mask]
+            bounded_frames: dict[str, pd.DataFrame] = {}
+            for name, pf in prepared_frames.items():
+                if pf.kind == "trade_date":
+                    pos = int(np.searchsorted(pf.trade_dates_ns, as_of_ns, side="right"))
+                    sliced = pf.frame.iloc[:pos]
+                    if pf.known_at_ns is not None and pos > 0:
+                        k_arr = pf.known_at_ns[:pos]
+                        # Preserve NaT rows so StrategyDataView fails closed on bad known_at.
+                        k_mask = np.isnat(k_arr) | (k_arr <= cutoff_ns)
+                        if not bool(k_mask.all()):
+                            sliced = sliced.loc[k_mask]
+                    bounded_frames[name] = sliced
+                elif pf.kind == "ex_date":
+                    assert pf.ex_dates is not None
+                    mask = pf.ex_dates.le(as_of_ts)
+                    if pf.known_at_utc is not None and not pf.frame.empty:
+                        mask = mask & pf.known_at_utc.le(cutoff_utc)
+                    bounded_frames[name] = pf.frame.loc[mask]
+                else:
+                    bounded_frames[name] = pf.frame
             data_view = StrategyDataView(
                 bounded_prices,
                 instruments,
@@ -851,11 +937,7 @@ def _run_strategy_scenario(
                 price_mode=view_price_mode,
             )
             last_scheduled_rebalance = pd.Timestamp(as_of)
-            as_of_close_map = (
-                bounded_prices[bounded_prices["trade_date"].eq(as_of_ts)]
-                .set_index("security_code")["close"]
-                .to_dict()
-            )
+            as_of_close_map = dict(close_by_date.get(as_of_ts, {}))
             p_state = account.state_view(context.as_of_date, as_of_close_map)
             result = _evaluate_strategy(
                 strategy,
@@ -971,17 +1053,17 @@ def _run_strategy_scenario(
             }
         intent_id = current_intent_id
         target = dict(current_target)
-        current_close = (
-            prices[prices["trade_date"].eq(as_of)].set_index("security_code")["close"].to_dict()
-        )
-        next_bars = prices[prices["trade_date"].eq(effective)].copy()
+        as_of_key = pd.Timestamp(as_of)
+        eff_key = pd.Timestamp(effective)
+        current_close = dict(close_by_date.get(as_of_key, {}))
+        _nb = bars_by_date.get(eff_key)
+        next_bars = _nb.copy() if _nb is not None else prices.iloc[0:0].copy()
         account.on_session_start()
         if "corporate_actions" in data_frames:
             ca_frame = data_frames.get("corporate_actions")
-            account.apply_corporate_actions(pd.Timestamp(effective), ca_frame)
-            if ca_frame is not None and not ca_frame.empty:
-                ex_dates = pd.to_datetime(ca_frame["ex_date"]).dt.normalize()
-                day_ca = ca_frame.loc[ex_dates.eq(pd.Timestamp(effective).normalize())]
+            account.apply_corporate_actions(eff_key, ca_frame)
+            day_ca = ca_by_ex_date.get(eff_key.normalize())
+            if day_ca is not None and not day_ca.empty:
                 ca_priority = {"cash_dividend": 0, "split": 1, "reverse_split": 1}
                 ca_rows = sorted(
                     day_ca.itertuples(),

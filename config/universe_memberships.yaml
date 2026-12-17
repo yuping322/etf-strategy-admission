@@ -99,8 +99,15 @@ universes:
     source_evidence_id: admission_6pack_all_weather_es4_v1_20261214
     effective_from: 2018-01-02
   multi_sleeve_macd_6etf_pool:
-    tradable_codes: [159949.SZ, 513100.SH, 510880.SH, 518880.SH, 511010.SH, 511880.SH]
-    signal_only_codes: [000300.SH]
+    tradable_codes:
+    - 159949.SZ
+    - 513100.SH
+    - 510880.SH
+    - 518880.SH
+    - 511010.SH
+    - 511880.SH
+    signal_only_codes:
+    - 000300.SH
     source_evidence_id: admission_6pack_multi_sleeve_macd_v1_20261214
     effective_from: 2018-01-02
   jk2bt_epo_lowcorr_10etf_pool:
@@ -126,8 +133,11 @@ universes:
     source_evidence_id: admission_6pack_core_4_etf_v1_20261214
     effective_from: 2018-01-02
   fear_greed_2etf_pool:
-    tradable_codes: [511010.SH, 512100.SH]
-    signal_only_codes: [000001.SH]
+    tradable_codes:
+    - 511010.SH
+    - 512100.SH
+    signal_only_codes:
+    - 000001.SH
     source_evidence_id: admission_6pack_fear_greed_v1_20261214
     effective_from: 2018-01-02
   cta_cross_asset_12_pool:
@@ -233,4 +243,96 @@ universes:
     - 511260.SH
     source_evidence_id: round3_4_macro_rate_erp_v1_20261217
     effective_from: '2016-01-04'
-
+  vol_managed_mm_6etf_pool:
+    description: Moreira-Muir variance-managed 5 uncorrelated risky ETFs plus treasury
+      bond anchor
+    tradable_codes:
+    - 510880.SH
+    - 513100.SH
+    - 513500.SH
+    - 518880.SH
+    - 510170.SH
+    - 511010.SH
+  overnight_mom_16etf_pool:
+    description: Overnight gap momentum rotation pool across broad, sector, cross-border,
+      and commodity ETFs plus bond anchor
+    tradable_codes:
+    - 510300.SH
+    - 510500.SH
+    - 510880.SH
+    - 159915.SZ
+    - 510050.SH
+    - 512880.SH
+    - 512010.SH
+    - 159928.SZ
+    - 512660.SH
+    - 512480.SH
+    - 513100.SH
+    - 513500.SH
+    - 513050.SH
+    - 518880.SH
+    - 510170.SH
+    - 511010.SH
+  stress_expanded_50etf_pool:
+    tradable_codes:
+    - 159901.SZ
+    - 159915.SZ
+    - 159920.SZ
+    - 159928.SZ
+    - 159930.SZ
+    - 159941.SZ
+    - 159949.SZ
+    - 159980.SZ
+    - 159981.SZ
+    - 159985.SZ
+    - 510050.SH
+    - 510170.SH
+    - 510180.SH
+    - 510230.SH
+    - 510300.SH
+    - 510500.SH
+    - 510880.SH
+    - 511010.SH
+    - 511090.SH
+    - 511220.SH
+    - 511260.SH
+    - 511380.SH
+    - 511520.SH
+    - 511880.SH
+    - 512010.SH
+    - 512100.SH
+    - 512170.SH
+    - 512400.SH
+    - 512480.SH
+    - 512660.SH
+    - 512690.SH
+    - 512800.SH
+    - 512880.SH
+    - 512890.SH
+    - 513000.SH
+    - 513030.SH
+    - 513050.SH
+    - 513060.SH
+    - 513100.SH
+    - 513130.SH
+    - 513180.SH
+    - 513300.SH
+    - 513500.SH
+    - 513520.SH
+    - 515220.SH
+    - 516160.SH
+    - 518800.SH
+    - 518880.SH
+    - 563300.SH
+    - 588000.SH
+    source_evidence_id: stress_expanded_50etf_pool_v1_20261217
+    effective_from: '2014-01-02'
+  zero_eq_defensive_pool:
+    description: 'Zero-equity-beta defensive pool: 5Y/10Y CGB bonds + gold + soymeal + non-ferrous metals'
+    effective_from: '2014-01-02'
+    tradable_codes:
+    - 511010.SH
+    - 511260.SH
+    - 518880.SH
+    - 159985.SZ
+    - 159980.SZ

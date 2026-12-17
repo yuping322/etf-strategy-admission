@@ -5,7 +5,7 @@ display_name: ETF Macro ERP-Tilted Risk Parity Allocation
 status: registered
 family: allocation
 hypothesis: {economic_logic: "compute lagged Equity Risk Premium (1/PE_TTM - CN10Y) rolling 5-year percentile and tilt equity inverse-volatility risk parity weights accordingly alongside gold and treasury bond anchors", expected_edge: "add a genuine fundamental valuation and interest-rate factor with 0.37 correlation to equity momentum and 0.6x annual turnover", falsification: "prolonged earnings recessions cause low PE to act as a multi-year value trap"}
-universe: {sleeves: [broad_style, commodity, defensive], universe_policy: liquid_etf_v1, min_listing_days: 0, min_adv_20d_cny: 0, clone_policy: best_liquidity_tracking_cost}
+universe: {sleeves: [broad_style, commodity, defensive, diversifier], universe_policy: liquid_etf_v1, min_listing_days: 0, min_adv_20d_cny: 0, clone_policy: best_liquidity_tracking_cost}
 signal_definition: {implementation: erp_risk_parity_v1, vol_window: 60, erp_percentile_window: 1210, score: erp_tilted_inv_vol, selection: {type: fixed_multi_asset}, allocation: {type: erp_tilted_risk_parity}, rebalance: {type: monthly}}
 execution: {decision_time: T_close, effective_from: T_plus_1_open, primary_model: next_open, alternatives: [], max_participation: 0.02, min_trade_notional_cny: 10000, allow_renormalize_after_reject: false}
 data:

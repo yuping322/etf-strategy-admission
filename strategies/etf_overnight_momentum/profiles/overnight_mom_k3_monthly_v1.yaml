@@ -1,0 +1,19 @@
+schema_version: etf_strategy_profile/1.0
+strategy_id: etf_overnight_momentum
+strategy_version: v1
+profile_id: overnight_mom_k3_monthly_v1
+required_history_sessions: {etf_market_daily: 65}
+universe: overnight_mom_16etf_pool
+signal:
+  implementation: overnight_momentum_v1
+  fast_window: 20
+  slow_window: 60
+  vol_window: 20
+  trend_ma_window: 60
+  top_k: 3
+  target_vol: 0.12
+  vol_floor: 0.06
+  defensive_security_code: 511010.SH
+rebalance: {frequency: monthly}
+risk_budget: {max_single_etf_weight: 0.45, max_total_exposure: 1.0}
+execution_policy: {policy_id: etf_execution_policy, policy_version: "1.0"}

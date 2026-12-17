@@ -1,0 +1,52 @@
+schema_version: etf_daily_paper/1.0
+timezone: Asia/Shanghai
+mode: experimental_paper
+evidence_mode: engineering
+decision_timing_version: post_bundle_known_at/v1
+book_id: combo_f_all_weather_5_paper_v1
+initial_capital: 1000000
+portfolio_policy: portfolio_policy_combo_f.yaml
+paths:
+  state: ../var/forward/combo_f_state
+  reports: ../var/forward/combo_f_reports
+  universe_memberships: universe_memberships.yaml
+execution:
+  scenario_id: paper_next_open_v2
+  commission_rate: 0.0003
+  exchange_fee_rate: 0.0001
+  slippage_bps: 1.0
+  participation_rate: 0.02
+  min_trade_notional: 10000
+  lot_size: 100
+  auto_size_down_for_fees: true
+strategies:
+  - strategy_id: etf_contrarian_fear_greed
+    version: v1
+    profile_id: fear_greed_daily_v1
+    allocation: 0.25
+    required: true
+    enabled: true
+  - strategy_id: etf_lowvol_max_quality
+    version: v1
+    profile_id: lowvol_max_k4_monthly_v1
+    allocation: 0.20
+    required: true
+    enabled: true
+  - strategy_id: etf_multi_sleeve_macd
+    version: v1
+    profile_id: macd_monthly_v1
+    allocation: 0.20
+    required: true
+    enabled: true
+  - strategy_id: etf_fixed_income_plus
+    version: v1
+    profile_id: fixed_income_static_v1
+    allocation: 0.20
+    required: true
+    enabled: true
+  - strategy_id: etf_commodity_cta
+    version: v1
+    profile_id: commodity_cta_5etf_v1
+    allocation: 0.15
+    required: true
+    enabled: true

@@ -12,15 +12,72 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
+import os
+import re
 from pathlib import Path
+from typing import Any
 
-import akshare as ak
+import numpy as np
 import pandas as pd
+import yaml
+
+from etf_strategy_admission.data.bundle import write_bundle_manifest
+
+_MANIFEST_METADATA_KEYS = (
+    "source_provider",
+    "source_version",
+    "bundle_id",
+    "exporter_release",
+    "exporter_sha256",
+    "dataset_schemas",
+    "adjustment_policy",
+    "known_at_policy",
+    "pit_policy",
+    "dataset_readiness",
+    "price_basis",
+    "benchmark_id",
+)
+
+
+def select_pe_ttm_column(columns: Sequence[object]) -> str | None:
+    """Select the weighted rolling PE-TTM column without matching equal-weighted static PE."""
+    col_strs = [str(c).strip() for c in columns]
+    for exact in ("滚动市盈率", "市盈率"):
+        if exact in col_strs:
+            return exact
+    for col in col_strs:
+        if "滚动市盈率" in col and "等权" not in col and "中位数" not in col:
+            return col
+    for col in col_strs:
+        if "滚动市盈率" in col:
+            return col
+    return None
+
+
+def _parse_start_date(value: str) -> tuple[str, pd.Timestamp]:
+    """Parse start date in YYYYMMDD or YYYY-MM-DD format."""
+    text = str(value).strip()
+    if re.fullmatch(r"\d{8}", text):
+        ts = pd.to_datetime(text, format="%Y%m%d", errors="coerce")
+    elif re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        ts = pd.to_datetime(text, format="%Y-%m-%d", errors="coerce")
+    else:
+        ts = pd.NaT
+    if pd.isna(ts):
+        raise ValueError(f"Invalid start_date {value!r}: expected YYYYMMDD or YYYY-MM-DD")
+    normalized = pd.Timestamp(ts).normalize()
+    return normalized.strftime("%Y%m%d"), normalized
 
 
 def fetch_macro_bond_yield(start_date: str = "20150101") -> pd.DataFrame:
     """Fetch China & US 10Y sovereign bond yields via AkShare (`bond_zh_us_rate`)."""
-    raw = ak.bond_zh_us_rate(start_date=start_date)
+    import akshare as ak
+
+    start_yyyymmdd, start_ts = _parse_start_date(start_date)
+    raw = ak.bond_zh_us_rate(start_date=start_yyyymmdd)
+    if raw is None or raw.empty:
+        raise RuntimeError("ak.bond_zh_us_rate returned an empty DataFrame")
     date_col = next((c for c in raw.columns if "日期" in str(c)), raw.columns[0])
     cn_col = next((c for c in raw.columns if "中国国债收益率10年" in str(c)), None)
     us_col = next((c for c in raw.columns if "美国国债收益率10年" in str(c)), None)
@@ -29,36 +86,59 @@ def fetch_macro_bond_yield(start_date: str = "20150101") -> pd.DataFrame:
 
     df = pd.DataFrame(
         {
-            "trade_date": pd.to_datetime(raw[date_col]),
+            "trade_date": pd.to_datetime(raw[date_col], errors="coerce"),
             "cn_10y": pd.to_numeric(raw[cn_col], errors="coerce"),
             "us_10y": pd.to_numeric(raw[us_col], errors="coerce"),
         }
     )
-    df = df.dropna(subset=["trade_date"]).sort_values("trade_date").drop_duplicates("trade_date", keep="last")
+    df = (
+        df.dropna(subset=["trade_date"])
+        .sort_values("trade_date")
+        .drop_duplicates("trade_date", keep="last")
+    )
     # Forward-fill holiday mismatches between CN and US bond calendars (strictly causal)
     df["cn_10y"] = df["cn_10y"].ffill()
     df["us_10y"] = df["us_10y"].ffill()
-    df = df.dropna(subset=["cn_10y", "us_10y"]).reset_index(drop=True)
+    df = df.loc[df["trade_date"] >= start_ts].dropna(subset=["cn_10y", "us_10y"]).reset_index(
+        drop=True
+    )
+    if df.empty:
+        raise RuntimeError("fetch_macro_bond_yield produced an empty DataFrame")
+    for col in ("cn_10y", "us_10y"):
+        vals = df[col].to_numpy(dtype=float)
+        if not np.isfinite(vals).all() or (vals < -5.0).any() or (vals > 30.0).any():
+            raise ValueError(
+                f"Implausible {col} yield values detected (expected finite percentage in "
+                f"[-5.0, 30.0]): min={float(np.nanmin(vals)):.6g}, max={float(np.nanmax(vals)):.6g}"
+            )
     # Mark known_at conservatively at T+1 08:00+08:00 (US 10Y closes after CN market close)
-    df["known_at"] = (df["trade_date"] + pd.Timedelta(days=1)).dt.strftime("%Y-%m-%d 08:00:00+08:00")
+    df["known_at"] = (df["trade_date"] + pd.Timedelta(days=1)).dt.strftime(
+        "%Y-%m-%d 08:00:00+08:00"
+    )
     df["known_at"] = pd.to_datetime(df["known_at"])
     return df
 
 
-def fetch_index_valuation(symbol: str = "沪深300", index_code: str = "000300.SH") -> pd.DataFrame:
-    """Fetch CSI 300 daily PE-TTM via AkShare (`stock_index_pe_lg`)."""
+def fetch_index_valuation(
+    symbol: str = "沪深300",
+    index_code: str = "000300.SH",
+    start_date: str | None = None,
+) -> pd.DataFrame:
+    """Fetch CSI 300 rolling PE-TTM via AkShare (`stock_index_pe_lg`)."""
+    import akshare as ak
+
+    start_ts = _parse_start_date(start_date)[1] if start_date is not None else None
     raw = ak.stock_index_pe_lg(symbol=symbol)
+    if raw is None or raw.empty:
+        raise RuntimeError("ak.stock_index_pe_lg returned an empty DataFrame")
     date_col = next((c for c in raw.columns if "日期" in str(c)), raw.columns[0])
-    pe_col = next(
-        (c for c in raw.columns if "滚动市盈率" in str(c) or "市盈率" in str(c)),
-        None,
-    )
+    pe_col = select_pe_ttm_column(list(raw.columns))
     if pe_col is None:
         raise RuntimeError(f"Unexpected columns from ak.stock_index_pe_lg: {list(raw.columns)}")
 
     df = pd.DataFrame(
         {
-            "trade_date": pd.to_datetime(raw[date_col]),
+            "trade_date": pd.to_datetime(raw[date_col], errors="coerce"),
             "index_code": index_code,
             "pe_ttm": pd.to_numeric(raw[pe_col], errors="coerce"),
         }
@@ -70,27 +150,198 @@ def fetch_index_valuation(symbol: str = "沪深300", index_code: str = "000300.S
         .drop_duplicates("trade_date", keep="last")
         .reset_index(drop=True)
     )
+    if start_ts is not None:
+        df = df.loc[df["trade_date"] >= start_ts].reset_index(drop=True)
+    if df.empty:
+        raise RuntimeError("fetch_index_valuation produced an empty DataFrame")
     df["known_at"] = df["trade_date"].dt.strftime("%Y-%m-%d 18:00:00+08:00")
     df["known_at"] = pd.to_datetime(df["known_at"])
     return df
 
 
+def expand_monthly_valuation_to_daily(
+    val_df: pd.DataFrame,
+    etf_daily_df: pd.DataFrame,
+    *,
+    proxy_code: str = "510300.SH",
+    index_code: str = "000300.SH",
+) -> pd.DataFrame:
+    """Causally expand monthly PE-TTM snapshots to daily trading sessions.
+
+    For each trading date t, uses the latest snapshot m <= t and scales PE-TTM by
+    the proxy ETF's adjusted close ratio adj_close(t) / adj_close(m) (zero lookahead).
+    """
+    proxy = etf_daily_df.loc[etf_daily_df["security_code"].astype(str).eq(proxy_code)].copy()
+    if proxy.empty:
+        return val_df.copy()
+    proxy["trade_date"] = pd.to_datetime(proxy["trade_date"])
+    adj = (
+        proxy["adj_factor"].astype(float)
+        if "adj_factor" in proxy.columns
+        else pd.Series(1.0, index=proxy.index)
+    )
+    proxy["adj_close"] = proxy["close"].astype(float) * adj
+    proxy = (
+        proxy[["trade_date", "adj_close"]]
+        .dropna()
+        .loc[lambda d: d["adj_close"] > 0.0]
+        .sort_values("trade_date")
+        .drop_duplicates("trade_date", keep="last")
+    )
+
+    snaps = val_df[["trade_date", "pe_ttm"]].copy()
+    snaps["trade_date"] = pd.to_datetime(snaps["trade_date"])
+    snaps["pe_ttm"] = pd.to_numeric(snaps["pe_ttm"], errors="coerce")
+    snaps = (
+        snaps.dropna()
+        .sort_values("trade_date")
+        .drop_duplicates("trade_date", keep="last")
+        .rename(columns={"trade_date": "snap_date", "pe_ttm": "snap_pe"})
+    )
+
+    snaps_with_px = pd.merge_asof(
+        snaps,
+        proxy.rename(columns={"trade_date": "snap_date", "adj_close": "snap_adj_close"}),
+        on="snap_date",
+        direction="backward",
+    ).dropna()
+    if snaps_with_px.empty:
+        return val_df.copy()
+
+    daily = pd.merge_asof(
+        proxy,
+        snaps_with_px,
+        left_on="trade_date",
+        right_on="snap_date",
+        direction="backward",
+    ).dropna()
+    if daily.empty:
+        return val_df.copy()
+
+    daily["pe_ttm"] = (
+        daily["snap_pe"] * (daily["adj_close"] / daily["snap_adj_close"])
+    ).clip(3.5, 145.0)
+    daily["index_code"] = index_code
+    daily["known_at"] = pd.to_datetime(
+        daily["trade_date"].dt.strftime("%Y-%m-%d 18:00:00+08:00")
+    )
+    return daily[["trade_date", "index_code", "pe_ttm", "known_at"]].reset_index(drop=True)
+
+
+def _write_parquet_atomic(df: pd.DataFrame, target: Path) -> None:
+    if df.empty:
+        raise RuntimeError(f"Refusing to write empty DataFrame to {target}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_name(f".{target.name}.tmp.{os.getpid()}")
+    try:
+        df.to_parquet(tmp_path, index=False)
+        os.replace(tmp_path, target)
+    except Exception:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _rebuild_bundle_manifest(output_dir: Path, manifest_path: Path) -> Path:
+    preserved: dict[str, Any] = {}
+    if manifest_path.exists():
+        raw = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
+        if isinstance(raw, dict):
+            for key in _MANIFEST_METADATA_KEYS:
+                if key in raw and raw[key] is not None:
+                    preserved[key] = raw[key]
+    tmp_manifest = manifest_path.with_name(f".{manifest_path.name}.tmp.{os.getpid()}")
+    try:
+        write_bundle_manifest(output_dir, output=tmp_manifest, **preserved)
+        os.replace(tmp_manifest, manifest_path)
+    except Exception:
+        if tmp_manifest.exists():
+            tmp_manifest.unlink(missing_ok=True)
+        raise
+    return manifest_path
+
+
+def refresh_bundle_manifest(bundle_dir: Path) -> Path:
+    """Backward-compatible helper to refresh bundle_manifest.yaml in-place."""
+    return _rebuild_bundle_manifest(bundle_dir, bundle_dir / "bundle_manifest.yaml")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Fetch Tier-2 macro Parquet datasets via AkShare.")
-    parser.add_argument("--output-dir", type=Path, required=True, help="Target PIT bundle directory.")
-    parser.add_argument("--start-date", type=str, default="20150101", help="Start date (YYYYMMDD).")
+    parser.add_argument(
+        "--output-dir", type=Path, required=True, help="Target PIT bundle directory."
+    )
+    parser.add_argument(
+        "--start-date",
+        type=str,
+        default="20150101",
+        help="Start date (YYYYMMDD or YYYY-MM-DD).",
+    )
+    parser.add_argument(
+        "--proxy-code",
+        type=str,
+        default="510300.SH",
+        help="Proxy ETF code used to causally expand monthly PE-TTM to daily sessions.",
+    )
+    parser.add_argument(
+        "--no-expand-daily",
+        action="store_true",
+        help="Keep raw monthly PE-TTM snapshots without causal daily expansion.",
+    )
+    parser.add_argument(
+        "--rebuild-manifest",
+        "--refresh-manifest",
+        dest="rebuild_manifest",
+        action="store_true",
+        help="Explicitly rebuild bundle_manifest.yaml after writing into a manifested bundle.",
+    )
+    parser.add_argument(
+        "--refresh-manifest-only",
+        action="store_true",
+        help="Only refresh bundle_manifest.yaml for existing tables without fetching AkShare.",
+    )
     args = parser.parse_args()
 
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    bond_df = fetch_macro_bond_yield(start_date=args.start_date)
-    bond_path = args.output_dir / "macro_bond_yield.parquet"
-    bond_df.to_parquet(bond_path, index=False)
-    print(f"Saved {len(bond_df)} rows to {bond_path}")
+    manifest_path = args.output_dir / "bundle_manifest.yaml"
+    if args.refresh_manifest_only:
+        rebuilt = _rebuild_bundle_manifest(args.output_dir, manifest_path)
+        print(f"Rebuilt manifest at {rebuilt}")
+        return
 
-    val_df = fetch_index_valuation()
+    start_yyyymmdd, _ = _parse_start_date(args.start_date)
+    if manifest_path.exists() and not args.rebuild_manifest:
+        raise RuntimeError(
+            f"Refusing to write into manifested bundle {args.output_dir}: "
+            "modifying tables in place would invalidate bundle_manifest.yaml. "
+            "Pass --rebuild-manifest to rebuild the manifest cleanly after writing."
+        )
+
+    # Fetch and validate both datasets in memory before writing either file so
+    # network/validation failures cannot leave a half-updated bundle directory.
+    bond_df = fetch_macro_bond_yield(start_date=start_yyyymmdd)
+    if bond_df.empty:
+        raise RuntimeError("fetch_macro_bond_yield returned an empty DataFrame")
+    val_df = fetch_index_valuation(start_date=start_yyyymmdd)
+    if val_df.empty:
+        raise RuntimeError("fetch_index_valuation returned an empty DataFrame")
+    etf_daily_path = args.output_dir / "etf_market_daily.parquet"
+    if not args.no_expand_daily and etf_daily_path.exists():
+        etf_daily = pd.read_parquet(etf_daily_path)
+        val_df = expand_monthly_valuation_to_daily(
+            val_df, etf_daily, proxy_code=args.proxy_code
+        )
+
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    bond_path = args.output_dir / "macro_bond_yield.parquet"
     val_path = args.output_dir / "index_valuation.parquet"
-    val_df.to_parquet(val_path, index=False)
+    _write_parquet_atomic(bond_df, bond_path)
+    print(f"Saved {len(bond_df)} rows to {bond_path}")
+    _write_parquet_atomic(val_df, val_path)
     print(f"Saved {len(val_df)} rows to {val_path}")
+
+    if args.rebuild_manifest:
+        rebuilt = _rebuild_bundle_manifest(args.output_dir, manifest_path)
+        print(f"Rebuilt manifest at {rebuilt}")
 
 
 if __name__ == "__main__":

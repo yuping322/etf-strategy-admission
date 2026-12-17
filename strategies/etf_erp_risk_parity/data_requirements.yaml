@@ -4,7 +4,7 @@ strategy_version: v1
 datasets:
   - {logical_name: etf_market_daily, fields: [close, amount], min_history_sessions: 61, known_at_policy: T_close_confirmed, required: true}
   - {logical_name: macro_bond_yield, fields: [trade_date, cn_10y], min_history_sessions: 241, known_at_policy: T_minus_1_close, required: true}
-  - {logical_name: index_valuation, fields: [trade_date, pe_ttm], min_history_sessions: 241, known_at_policy: T_minus_1_close, required: true}
+  - {logical_name: index_valuation, fields: [trade_date, index_code, pe_ttm], min_history_sessions: 241, known_at_policy: T_minus_1_close, required: true}
   - {logical_name: etf_instrument_master, fields: [security_code, listing_date, delisting_date, asset_type, sleeve, tracking_index_id, clone_group_id], known_at_policy: effective_interval, required: true}
 factors: []
 pit: {allow_future_rows: false, require_effective_interval: true}

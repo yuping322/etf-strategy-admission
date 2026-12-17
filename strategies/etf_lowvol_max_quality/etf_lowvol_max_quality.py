@@ -14,6 +14,17 @@ from etf_strategy_admission.strategy_api import (
 )
 
 
+def _has_valid_price(prices: pd.DataFrame, code: str) -> bool:
+    """Return True if ``code`` has at least one finite positive close in ``prices``."""
+    if prices.empty or "security_code" not in prices.columns or "close" not in prices.columns:
+        return False
+    closes = pd.to_numeric(
+        prices.loc[prices["security_code"].astype(str).eq(code), "close"],
+        errors="coerce",
+    ).to_numpy(dtype=float)
+    return bool(len(closes) > 0 and (np.isfinite(closes) & (closes > 0.0)).any())
+
+
 def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     """Select top-K steady uptrending ETFs by composite Low-Vol + Anti-Lottery MAX3 rank."""
     signal = request.runtime.signal_config
@@ -33,10 +44,17 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             ["511010.SH", "511260.SH", "511880.SH", "518800.SH", "518880.SH"],
         )
     }
+    if defensive_code:
+        excluded.add(defensive_code)
     max_single = (
         float(request.runtime.max_single_etf_weight)
         if request.runtime.max_single_etf_weight is not None
         else float(signal.get("max_single_weight", 0.40))
+    )
+    max_sleeve = (
+        float(request.runtime.max_sleeve_weight)
+        if getattr(request.runtime, "max_sleeve_weight", None) is not None
+        else 1.0
     )
 
     universe = request.data.universe()
@@ -76,20 +94,20 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             .dropna()
             .astype(float)
         )
-        if len(series) < min_bars or (series <= 0).any():
+        closes = series.to_numpy(dtype=float)
+        if len(closes) < min_bars or not np.isfinite(closes).all() or (closes <= 0.0).any():
             continue
-        valid_count += 1
-        arr = series.to_numpy(dtype=float)
-        rets = np.diff(arr[-(vol_window + 1) :]) / arr[-(vol_window + 1) : -1]
+        rets = np.diff(closes[-(vol_window + 1) :]) / closes[-(vol_window + 1) : -1]
         ann_vol = float(np.std(rets, ddof=1) * math.sqrt(243.0))
         if not math.isfinite(ann_vol) or ann_vol <= 1e-6:
             continue
+        valid_count += 1
         # Anti-lottery MAX factor (Bali-Cakici-Whitelaw): mean of top-K single-day returns
         k_eff = min(max_k_days, len(rets))
         max_lottery = float(np.mean(np.sort(rets)[-k_eff:]))
-        ret_mom = float(arr[-1] / arr[-(mom_window + 1)] - 1.0)
-        ma_val = float(np.mean(arr[-trend_ma_window:]))
-        is_uptrend = (ret_mom > 0.0) and (float(arr[-1]) > ma_val)
+        ret_mom = float(closes[-1] / closes[-(mom_window + 1)] - 1.0)
+        ma_val = float(np.mean(closes[-trend_ma_window:]))
+        is_uptrend = (ret_mom > 0.0) and (float(closes[-1]) > ma_val)
 
         meta = meta_by_code[code]
         row = {
@@ -128,13 +146,32 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         for code in picks:
             final_weights[str(code)] = each
 
-    if gold_weight > 1e-12 and gold_code in meta_by_code:
+    if gold_weight > 1e-12 and gold_code in meta_by_code and _has_valid_price(prices, gold_code):
         final_weights[gold_code] = min(gold_weight, max_single)
+
+    if max_sleeve < 1.0 - 1e-12 and final_weights:
+        by_sleeve: dict[str, list[str]] = {}
+        for code in final_weights:
+            by_sleeve.setdefault(str(meta_by_code[code]["sleeve"]), []).append(code)
+        for sleeve_codes in by_sleeve.values():
+            s_sum = sum(final_weights[c] for c in sleeve_codes)
+            if s_sum > max_sleeve + 1e-12:
+                scale = max_sleeve / s_sum
+                for code in sleeve_codes:
+                    final_weights[code] *= scale
 
     used = sum(final_weights.values())
     idle = max(0.0, 1.0 - used)
-    if idle > 1e-12 and defensive_code in meta_by_code:
-        def_w = min(idle, max_single)
+    if idle > 1e-12 and defensive_code in meta_by_code and _has_valid_price(prices, defensive_code):
+        def_sleeve = str(meta_by_code[defensive_code]["sleeve"])
+        def_sleeve_used = sum(
+            w for c, w in final_weights.items() if str(meta_by_code[c]["sleeve"]) == def_sleeve
+        )
+        room = min(
+            max(0.0, max_single - final_weights.get(defensive_code, 0.0)),
+            max(0.0, max_sleeve - def_sleeve_used),
+        )
+        def_w = min(idle, room)
         if def_w > 1e-12:
             final_weights[defensive_code] = final_weights.get(defensive_code, 0.0) + def_w
 
@@ -158,7 +195,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         )
 
     invested = sum(float(r["target_weight"]) for r in target_rows)
-    cash_target = max(0.0, 1.0 - invested) if invested < 1.0 - 1e-9 else None
+    cash_target = max(0.0, 1.0 - invested) if invested < 1.0 - 1e-12 else None
     return make_target_portfolio(
         request,
         pd.DataFrame(target_rows),

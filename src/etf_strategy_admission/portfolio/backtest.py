@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from collections.abc import Mapping
 from pathlib import Path
@@ -29,7 +30,7 @@ from ..runner import (
     load_profile,
 )
 from ..taxonomy import classify_card
-from .aggregator import PortfolioAllocator, load_portfolio_policy
+from .aggregator import PortfolioAllocator, _coerce_bool, load_portfolio_policy
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
@@ -56,6 +57,17 @@ def _load_optional_dataset(
     except Exception:
         return None
     return None
+
+
+def _effective_open_prices(
+    acc: TargetWeightAccount, open_prices: Mapping[str, float]
+) -> dict[str, float]:
+    eff: dict[str, float] = {}
+    for code in set(acc.holdings) | set(open_prices):
+        px = acc.effective_price(code, open_prices)
+        if math.isfinite(px) and px > 0.0:
+            eff[code] = px
+    return eff
 
 
 def _target_df_to_weights(frame: pd.DataFrame) -> dict[str, float]:
@@ -126,6 +138,10 @@ def run_portfolio_backtest(
         "etf_market_intraday",
         "index_market_daily",
         "regime_daily",
+        "macro_bond_yield",
+        "index_valuation",
+        "industry_membership",
+        "cross_border_calendar",
     ):
         loaded = _load_optional_dataset(provider, ds_name, start_str, end_str)
         if loaded is not None:
@@ -277,6 +293,19 @@ def run_portfolio_backtest(
         else:
             optional_indexed[name] = (sorted_opt, None)
 
+    overlay_cfg = policy.vol_target_overlay or {}
+    use_vol_overlay = _coerce_bool(overlay_cfg.get("enabled", False))
+    use_meta_weights = policy.allocation_mode in {"hrp", "inv_vol"}
+    raw_vlb = overlay_cfg.get("vol_lookback", overlay_cfg.get("lookback", 20))
+    vol_lookback = max(2, int(raw_vlb)) if isinstance(raw_vlb, (int, float, str)) else 20
+    meta_cfg = policy.meta_weighting or {}
+    raw_mlb = meta_cfg.get("lookback", 60)
+    meta_lookback = max(5, int(raw_mlb)) if isinstance(raw_mlb, (int, float, str)) else 60
+    portfolio_nav_history: list[tuple[pd.Timestamp, float]] = []
+    sub_nav_history: dict[tuple[str, str], list[tuple[pd.Timestamp, float]]] = {
+        key: [] for key in sub_runtimes
+    }
+
     for idx, dt in enumerate(trade_dates):
         day_bars = day_bars_map[dt]
         open_prices = {
@@ -294,10 +323,11 @@ def run_portfolio_backtest(
         account.on_session_start()
         if corporate_actions is not None:
             account.apply_corporate_actions(dt, corporate_actions)
-        account.apply_delistings(dt, instruments, open_prices or close_prices)
+        account.apply_delistings(dt, instruments, open_prices)
         if idx > 0 and pending_rebalance:
+            eff_open = _effective_open_prices(account, open_prices)
             nav_open = float(account.cash or 0.0) + sum(
-                float(sh) * float(open_prices.get(c, close_prices.get(c, 0.0)))
+                float(sh) * account.effective_price(c, open_prices)
                 for c, sh in account.holdings.items()
             )
             exec_res = execute_rebalance(
@@ -306,7 +336,7 @@ def run_portfolio_backtest(
                 strategy_version="portfolio",
                 intent_id=f"{policy.portfolio_id}_{dt.date().isoformat()}",
                 trade_date=dt,
-                current_prices=open_prices or close_prices,
+                current_prices=eff_open,
                 execution_bars=day_bars,
                 target_weights=_target_df_to_weights(pending_target),
                 current_holdings=account.holdings,
@@ -322,7 +352,7 @@ def run_portfolio_backtest(
                 exec_res.holdings_after,
                 instrument_master=instruments,
             )
-            account.close_day(
+            day_nav_row = account.close_day(
                 dt,
                 close_prices,
                 _target_df_to_weights(pending_target),
@@ -332,7 +362,7 @@ def run_portfolio_backtest(
             if not exec_res.records.empty:
                 exec_frames.append(exec_res.records)
         else:
-            account.close_day(
+            day_nav_row = account.close_day(
                 dt,
                 close_prices,
                 _target_df_to_weights(pending_target),
@@ -345,6 +375,7 @@ def run_portfolio_backtest(
         bounded_frames: dict[str, pd.DataFrame] | None = None
 
         day_sub_targets: dict[tuple[str, str], dict[str, float]] = {}
+        day_sub_navs: dict[tuple[str, str], float] = {}
         any_sub_rebalanced = False
         for spec in policy.strategy_weights:
             key = (spec.strategy_id, spec.version)
@@ -353,10 +384,11 @@ def run_portfolio_backtest(
             sub_acc.on_session_start()
             if corporate_actions is not None:
                 sub_acc.apply_corporate_actions(dt, corporate_actions)
-            sub_acc.apply_delistings(dt, instruments, open_prices or close_prices)
+            sub_acc.apply_delistings(dt, instruments, open_prices)
             if idx > 0 and sub_pending_rebalance[key]:
+                sub_eff_open = _effective_open_prices(sub_acc, open_prices)
                 sub_nav_open = float(sub_acc.cash or 0.0) + sum(
-                    float(sh) * float(open_prices.get(c, close_prices.get(c, 0.0)))
+                    float(sh) * sub_acc.effective_price(c, open_prices)
                     for c, sh in sub_acc.holdings.items()
                 )
                 sub_exec = execute_rebalance(
@@ -365,7 +397,7 @@ def run_portfolio_backtest(
                     strategy_version=spec.version,
                     intent_id=f"{spec.strategy_id}_{dt.date().isoformat()}",
                     trade_date=dt,
-                    current_prices=open_prices or close_prices,
+                    current_prices=sub_eff_open,
                     execution_bars=day_bars,
                     target_weights=_target_df_to_weights(sub_pending_targets[key]),
                     current_holdings=sub_acc.holdings,
@@ -381,7 +413,7 @@ def run_portfolio_backtest(
                     sub_exec.holdings_after,
                     instrument_master=instruments,
                 )
-                sub_acc.close_day(
+                sub_day_row = sub_acc.close_day(
                     dt,
                     close_prices,
                     _target_df_to_weights(sub_pending_targets[key]),
@@ -389,37 +421,88 @@ def run_portfolio_backtest(
                     sub_exec.total_fees,
                 )
             else:
-                sub_acc.close_day(
+                sub_day_row = sub_acc.close_day(
                     dt,
                     close_prices,
                     _target_df_to_weights(sub_pending_targets[key]),
                     pd.DataFrame(),
                     0.0,
                 )
+            raw_sub_nav = sub_day_row.get("nav")
+            if (
+                isinstance(raw_sub_nav, (int, float))
+                and math.isfinite(float(raw_sub_nav))
+                and float(raw_sub_nav) > 0
+            ):
+                day_sub_navs[key] = float(raw_sub_nav)
             sub_pending_rebalance[key] = False
 
             scheduled = _should_rebalance(runtime, dt, sub_last_rebalance[key], calendar=calendar)
             if scheduled:
-                if bounded_prices is None or bounded_frames is None:
-                    p_cut = int(price_dates_arr.searchsorted(dt.to_datetime64(), side="right"))
-                    bounded_prices = prices.iloc[:p_cut]
-                    bounded_frames = {"etf_market_daily": bounded_prices}
-                    for name, (opt_df, opt_arr) in optional_indexed.items():
-                        if opt_arr is not None:
-                            o_cut = int(opt_arr.searchsorted(dt.to_datetime64(), side="right"))
-                            bounded_frames[name] = opt_df.iloc[:o_cut]
-                        else:
-                            bounded_frames[name] = opt_df
-                sub_last_rebalance[key] = dt
-                cutoff = (dt.tz_localize("Asia/Shanghai") + pd.Timedelta(hours=16)).to_pydatetime()
                 next_dt = (
                     trade_dates[idx + 1]
                     if idx + 1 < len(trade_dates)
                     else (dt + pd.offsets.BDay(1))
                 )
-                effective_from = (
+                effective_from_ts = (
                     next_dt.tz_localize("Asia/Shanghai") + pd.Timedelta(hours=9, minutes=30)
-                ).to_pydatetime()
+                    if next_dt.tzinfo is None
+                    else next_dt.tz_convert("Asia/Shanghai").replace(
+                        hour=9, minute=30, second=0, microsecond=0
+                    )
+                )
+                effective_from = effective_from_ts.to_pydatetime()
+                cutoff_ts = (
+                    dt.tz_localize("Asia/Shanghai") + pd.Timedelta(hours=16)
+                    if dt.tzinfo is None
+                    else dt.tz_convert("Asia/Shanghai").replace(
+                        hour=16, minute=0, second=0, microsecond=0
+                    )
+                )
+                if "known_at" in day_bars.columns and not day_bars.empty:
+                    obs_known = _parse_known_at_utc(day_bars["known_at"]).dropna()
+                    if not obs_known.empty:
+                        cutoff_ts = pd.Timestamp(obs_known.max()).tz_convert("Asia/Shanghai")
+                if cutoff_ts >= effective_from_ts:
+                    cutoff_ts = effective_from_ts - pd.Timedelta(seconds=1)
+                cutoff = cutoff_ts.to_pydatetime()
+                cutoff_utc = cutoff_ts.tz_convert("UTC")
+                if bounded_prices is None or bounded_frames is None:
+                    p_cut = int(price_dates_arr.searchsorted(dt.to_datetime64(), side="right"))
+                    bounded_prices = prices.iloc[:p_cut]
+                    if "known_at" in bounded_prices.columns and not bounded_prices.empty:
+                        prices_known_utc = _parse_known_at_utc(bounded_prices["known_at"])
+                        bounded_prices = bounded_prices.loc[prices_known_utc.le(cutoff_utc)]
+                    bounded_frames = {"etf_market_daily": bounded_prices}
+                    for name, (opt_df, opt_arr) in optional_indexed.items():
+                        if opt_arr is not None:
+                            o_cut = int(opt_arr.searchsorted(dt.to_datetime64(), side="right"))
+                            cur_opt = opt_df.iloc[:o_cut]
+                            if "known_at" in cur_opt.columns and not cur_opt.empty:
+                                opt_known_utc = _parse_known_at_utc(cur_opt["known_at"])
+                                cur_opt = cur_opt.loc[opt_known_utc.le(cutoff_utc)]
+                            bounded_frames[name] = cur_opt
+                        elif "ex_date" in opt_df.columns:
+                            ex_dt = pd.to_datetime(opt_df["ex_date"], errors="coerce")
+                            cur_opt = opt_df.loc[ex_dt.le(dt)]
+                            if "known_at" in cur_opt.columns and not cur_opt.empty:
+                                opt_known_utc = _parse_known_at_utc(cur_opt["known_at"])
+                                cur_opt = cur_opt.loc[opt_known_utc.le(cutoff_utc)]
+                            bounded_frames[name] = cur_opt
+                        elif "effective_from" in opt_df.columns:
+                            eff_dt = pd.to_datetime(opt_df["effective_from"], errors="coerce")
+                            cur_opt = opt_df.loc[eff_dt.le(dt)]
+                            if "known_at" in cur_opt.columns and not cur_opt.empty:
+                                opt_known_utc = _parse_known_at_utc(cur_opt["known_at"])
+                                cur_opt = cur_opt.loc[opt_known_utc.le(cutoff_utc)]
+                            bounded_frames[name] = cur_opt
+                        else:
+                            cur_opt = opt_df
+                            if "known_at" in cur_opt.columns and not cur_opt.empty:
+                                opt_known_utc = _parse_known_at_utc(cur_opt["known_at"])
+                                cur_opt = cur_opt.loc[opt_known_utc.le(cutoff_utc)]
+                            bounded_frames[name] = cur_opt
+                sub_last_rebalance[key] = dt
                 context = DecisionContext(
                     run_id=f"{run_id}_{spec.strategy_id}",
                     as_of_date=dt.date(),
@@ -515,7 +598,48 @@ def run_portfolio_backtest(
                 # (never implicitly liquidate).
             day_sub_targets[key] = sub_last_weights[key]
 
-        agg = allocator.aggregate(day_sub_targets, instrument_master=instruments)
+        realized_ann_vol: float | None = None
+        if use_vol_overlay:
+            prior_navs = [nav for d, nav in portfolio_nav_history if d < dt]
+            if len(prior_navs) >= 3:
+                nav_s = pd.Series(prior_navs, dtype=float)
+                rets = nav_s.pct_change().dropna().tail(vol_lookback)
+                if len(rets) >= 2:
+                    vol_val = float(rets.std(ddof=1) * math.sqrt(243.0))
+                    if math.isfinite(vol_val) and vol_val > 0.0:
+                        realized_ann_vol = vol_val
+
+        strategy_returns_pit: pd.DataFrame | None = None
+        if use_meta_weights:
+            ret_cols: dict[tuple[str, str], pd.Series] = {}
+            for spec in policy.strategy_weights:
+                skey = (spec.strategy_id, spec.version)
+                prior_sub = [(d, nav) for d, nav in sub_nav_history[skey] if d < dt]
+                if len(prior_sub) >= 3:
+                    idx_dates = pd.DatetimeIndex([d for d, _ in prior_sub])
+                    sub_s = pd.Series([nav for _, nav in prior_sub], index=idx_dates, dtype=float)
+                    sub_r = sub_s.pct_change().dropna().tail(meta_lookback)
+                    if not sub_r.empty:
+                        ret_cols[skey] = sub_r
+            if ret_cols:
+                strategy_returns_pit = pd.DataFrame(ret_cols).sort_index()
+
+        agg = allocator.aggregate(
+            day_sub_targets,
+            instrument_master=instruments,
+            strategy_returns_pit=strategy_returns_pit,
+            realized_ann_vol=realized_ann_vol,
+            as_of_date=dt,
+        )
+        raw_port_nav = day_nav_row.get("nav")
+        if (
+            isinstance(raw_port_nav, (int, float))
+            and math.isfinite(float(raw_port_nav))
+            and float(raw_port_nav) > 0
+        ):
+            portfolio_nav_history.append((dt, float(raw_port_nav)))
+        for skey, snav in day_sub_navs.items():
+            sub_nav_history[skey].append((dt, snav))
         for code, weight in sorted(agg.target_weights.items()):
             target_records.append(
                 {
@@ -538,7 +662,13 @@ def run_portfolio_backtest(
                     "action": b.action,
                 }
             )
-        if any_sub_rebalanced and agg.status in {"READY", "CAPPED"}:
+        prev_target_weights = _target_df_to_weights(pending_target)
+        weights_changed = (use_vol_overlay or use_meta_weights) and any(
+            abs(float(agg.target_weights.get(c, 0.0)) - float(prev_target_weights.get(c, 0.0)))
+            > 1e-9
+            for c in (set(agg.target_weights) | set(prev_target_weights))
+        )
+        if agg.status in {"READY", "CAPPED"} and (any_sub_rebalanced or weights_changed):
             pending_rebalance = True
             pending_target = (
                 pd.DataFrame(

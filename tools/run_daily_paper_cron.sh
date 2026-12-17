@@ -126,11 +126,13 @@ if [ "${ETF_ADMISSION_FETCH_DAILY:-1}" = "1" ]; then
     [ -f "$INSTRUMENT_CATALOG" ] && update_extra_args+=(--catalog "$INSTRUMENT_CATALOG")
     if [ -n "${ETF_ADMISSION_UNIVERSES:-}" ]; then
       read -r -a _target_universes <<< "${ETF_ADMISSION_UNIVERSES}"
-      update_extra_args+=(--universes "${_target_universes[@]}")
+      if [ "${#_target_universes[@]}" -gt 0 ]; then
+        update_extra_args+=(--universes ${_target_universes[@]+"${_target_universes[@]}"})
+      fi
     fi
     "$PYTHON" "$RELEASE_ROOT/source/scripts/update_tencent_etf_bundle.py" \
       --previous "$ACTIVE_BUNDLE" --output-root "$BUNDLE_ROOT" \
-      --target-date "$(date +%F)" --pointer "$BUNDLE_POINTER" "${update_extra_args[@]}"
+      --target-date "$(date +%F)" --pointer "$BUNDLE_POINTER" ${update_extra_args[@]+"${update_extra_args[@]}"}
     fetch_code=$?
     set -e
     [ "$fetch_code" -eq 0 ] && break

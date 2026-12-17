@@ -6,7 +6,7 @@ status: registered
 family: momentum
 hypothesis: {economic_logic: "allocate bi-weekly across on-exchange commodity futures ETFs (gold, non-ferrous metals, soymeal, energy/chemicals) by inverse 60-day volatility whenever price exceeds MA60 with positive 60-day return, parking idle budget in government bonds", expected_edge: "deliver strong inflation-hedge and crisis-alpha diversification with ~0.28 correlation to equity momentum strategies", falsification: "choppy range-bound commodity markets cause repeated false trend entries and exits"}
 universe: {sleeves: [commodity, defensive], universe_policy: liquid_etf_v1, min_listing_days: 0, min_adv_20d_cny: 0, clone_policy: best_liquidity_tracking_cost}
-signal_definition: {implementation: commodity_cta_v1, trend_window: 60, vol_window: 60, max_commodity_exposure: 0.60, score: inverse_vol_trend, selection: {type: trend_filtered_all}, allocation: {type: inverse_vol_capped}, rebalance: {type: biweekly}}
+signal_definition: {implementation: commodity_cta_v1, trend_window: 60, vol_window: 60, max_commodity_exposure: 0.60, score: inverse_vol_trend, selection: {type: trend_filtered_all}, allocation: {type: inverse_vol_capped}, rebalance: {type: weekly}}
 execution: {decision_time: T_close, effective_from: T_plus_1_open, primary_model: next_open, alternatives: [], max_participation: 0.02, min_trade_notional_cny: 10000, allow_renormalize_after_reject: false}
 data:
   sources: [{logical_name: etf_market_daily, known_at: T_close}, {logical_name: etf_instrument_master, known_at: effective_interval}]

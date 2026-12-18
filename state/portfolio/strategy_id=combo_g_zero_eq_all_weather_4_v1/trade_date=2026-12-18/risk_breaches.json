@@ -1,0 +1,16 @@
+{
+  "breach_policy": "cap_and_park_cash",
+  "breaches": [
+    {
+      "action": "CAPPED",
+      "limit_weight": 0.45,
+      "observed_weight": 0.545,
+      "rule_id": "MAX_SINGLE_INSTRUMENT_WEIGHT",
+      "scope": "511010.SH"
+    }
+  ],
+  "portfolio_id": "combo_g_zero_eq_all_weather_4_v1",
+  "schema_version": "portfolio_risk_breaches/1.0",
+  "status": "CAPPED",
+  "trade_date": "2026-12-18"
+}

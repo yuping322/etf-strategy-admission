@@ -1,0 +1,99 @@
+{
+  "attribution_by_code": {
+    "159928.SZ": {
+      "etf_lowvol_max_quality/v1": 0.03333333333333333
+    },
+    "510880.SH": {
+      "etf_lowvol_max_quality/v1": 0.03333333333333333,
+      "etf_multi_sleeve_macd/v1": 0.025
+    },
+    "511010.SH": {
+      "etf_contrarian_fear_greed/v1": 0.25,
+      "etf_lowvol_max_quality/v1": 0.07000000000000002,
+      "etf_multi_sleeve_macd/v1": 0.05,
+      "etf_zero_eq_defensive_parity/v1": 0.175
+    },
+    "511260.SH": {
+      "etf_zero_eq_defensive_parity/v1": 0.175
+    },
+    "511880.SH": {
+      "etf_multi_sleeve_macd/v1": 0.05
+    },
+    "512010.SH": {
+      "etf_lowvol_max_quality/v1": 0.03333333333333333
+    },
+    "513100.SH": {
+      "etf_multi_sleeve_macd/v1": 0.025
+    },
+    "518880.SH": {
+      "etf_lowvol_max_quality/v1": 0.03,
+      "etf_multi_sleeve_macd/v1": 0.05
+    }
+  },
+  "blocks": [],
+  "breaches": [
+    {
+      "action": "CAPPED",
+      "limit_weight": 0.45,
+      "observed_weight": 0.545,
+      "rule_id": "MAX_SINGLE_INSTRUMENT_WEIGHT",
+      "scope": "511010.SH"
+    }
+  ],
+  "cash_weight": 0.09499999999999997,
+  "policy_sha256": "df1ad183b7b521a531114e053c37c906669499a6788822a770340d175f7f97c8",
+  "portfolio_id": "combo_g_zero_eq_all_weather_4_v1",
+  "post_cap_attribution_by_code": {
+    "159928.SZ": {
+      "etf_lowvol_max_quality/v1": 0.03333333333333333
+    },
+    "510880.SH": {
+      "etf_lowvol_max_quality/v1": 0.03333333333333333,
+      "etf_multi_sleeve_macd/v1": 0.025
+    },
+    "511010.SH": {
+      "etf_contrarian_fear_greed/v1": 0.2064220183486239,
+      "etf_lowvol_max_quality/v1": 0.05779816513761471,
+      "etf_multi_sleeve_macd/v1": 0.04128440366972478,
+      "etf_zero_eq_defensive_parity/v1": 0.14449541284403672
+    },
+    "511260.SH": {
+      "etf_zero_eq_defensive_parity/v1": 0.175
+    },
+    "511880.SH": {
+      "etf_multi_sleeve_macd/v1": 0.05
+    },
+    "512010.SH": {
+      "etf_lowvol_max_quality/v1": 0.03333333333333333
+    },
+    "513100.SH": {
+      "etf_multi_sleeve_macd/v1": 0.025
+    },
+    "518880.SH": {
+      "etf_lowvol_max_quality/v1": 0.03,
+      "etf_multi_sleeve_macd/v1": 0.05
+    }
+  },
+  "raw_weights": {
+    "159928.SZ": 0.03333333333333333,
+    "510880.SH": 0.058333333333333334,
+    "511010.SH": 0.5449999999999999,
+    "511260.SH": 0.175,
+    "511880.SH": 0.05,
+    "512010.SH": 0.03333333333333333,
+    "513100.SH": 0.025,
+    "518880.SH": 0.08
+  },
+  "status": "CAPPED",
+  "target_weights": {
+    "159928.SZ": 0.03333333333333333,
+    "510880.SH": 0.058333333333333334,
+    "511010.SH": 0.45,
+    "511260.SH": 0.175,
+    "511880.SH": 0.05,
+    "512010.SH": 0.03333333333333333,
+    "513100.SH": 0.025,
+    "518880.SH": 0.08
+  },
+  "trade_date": "2026-12-18"
+}

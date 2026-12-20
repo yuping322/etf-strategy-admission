@@ -336,3 +336,14 @@ universes:
     - 518880.SH
     - 159985.SZ
     - 159980.SZ
+  all_weather_trend_6etf_pool:
+    tradable_codes:
+    - 159915.SZ
+    - 510880.SH
+    - 513100.SH
+    - 513180.SH
+    - 518880.SH
+    - 511260.SH
+    - 511880.SH
+    source_evidence_id: aw_trend_6etf_v41_20261219
+    effective_from: 2018-01-02

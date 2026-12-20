@@ -1,0 +1,29 @@
+schema_version: etf_strategy_profile/1.0
+strategy_id: etf_all_weather_trend
+strategy_version: v1
+profile_id: aw_trend_6etf_v41
+required_history_sessions: {etf_market_daily: 150}
+universe: all_weather_trend_6etf_pool
+signal:
+  implementation: all_weather_trend_v41
+  target_vol: 0.025
+  vol_floor: 0.03
+  cap_per_asset: 0.25
+  vol_short_window: 20
+  vol_long_window: 60
+  rebal_buffer: 0.03
+  signal_change_threshold: 0.25
+  cash_security_code: 511880.SH
+  asset_rules:
+    159915.SZ: ma_channel
+    510880.SH: core_hold
+    513100.SH: llt_multi
+    513180.SH: alligator
+    518880.SH: llt_multi
+    511260.SH: core_hold
+  ma_short_window: 20
+  ma_long_window: 60
+  llt_periods: [25, 35, 50]
+rebalance: {frequency: daily}
+risk_budget: {max_single_etf_weight: 1.0, max_total_exposure: 1.0}
+execution_policy: {policy_id: etf_execution_policy, policy_version: "1.0"}

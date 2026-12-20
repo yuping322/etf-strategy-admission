@@ -26,6 +26,18 @@ strategies:
     es4_monthly_uncap_v1: dc768036010608565dfcd22aebe457a363cbf2cfede5bc6281c447f60d1330cf
     fixture_v1: 54d03992d3bf522d4a2b4e46ee8e53329b5c761ece420a26922837383e2247bf
   data_requirements_sha256: 336c31672924185888db5970b6ce7900fa1be2d2b15a78b8b597eacdd43bc931
+- strategy_id: etf_all_weather_trend
+  version: v1
+  distribution: etf-strategy-all-weather-trend
+  distribution_version: 0.1.0
+  bundle: strategies/etf_all_weather_trend
+  strategy_entrypoint: etf_all_weather_trend:generate_intent
+  strategy_module_sha256: 5db92b2e1adced036171482eb5822afee89fc014bac2a9ccbb94835ff6540bf5
+  card_sha256: d6929d14e304ebec2e81f4ae96f98ae9b4545817cd93cbc075355ff8a90d8d3a
+  profile_sha256:
+    aw_trend_6etf_v41: 769c5c5701ad38013bc45dd41a22b406e8f997da587972658b727d7dee6366fa
+    fixture_v1: 7d618af612e5e23501c685738ac09b906f982eeeae6a08955883d873c4f18aab
+  data_requirements_sha256: e922fd1cd5753f8d2c62e902df3fa5b03fe29b76cc64d2460f227367c8b4e58c
 - strategy_id: etf_bbi_broad
   version: v1
   distribution: etf-strategy-bbi-broad

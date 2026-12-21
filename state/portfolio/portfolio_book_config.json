@@ -1,0 +1,7 @@
+{
+  "allocation_mode": "static_weight",
+  "breach_policy": "cap_and_park_cash",
+  "portfolio_id": "combo_d_nextgen_6_v1",
+  "portfolio_policy_sha256": "d313f38326c597865bf647661d37d8753451c6134551d2c48f6b717a5e18622a",
+  "schema_version": "portfolio_book_config/3.0"
+}

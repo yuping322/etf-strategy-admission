@@ -1,0 +1,34 @@
+{
+  "account_isolation": "one_account_per_strategy",
+  "book_id": "combo_d_nextgen_6_paper_v1",
+  "initial_capital": 1000000.0,
+  "schema_version": "paper_book_config/2.0",
+  "session_schema_version": "paper_session/4.0",
+  "state_schema_version": "paper_book_state/3.0",
+  "strategies": [
+    {
+      "strategy_id": "etf_hrp_global",
+      "strategy_version": "v1"
+    },
+    {
+      "strategy_id": "etf_trend_risk_parity",
+      "strategy_version": "v1"
+    },
+    {
+      "strategy_id": "etf_vol_target_tsmom",
+      "strategy_version": "v1"
+    },
+    {
+      "strategy_id": "etf_commodity_cta",
+      "strategy_version": "v1"
+    },
+    {
+      "strategy_id": "etf_cta_donchian",
+      "strategy_version": "v1"
+    },
+    {
+      "strategy_id": "etf_lowvol_max_quality",
+      "strategy_version": "v1"
+    }
+  ]
+}

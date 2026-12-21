@@ -1,0 +1,16 @@
+{
+  "accounting_status": "PASS",
+  "cash_sha256": "f9bae03a2823ee7350c673bbf08d857cba801ae911e97670621f6aaab8866446",
+  "corporate_actions": [],
+  "created_at": "2026-12-21T13:41:04.772444+00:00",
+  "daily_pnl_sha256": "1920c7cde54e1302866932b272c0a6018d5b956d23cdefcecc3ed942e84b58d2",
+  "execution_sha256": "8cb557e5cb936ae6ca740c4e6c328fbe6e9897da33cbdc20ac723e0d91346c52",
+  "holdings_sha256": "0843910827b81ae64e749995ce3118c8b98f45f7d0cc72ecfccbbdbc33c5f03b",
+  "operational_timeliness": "ON_TIME",
+  "plan_manifest_sha256": "a2818ee81debe63a02e65281499d9cdb94b704a56beb6bb5d06c3ff5fbebb30f",
+  "schema_version": "paper_session/4.0",
+  "session_id": "etf_zero_eq_defensive_parity_v1_2026-12-18",
+  "settlement_date": "2026-12-21",
+  "settlement_status": "T1_SETTLED",
+  "split_ratios": {}
+}

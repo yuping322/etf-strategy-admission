@@ -1,0 +1,7 @@
+{
+  "allocation_mode": "inv_vol",
+  "breach_policy": "cap_and_park_cash",
+  "portfolio_id": "combo_l_all_weather_alpha_v1",
+  "portfolio_policy_sha256": "c22b0b314361675eff9727d9bb2094ed48483f260910074be2d530251f0a3aca",
+  "schema_version": "portfolio_book_config/3.0"
+}

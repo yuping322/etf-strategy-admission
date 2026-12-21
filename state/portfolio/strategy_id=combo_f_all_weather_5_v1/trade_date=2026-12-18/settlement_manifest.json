@@ -1,0 +1,145 @@
+{
+  "accounting_status": "PASS",
+  "cash_sha256": "7194095f8f02c1da0042b1bbf02888b5e8502a5db7735980e4967af6aeb66d67",
+  "corporate_actions": [
+    {
+      "action_type": "reverse_split",
+      "ex_date": "2026-12-21",
+      "security_code": "159901.SZ",
+      "split_ratio": 0.99981725145
+    },
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 0.0006752199557175853,
+      "ex_date": "2026-12-21",
+      "security_code": "159915.SZ"
+    },
+    {
+      "action_type": "reverse_split",
+      "ex_date": "2026-12-21",
+      "security_code": "159920.SZ",
+      "split_ratio": 0.9993652596699566
+    },
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 0.003243651320066191,
+      "ex_date": "2026-12-21",
+      "security_code": "510050.SH"
+    },
+    {
+      "action_type": "reverse_split",
+      "ex_date": "2026-12-21",
+      "security_code": "510170.SH",
+      "split_ratio": 0.9998058525550324
+    },
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 0.0006819107586034336,
+      "ex_date": "2026-12-21",
+      "security_code": "510180.SH"
+    },
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 0.0007522658382360723,
+      "ex_date": "2026-12-21",
+      "security_code": "510230.SH"
+    },
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 0.0019176660085164204,
+      "ex_date": "2026-12-21",
+      "security_code": "510300.SH"
+    },
+    {
+      "action_type": "reverse_split",
+      "ex_date": "2026-12-21",
+      "security_code": "510500.SH",
+      "split_ratio": 0.9995742644083888
+    },
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 0.008231990191213224,
+      "ex_date": "2026-12-21",
+      "security_code": "510880.SH"
+    },
+    {
+      "action_type": "reverse_split",
+      "ex_date": "2026-12-21",
+      "security_code": "511090.SH",
+      "split_ratio": 0.9998906795342992
+    },
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 0.005999998632513914,
+      "ex_date": "2026-12-21",
+      "security_code": "511220.SH"
+    },
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 0.028978779692910333,
+      "ex_date": "2026-12-21",
+      "security_code": "511520.SH"
+    },
+    {
+      "action_type": "reverse_split",
+      "ex_date": "2026-12-21",
+      "security_code": "512100.SH",
+      "split_ratio": 0.9997744524946921
+    },
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 0.00036662017577166096,
+      "ex_date": "2026-12-21",
+      "security_code": "512400.SH"
+    },
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 0.0012867647040319986,
+      "ex_date": "2026-12-21",
+      "security_code": "512690.SH"
+    },
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 0.0009855072346007818,
+      "ex_date": "2026-12-21",
+      "security_code": "515220.SH"
+    },
+    {
+      "action_type": "reverse_split",
+      "ex_date": "2026-12-21",
+      "security_code": "516160.SH",
+      "split_ratio": 0.998842779669475
+    },
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 0.0008752642503426599,
+      "ex_date": "2026-12-21",
+      "security_code": "518880.SH"
+    },
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 0.000801636034151537,
+      "ex_date": "2026-12-21",
+      "security_code": "588000.SH"
+    }
+  ],
+  "created_at": "2026-12-21T13:41:11.363691+00:00",
+  "daily_pnl_sha256": "c18a6f10c0a883dd60dfca95a4a2cddf2b50636f70a324f6d2d92b60909d4f4d",
+  "execution_sha256": "7b5901add05c22875239bf340137e9402360e5e9be71f4e634aa1deb6f355365",
+  "holdings_sha256": "bbb20a907bf6ddedae6068ffab5db52f5538e2291264ded344e804eac99ffae7",
+  "operational_timeliness": "ON_TIME",
+  "plan_manifest_sha256": "1b276e88141cf788b4735b7f7ff4441c7fb2ae3587090831563f248c2a15e73d",
+  "schema_version": "paper_session/4.0",
+  "session_id": "combo_f_all_weather_5_v1_portfolio_v1_2026-12-18",
+  "settlement_date": "2026-12-21",
+  "settlement_status": "T1_SETTLED",
+  "split_ratios": {
+    "159901.SZ": 0.99981725145,
+    "159920.SZ": 0.9993652596699566,
+    "510170.SH": 0.9998058525550324,
+    "510500.SH": 0.9995742644083888,
+    "511090.SH": 0.9998906795342992,
+    "512100.SH": 0.9997744524946921,
+    "516160.SH": 0.998842779669475
+  }
+}

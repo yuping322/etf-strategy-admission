@@ -38,6 +38,20 @@ strategies:
     aw_trend_6etf_v41: 769c5c5701ad38013bc45dd41a22b406e8f997da587972658b727d7dee6366fa
     fixture_v1: 7d618af612e5e23501c685738ac09b906f982eeeae6a08955883d873c4f18aab
   data_requirements_sha256: e922fd1cd5753f8d2c62e902df3fa5b03fe29b76cc64d2460f227367c8b4e58c
+- strategy_id: etf_anchor_wide_grid
+  version: v1
+  distribution: etf-strategy-anchor-wide-grid
+  distribution_version: 0.1.0
+  bundle: strategies/etf_anchor_wide_grid
+  strategy_entrypoint: etf_anchor_wide_grid:generate_intent
+  strategy_module_sha256: e4036fbc7d23840301ae803962db398d237a88ded73c724edbfe9cc6da9cfeac
+  card_sha256: bdd7200cd0dbd53c0397c4bb0b191f6044fdfed29dd4f4ab5a1ee9e8ceff5b25
+  profile_sha256:
+    div_510880_ema250_v1: 7a0eccfdb9361782d20f15b7e45323a38e83d513a02ed715d2f82a90371d2f8f
+    div_lowvol_512890_ema120_v1: 41d57a2762009c074a3dc6d5d89ef7fe3ce96b29db2ccaa589caa9844f7c27ef
+    div_lowvol_broker_combo_v1: 5e3d911bed7299e5d46ee57900914fd47d436e809c377b572ad6af1c251271a3
+    fixture_v1: 4bd99973978c862bc9cd42d1bad41c01dfe7dcb2a417aff7d7cb32d1ad76de19
+  data_requirements_sha256: 412c3d01a674b1db82727d6cb70119ff79e4a56e28fcecbd05a9443f941d01f4
 - strategy_id: etf_bbi_broad
   version: v1
   distribution: etf-strategy-bbi-broad

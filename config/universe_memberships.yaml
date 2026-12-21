@@ -462,3 +462,12 @@ universes:
     - 159980.SZ
     - 511880.SH
     signal_only_codes: []
+  anchor_wide_grid_etf_pool:
+    tradable_codes:
+    - 512890.SH
+    - 510880.SH
+    - 512880.SH
+    - 511880.SH
+    - 511010.SH
+    source_evidence_id: etf_anchor_wide_grid_esa_v1_20261221
+    effective_from: 2015-01-05

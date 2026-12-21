@@ -331,3 +331,25 @@ def test_automated_forward_accepts_utc_eligibility_window(
     assert result["job_id"].startswith("daily_paper_2026-08-03_")
     assert result["strategies"][0]["status"] != "FAILED"
     assert "intent_rejected:PIT_LEAK" not in result["strategies"][0]["blocks"]
+
+
+def test_recovery_marks_previous_execution_late_and_never_backdates_evidence(
+    tmp_path: Path,
+) -> None:
+    source = Path(__file__).parents[2]
+    config = _config(tmp_path, source)
+    for day in ("2026-07-31", "2026-08-04"):
+        run = run_daily_paper(
+            config,
+            provider=_provider_through(day),
+            registry=fixture_registry(source),
+            target_date=day,
+        )
+        assert run["status"] == "PASS"
+    root = tmp_path / "state/paper/strategy_id=etf_momentum_return"
+    late = json.loads((root / "trade_date=2026-07-31/settlement_manifest.json").read_text())
+    assert late["settlement_date"] == "2026-08-03"
+    assert late["operational_timeliness"] == "LATE_SETTLEMENT"
+    gap = json.loads((root / "trade_date=2026-08-03/plan_manifest.json").read_text())
+    assert gap["blocks"] == ["MISSED_FORWARD_SESSION"]
+    assert gap["evidence_class"] == "engineering"

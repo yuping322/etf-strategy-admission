@@ -1,4 +1,4 @@
-name: "paper@main / combo-j-g70-lowvol-exfi30"
+name: "paper-combo-j-g70-lowvol-exfi30-r1"
 
 on:
   schedule:
@@ -13,7 +13,7 @@ on:
       code_ref:
         description: "Pinned git version tag or ref to execute"
         required: false
-        default: "main"
+        default: "paper-combo-j-g70-lowvol-exfi30-r1"
 
 permissions:
   contents: write
@@ -23,8 +23,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Code pin: checkout this tag for bugfix / replay. Bump name + defaults together when releasing.
-  CODE_VERSION_TAG: main
+  # Code pin: checkout this tag for bugfix / replay. Update name, defaults and SHA together when releasing.
+  CODE_VERSION_TAG: paper-combo-j-g70-lowvol-exfi30-r1
+  CODE_VERSION_SHA: "5d8df45a1153f9963f33458f8e35ae958eeff1f0"
   # Stable routine id (matches portfolio_id stem combo_j_g70_lowvol_exfi30_*).
   COMBO_NAME: combo_j_g70_lowvol_exfi30
   CONFIG_REL: config/daily_paper_combo_j.yaml
@@ -33,14 +34,26 @@ env:
 jobs:
   daily-paper-combo-j-g70-lowvol-exfi30:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
     steps:
       - name: Checkout pinned strategy code (${{ inputs.code_ref || env.CODE_VERSION_TAG }})
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.code_ref || env.CODE_VERSION_TAG }}
           path: app
-          fetch-depth: 0
+          fetch-depth: 1
+
+      - name: Verify scheduled release and extract workflow checks
+        env:
+          INPUT_CODE_REF: ${{ inputs.code_ref || env.CODE_VERSION_TAG }}
+        run: |
+          set -euo pipefail
+          if [[ "$INPUT_CODE_REF" == "$CODE_VERSION_TAG" ]]; then
+            test "$(git -C app rev-parse HEAD)" = "$CODE_VERSION_SHA"
+          fi
+          # Fetch only workflow code, never the full history of all paper branches.
+          git -C app fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git -C app show "$GITHUB_SHA:tools/verify_paper_day.py" > "$RUNNER_TEMP/verify_paper_day.py"
 
       - name: Prepare isolated state branch (${{ env.STATE_BRANCH }})
         shell: bash
@@ -74,8 +87,17 @@ jobs:
         working-directory: app
         run: uv sync --frozen --no-dev
 
+      - name: Check for an already published paper day
+        id: receipts
+        env:
+          INPUT_TARGET_DATE: ${{ inputs.target_date || 'latest_closed' }}
+        run: |
+          export ETF_XSHG_CALENDAR_OVERRIDES="$PWD/app/config/xshg_calendar_overrides.yaml"
+          app/.venv/bin/python "$RUNNER_TEMP/verify_paper_day.py" prepare "$INPUT_TARGET_DATE" "app/$CONFIG_REL" paper_state
+
       - name: Run combo-j-g70-lowvol-exfi30 daily paper pipeline
         id: paper
+        if: steps.receipts.outputs.published != 'true'
         env:
           ETF_ADMISSION_WEBHOOK_URL: ${{ secrets.ETF_ADMISSION_WEBHOOK_URL }}
           ETF_ADMISSION_WEBHOOK_TYPE: ${{ secrets.ETF_ADMISSION_WEBHOOK_TYPE }}
@@ -86,12 +108,15 @@ jobs:
           INPUT_TARGET_DATE: ${{ inputs.target_date || 'latest_closed' }}
           INPUT_CODE_REF: ${{ inputs.code_ref || env.CODE_VERSION_TAG }}
         run: |
+          set -euo pipefail
           bash app/tools/run_gha_combo_paper.sh \
             --combo "$COMBO_NAME" \
             --config "app/$CONFIG_REL" \
             --work-root "$PWD/paper_state" \
             --target-date "$INPUT_TARGET_DATE" \
             --version-tag "$INPUT_CODE_REF"
+
+          app/.venv/bin/python "$RUNNER_TEMP/verify_paper_day.py" verify "${{ steps.receipts.outputs.day }}" "app/$CONFIG_REL" paper_state
 
       - name: Persist immutable state & reports to ${{ env.STATE_BRANCH }}
         if: always()

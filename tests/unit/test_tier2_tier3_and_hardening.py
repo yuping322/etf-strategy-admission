@@ -514,6 +514,17 @@ def test_all_combo_configs_have_unique_staggered_gha_workflows_and_sync_flags() 
         cfg_rel = str((raw.get("env") or {}).get("CONFIG_REL") or "")
         assert cfg_rel in cfg_rels, f"unknown CONFIG_REL {cfg_rel} in {wf.name}"
         wf_configs.add(cfg_rel)
+        pin = raw["env"]["CODE_VERSION_TAG"]
+        assert pin.startswith(wf.stem + "-r") and pin in raw["name"]
+        assert len(raw["env"]["CODE_VERSION_SHA"]) == 40
+        assert on_block["workflow_dispatch"]["inputs"]["code_ref"]["default"] == pin
+        assert raw["env"]["STATE_BRANCH"] == "paper-state/" + wf.stem.removeprefix("paper-")
+        assert raw["concurrency"]["group"] == wf.stem
+        assert not raw["concurrency"]["cancel-in-progress"]
+        text = wf.read_text()
+        assert 'test "$(git -C app rev-parse HEAD)" = "$CODE_VERSION_SHA"' in text
+        assert "steps.receipts.outputs.published != 'true'" in text
+        assert 'verify_paper_day.py" verify' in text
 
     assert wf_configs == cfg_rels, f"combos missing workflow: {sorted(cfg_rels - wf_configs)}"
 

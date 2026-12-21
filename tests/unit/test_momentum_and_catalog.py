@@ -160,7 +160,7 @@ def test_plain_momentum_allocation_volatility_uses_shared_calendar() -> None:
         low_vol_rank_weight=0.3,
     ).set_index("security_code")
     panel = prices.pivot(index="trade_date", columns="security_code", values="close").sort_index()
-    expected = panel.pct_change().tail(20)["B"].std()
+    expected = panel.ffill().pct_change(fill_method=None).tail(20)["B"].std()
     assert ranked.loc["B", "allocation_volatility"] == pytest.approx(expected)
 
 

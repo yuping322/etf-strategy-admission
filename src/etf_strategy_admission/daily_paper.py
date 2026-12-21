@@ -1585,6 +1585,7 @@ def _settle_pending_and_recover_gaps(
                 current,
                 plan_session=plan_session,
                 settlement_date=expected,
+                processing_session=as_of,
                 prices=prices,
                 instruments=instruments,
                 corporate_actions=corporate_actions,
@@ -1647,6 +1648,7 @@ def _settle_one_v4(
     *,
     plan_session: Path,
     settlement_date: pd.Timestamp,
+    processing_session: pd.Timestamp | None = None,
     prices: pd.DataFrame,
     instruments: pd.DataFrame,
     corporate_actions: pd.DataFrame | None = None,
@@ -1776,7 +1778,12 @@ def _settle_one_v4(
         holdings=account.holdings_frame(),
         cash=account.cash_frame(),
         daily_pnl=daily,
-        operational_timeliness="ON_TIME" if planned_date < settlement_date else "LATE_SETTLEMENT",
+        operational_timeliness=(
+            "ON_TIME"
+            if planned_date < settlement_date
+            and (processing_session is None or processing_session == settlement_date)
+            else "LATE_SETTLEMENT"
+        ),
         corporate_actions=corporate_actions,
     )
     nav_value = float(str(row["nav"]))

@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -436,6 +437,7 @@ def test_cron_scripts_use_flock_and_clean_stale_pid_fallback(script_name: str) -
     assert '/bin/rm -f "$LOCK_DIR/pid"' in content
 
 
+@pytest.mark.skipif(shutil.which("flock") is None, reason="requires the flock CLI")
 def test_cron_flock_recovers_immediately_after_sigkill(tmp_path: Path) -> None:
     lock_file = tmp_path / "daily-paper.flock"
     holder = subprocess.Popen(
@@ -597,7 +599,6 @@ def test_combo_workflows_staggered_cron_secrets_and_failure_alerts() -> None:
             "paper-state/combo-c-alpha-div",
         ),
     ]
-    pin = "v2.1.2-paper-combos"
     crons: list[str] = []
     for filename, combo_name, state_branch in expected:
         wf = wf_dir / filename
@@ -611,6 +612,8 @@ def test_combo_workflows_staggered_cron_secrets_and_failure_alerts() -> None:
         assert len(sched) == 1
         crons.append(sched[0]["cron"])
 
+        pin = on_block["workflow_dispatch"]["inputs"]["code_ref"]["default"]
+        assert pin.startswith(wf.stem + "-r")
         assert pin in doc["name"]
         assert combo_name.replace("_", "-") in doc["name"]
         env = doc["env"]

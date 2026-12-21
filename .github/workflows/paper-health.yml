@@ -1,0 +1,26 @@
+name: ETF paper daily audit
+on:
+  workflow_dispatch:
+    inputs:
+      target_date:
+        description: "Closed session YYYY-MM-DD (default is previous Shanghai day)"
+        type: string
+        required: false
+  schedule:
+    - cron: "17 1 * * 2-6"  # Tue-Sat, 09:17 Shanghai
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen --no-dev --python 3.12
+      - name: Check pinned releases and published receipts
+        env:
+          TARGET_DATE: ${{ inputs.target_date }}
+        run: .venv/bin/python tools/audit_paper.py

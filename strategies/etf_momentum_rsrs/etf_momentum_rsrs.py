@@ -373,7 +373,11 @@ def _dampened_rsrs_score(
     cov_xy = (dx[ok] * dy[ok]).sum(axis=1)
     arr_s = (cov_xy / var_x[ok])[-zscore_window:]
     std = float(np.std(arr_s, ddof=1))
-    zscore = float((arr_s[-1] - float(np.mean(arr_s))) / std) if np.isfinite(std) and std > 1e-15 else 0.0
+    zscore = (
+        float((arr_s[-1] - float(np.mean(arr_s))) / std)
+        if np.isfinite(std) and std > 1e-15
+        else 0.0
+    )
     _, latest_slope, r2 = ols_stats(lows[-window:], highs[-window:])
     ret_s = pd.Series(closes).pct_change(fill_method=None)
     vol_s = ret_s.rolling(window).std()
@@ -431,7 +435,11 @@ def generate_dampened_rsrs_v2_intent(request: StrategyRequest) -> IntentBuildRes
             continue
         log_mom = float(np.log(c1 / c0))
         sub_idx = index_frame.loc[
-            index_frame["security_code"].astype(str).str.strip().str.upper().isin(_code_aliases(idx_code))
+            index_frame["security_code"]
+            .astype(str)
+            .str.strip()
+            .str.upper()
+            .isin(_code_aliases(idx_code))
         ]
         rsrs_res = _dampened_rsrs_score(
             sub_idx,

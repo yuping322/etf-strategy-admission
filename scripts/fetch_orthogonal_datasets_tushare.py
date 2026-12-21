@@ -253,7 +253,7 @@ def fetch_etf_nav_premium(
             nav["close"] / nav["unit_nav"] - 1.0,
             np.nan,
         )
-        # Strictly PIT: if ann_date is missing or same-day as nav_date, NAV is known post-close (19:00 CST)
+        # Strictly PIT: missing/same-day ann_date means NAV is known post-close (19:00 CST)
         same_or_earlier = nav["ann_date"].le(nav["nav_date"])
         nav["known_at"] = pd.to_datetime(
             np.where(
@@ -667,33 +667,25 @@ def main() -> int:
 
     share_df = fetch_etf_share_flow(client, codes, args.start_date, args.end_date)
     share_df.to_parquet(out_dir / "etf_share_flow.parquet", index=False)
-    print(
-        f"Wrote etf_share_flow.parquet: {len(share_df)} rows "
-    )
+    print(f"Wrote etf_share_flow.parquet: {len(share_df)} rows ")
 
     nav_df = fetch_etf_nav_premium(
         client, codes, args.start_date, args.end_date, existing_prices=existing_prices
     )
     nav_df.to_parquet(out_dir / "etf_nav_premium.parquet", index=False)
-    print(
-        f"Wrote etf_nav_premium.parquet: {len(nav_df)} rows"
-    )
+    print(f"Wrote etf_nav_premium.parquet: {len(nav_df)} rows")
 
     if not args.skip_options:
         opt_df = fetch_etf_option_iv_surface(
             client, args.start_date, args.end_date, max_trade_dates=args.max_option_days
         )
         opt_df.to_parquet(out_dir / "etf_option_iv_surface.parquet", index=False)
-        print(
-            f"Wrote etf_option_iv_surface.parquet: {len(opt_df)} rows"
-        )
+        print(f"Wrote etf_option_iv_surface.parquet: {len(opt_df)} rows")
 
     macro_df, val_df = fetch_macro_curve_fx_and_valuation(client, args.start_date, args.end_date)
     macro_df.to_parquet(out_dir / "macro_bond_yield.parquet", index=False)
     val_df.to_parquet(out_dir / "index_valuation.parquet", index=False)
-    print(
-        f"Wrote macro_bond_yield ({len(macro_df)}) & index_valuation ({len(val_df)})"
-    )
+    print(f"Wrote macro_bond_yield ({len(macro_df)}) & index_valuation ({len(val_df)})")
 
     if args.refresh_manifest:
         from etf_strategy_admission.data.bundle import write_bundle_manifest

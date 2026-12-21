@@ -1,4 +1,4 @@
-"""Config, workflow, manifest-refresh, and end-to-end daily paper tests for COMBO E (combo_e_macro_qdii_5)."""
+"""Config, workflow, manifest-refresh, and E2E daily paper tests for COMBO E."""
 
 from __future__ import annotations
 
@@ -11,7 +11,10 @@ import yaml
 
 from etf_strategy_admission.daily_paper import load_daily_config, run_daily_paper
 from etf_strategy_admission.data.bundle import verify_bundle_manifest, write_bundle_manifest
-from etf_strategy_admission.data.fetchers.base import load_instrument_catalog, resolve_universe_symbols
+from etf_strategy_admission.data.fetchers.base import (
+    load_instrument_catalog,
+    resolve_universe_symbols,
+)
 from etf_strategy_admission.data.parquet_provider import ParquetETFProvider
 from etf_strategy_admission.portfolio.aggregator import load_portfolio_policy
 from etf_strategy_admission.runner_support import fixture_registry
@@ -92,7 +95,7 @@ def test_combo_e_end_to_end_daily_paper_run_with_macro_and_nav_datasets(tmp_path
     plan = resolve_universe_symbols(REPO_ROOT / "config" / "universe_memberships.yaml")
     catalog = load_instrument_catalog(REPO_ROOT / "config" / "instrument_catalog.yaml")
     codes = sorted(plan.tradable_codes)
-    # 270 sessions so ERP's 241-session valuation window and QDII's 65-session NAV window are satisfied
+    # 270 sessions satisfy ERP's 241-session valuation and QDII's 65-session NAV windows
     dates = pd.bdate_range("2025-01-02", periods=270)
 
     bundle_dir = tmp_path / "bundle"
@@ -152,7 +155,11 @@ def test_combo_e_end_to_end_daily_paper_run_with_macro_and_nav_datasets(tmp_path
                 }
             )
             if code.startswith("513"):
-                prem = -0.012 if (idx % 2 == 0 and j >= len(dates) - 10) else (0.004 + float(rng.normal(0.0, 0.003)))
+                prem = (
+                    -0.012
+                    if (idx % 2 == 0 and j >= len(dates) - 10)
+                    else (0.004 + float(rng.normal(0.0, 0.003)))
+                )
                 nav_rows.append(
                     {
                         "trade_date": dt,
@@ -182,24 +189,32 @@ def test_combo_e_end_to_end_daily_paper_run_with_macro_and_nav_datasets(tmp_path
             {
                 "trade_date": dt,
                 "index_code": "000300.SH",
-                "pe_ttm": float(max(7.0, 12.2 + 0.6 * np.sin(j / 25.0) + float(rng.normal(0.0, 0.2)))),
+                "pe_ttm": float(
+                    max(7.0, 12.2 + 0.6 * np.sin(j / 25.0) + float(rng.normal(0.0, 0.2)))
+                ),
                 "known_at": known_ts,
             }
         )
     pd.DataFrame(y_rows).to_parquet(bundle_dir / "macro_bond_yield.parquet", index=False)
     pd.DataFrame(v_rows).to_parquet(bundle_dir / "index_valuation.parquet", index=False)
 
-    write_bundle_manifest(bundle_dir, bundle_id="combo_e_e2e_bundle", price_basis="raw_with_adj_factor")
+    write_bundle_manifest(
+        bundle_dir, bundle_id="combo_e_e2e_bundle", price_basis="raw_with_adj_factor"
+    )
     manifest_receipt = verify_bundle_manifest(bundle_dir)
     assert manifest_receipt["status"] == "PASS"
     manifest_raw = yaml.safe_load((bundle_dir / "bundle_manifest.yaml").read_text(encoding="utf-8"))
     table_names = {entry["logical_name"] for entry in manifest_raw["tables"]}
     assert {"macro_bond_yield", "index_valuation", "nav_iopv"}.issubset(table_names)
 
-    raw_cfg = yaml.safe_load((REPO_ROOT / "config" / "daily_paper_combo_e.yaml").read_text(encoding="utf-8"))
+    raw_cfg = yaml.safe_load(
+        (REPO_ROOT / "config" / "daily_paper_combo_e.yaml").read_text(encoding="utf-8")
+    )
     raw_cfg["paths"]["state"] = str(tmp_path / "combo_e_state")
     raw_cfg["paths"]["reports"] = str(tmp_path / "combo_e_reports")
-    raw_cfg["paths"]["universe_memberships"] = str(REPO_ROOT / "config" / "universe_memberships.yaml")
+    raw_cfg["paths"]["universe_memberships"] = str(
+        REPO_ROOT / "config" / "universe_memberships.yaml"
+    )
     raw_cfg["portfolio_policy"] = str(REPO_ROOT / "config" / "portfolio_policy_combo_e.yaml")
     tmp_cfg_path = tmp_path / "daily_paper_combo_e_tmp.yaml"
     tmp_cfg_path.write_text(yaml.safe_dump(raw_cfg, sort_keys=False), encoding="utf-8")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import pandas as pd
 
@@ -14,7 +15,7 @@ from etf_strategy_admission.strategy_api import (
 
 
 def generate_intent(request: StrategyRequest) -> IntentBuildResult:
-    """Scale each risky ETF inversely by trailing realized variance; park excess in treasury bond."""
+    """Scale risky ETFs inversely by trailing realized variance; park excess in bonds."""
     signal = request.runtime.signal_config
     vol_window = max(5, int(signal.get("vol_window", 20)))
     median_window = max(vol_window * 2, int(signal.get("median_window", 240)))
@@ -106,7 +107,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         if def_w > 1e-12:
             final_weights[defensive_code] = final_weights.get(defensive_code, 0.0) + def_w
 
-    obs_rows: list[dict[str, object]] = []
+    obs_rows: list[dict[str, Any]] = []
     for code in sorted(scales):
         meta = meta_by_code[code]
         obs_rows.append(
@@ -121,7 +122,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         )
 
     obs_by_code = {str(r["security_code"]): r for r in obs_rows}
-    target_rows: list[dict[str, object]] = []
+    target_rows: list[dict[str, Any]] = []
     for code, weight in sorted(final_weights.items()):
         if weight <= 1e-12:
             continue

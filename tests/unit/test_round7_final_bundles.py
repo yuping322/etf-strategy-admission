@@ -30,10 +30,23 @@ ROUND7_STRATEGIES = [
 ]
 
 TEST_CODES = [
-    "510300.SH", "510500.SH", "510880.SH", "159915.SZ", "510050.SH",
-    "513100.SH", "513500.SH", "513030.SH", "513520.SH", "513050.SH",
-    "518880.SH", "510170.SH", "159985.SZ", "159981.SZ", "159980.SZ",
-    "511010.SH", "511260.SH",
+    "510300.SH",
+    "510500.SH",
+    "510880.SH",
+    "159915.SZ",
+    "510050.SH",
+    "513100.SH",
+    "513500.SH",
+    "513030.SH",
+    "513520.SH",
+    "513050.SH",
+    "518880.SH",
+    "510170.SH",
+    "159985.SZ",
+    "159981.SZ",
+    "159980.SZ",
+    "511010.SH",
+    "511260.SH",
 ]
 
 
@@ -143,7 +156,9 @@ def _make_request(
         as_of=decision_ts,
         known_cutoff=known_cutoff,
     )
-    decision_dt = datetime(decision_ts.year, decision_ts.month, decision_ts.day, 15, 0, tzinfo=timezone.utc)
+    decision_dt = datetime(
+        decision_ts.year, decision_ts.month, decision_ts.day, 15, 0, tzinfo=timezone.utc
+    )
     req = StrategyRequest(
         context=DecisionContext(
             run_id=f"test_{strategy_id}",
@@ -176,7 +191,9 @@ def test_round7_cards_profiles_and_registry_discovery(
     for pid in (profile_id, "fixture_v1"):
         p_path = reg.profile_path(pid)
         assert p_path is not None and p_path.exists()
-        profile = load_profile(p_path, strategy_id=strategy_id, strategy_version="v1", profile_id=pid)
+        profile = load_profile(
+            p_path, strategy_id=strategy_id, strategy_version="v1", profile_id=pid
+        )
         assert profile.profile_id == pid
 
 
@@ -191,7 +208,9 @@ def test_round7_stateless_intent_bounds_and_pit_invariance(
     cut_idx = 270
     decision_ts = dates_full[cut_idx]
 
-    full_dir = _build_synthetic_bundle(tmp_path / f"{strategy_id}_full", codes=TEST_CODES, dates=dates_full)
+    full_dir = _build_synthetic_bundle(
+        tmp_path / f"{strategy_id}_full", codes=TEST_CODES, dates=dates_full
+    )
     trunc_dir = tmp_path / f"{strategy_id}_trunc"
     trunc_dir.mkdir(parents=True, exist_ok=True)
     pd.read_parquet(full_dir / "instrument_master.parquet").to_parquet(
@@ -201,7 +220,9 @@ def test_round7_stateless_intent_bounds_and_pit_invariance(
     mkt_full.loc[pd.to_datetime(mkt_full["trade_date"]) <= decision_ts].to_parquet(
         trunc_dir / "etf_market_daily.parquet", index=False
     )
-    write_bundle_manifest(trunc_dir, bundle_id="synthetic_round7_trunc", price_basis="raw_with_adj_factor")
+    write_bundle_manifest(
+        trunc_dir, bundle_id="synthetic_round7_trunc", price_basis="raw_with_adj_factor"
+    )
 
     entry_full, req_full = _make_request(
         full_dir, strategy_id=strategy_id, profile_id=profile_id, decision_ts=decision_ts
@@ -216,9 +237,13 @@ def test_round7_stateless_intent_bounds_and_pit_invariance(
     assert res_full.status == "READY"
     assert res_trunc.status == "READY"
     assert not res_full.intents.empty
-    cash_w = float(res_full.snapshot.cash_target_weight or 0.0) if res_full.snapshot is not None else 0.0
+    cash_w = (
+        float(res_full.snapshot.cash_target_weight or 0.0) if res_full.snapshot is not None else 0.0
+    )
     assert abs(float(res_full.intents["target_weight"].sum()) + cash_w - 1.0) < 1e-6
-    assert (res_full.intents["target_weight"] <= float(req_full.runtime.max_single_etf_weight) + 1e-12).all()
+    assert (
+        res_full.intents["target_weight"] <= float(req_full.runtime.max_single_etf_weight) + 1e-12
+    ).all()
 
     w_full = res_full.intents.set_index("security_code")["target_weight"].sort_index()
     w_trunc = res_trunc.intents.set_index("security_code")["target_weight"].sort_index()
@@ -238,12 +263,19 @@ def test_e5_absorption_ratio_zscore_detects_coupling_spike_and_is_causal() -> No
     df_normal = pd.DataFrame(normal_rets, columns=cols)
     df_all = pd.DataFrame(np.vstack([normal_rets, crisis_rets]), columns=cols)
 
-    z_normal = compute_absorption_ratio_zscore(df_normal, corr_window=40, fast_window=10, slow_window=120, n_eigs=2)
-    z_crisis = compute_absorption_ratio_zscore(df_all, corr_window=40, fast_window=10, slow_window=120, n_eigs=2)
+    z_normal = compute_absorption_ratio_zscore(
+        df_normal, corr_window=40, fast_window=10, slow_window=120, n_eigs=2
+    )
+    z_crisis = compute_absorption_ratio_zscore(
+        df_all, corr_window=40, fast_window=10, slow_window=120, n_eigs=2
+    )
 
     assert z_normal is not None
     assert z_crisis is not None
     assert z_crisis > 1.2
     assert z_crisis > z_normal + 1.0
 
-    assert compute_absorption_ratio_zscore(df_normal.iloc[:50], corr_window=40, slow_window=120) is None
+    assert (
+        compute_absorption_ratio_zscore(df_normal.iloc[:50], corr_window=40, slow_window=120)
+        is None
+    )

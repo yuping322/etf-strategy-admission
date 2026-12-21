@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -267,7 +268,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         }
         for c in sorted(inv_vol)
     ]
-    target_rows: list[dict[str, object]] = []
+    target_rows: list[dict[str, Any]] = []
     for code, weight in sorted(final_weights.items()):
         if weight <= 1e-12:
             continue

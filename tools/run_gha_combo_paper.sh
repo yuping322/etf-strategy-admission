@@ -260,7 +260,7 @@ else
   ACTIVE_BUNDLE="$NEW_BUNDLE"
 fi
 
-# Optional: sync Tier-2 macro datasets (macro_bond_yield & index_valuation) into active bundle
+# Optional: sync Tier-2 macro datasets (macro_bond_yield, index_valuation & macro_fx_usdcny) into active bundle
 if [ "$SYNC_MACRO" = "1" ]; then
   STAGE="macro_sync"
   echo "[${COMBO_NAME}] Syncing optional macro datasets into ${ACTIVE_BUNDLE}..."
@@ -275,10 +275,21 @@ if [ "$SYNC_MACRO" = "1" ]; then
     echo "[${COMBO_NAME}] Macro dataset sync attempt ${attempt} failed; retrying..." >&2
     sleep $((attempt * 10))
   done
+  if [ "$macro_ok" -ne 1 ]; then
+    echo "[${COMBO_NAME}] Full macro sync failed; attempting --fx-only (FRED DEXCHUS) fallback..." >&2
+    if "$PYTHON_BIN" "$REPO_ROOT/scripts/fetch_macro_datasets_akshare.py" \
+      --output-dir "$ACTIVE_BUNDLE" \
+      --fx-only \
+      --refresh-manifest; then
+      echo "[${COMBO_NAME}] --fx-only USD/CNY sync succeeded."
+    else
+      echo "[${COMBO_NAME}] --fx-only fallback also failed." >&2
+    fi
+  fi
   if [ "$macro_ok" -ne 1 ] && [ -n "$PREV_BUNDLE" ]; then
-    echo "[${COMBO_NAME}] Macro sync failed; carrying forward prior macro tables if present..." >&2
+    echo "[${COMBO_NAME}] Carrying forward prior macro tables if still missing..." >&2
     copied=0
-    for tbl in macro_bond_yield.parquet index_valuation.parquet; do
+    for tbl in macro_bond_yield.parquet index_valuation.parquet macro_fx_usdcny.parquet; do
       if [ -f "$PREV_BUNDLE/$tbl" ] && [ ! -f "$ACTIVE_BUNDLE/$tbl" ]; then
         cp "$PREV_BUNDLE/$tbl" "$ACTIVE_BUNDLE/$tbl"
         copied=1

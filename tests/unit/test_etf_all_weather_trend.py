@@ -35,9 +35,7 @@ def _make_mock_request(
 ) -> StrategyRequest:
     data = SimpleNamespace(
         universe=lambda: universe_df.copy(),
-        history=lambda codes, fields=None: prices_df[
-            prices_df["security_code"].isin(codes)
-        ].copy(),
+        history=lambda codes, fields=None: prices_df[prices_df["security_code"].isin(codes)].copy(),
     )
     runtime = SimpleNamespace(
         strategy_id="etf_all_weather_trend",
@@ -70,13 +68,48 @@ def _make_mock_request(
 def _build_universe() -> pd.DataFrame:
     return pd.DataFrame(
         [
-            {"security_code": "159915.SZ", "sleeve": "equity_cn", "tracking_index_id": "IDX_CHINEXT", "clone_group_id": "CG_CHINEXT"},
-            {"security_code": "510880.SH", "sleeve": "dividend", "tracking_index_id": "IDX_DIV", "clone_group_id": "CG_DIV"},
-            {"security_code": "513100.SH", "sleeve": "equity_us", "tracking_index_id": "IDX_NDX", "clone_group_id": "CG_NDX"},
-            {"security_code": "513180.SH", "sleeve": "equity_hk", "tracking_index_id": "IDX_HSTECH", "clone_group_id": "CG_HSTECH"},
-            {"security_code": "518880.SH", "sleeve": "commodity", "tracking_index_id": "IDX_GOLD", "clone_group_id": "CG_GOLD"},
-            {"security_code": "511260.SH", "sleeve": "defensive", "tracking_index_id": "IDX_10Y_CGB", "clone_group_id": "CG_10Y_CGB"},
-            {"security_code": "511880.SH", "sleeve": "cash", "tracking_index_id": "IDX_MMF", "clone_group_id": "CG_MMF"},
+            {
+                "security_code": "159915.SZ",
+                "sleeve": "equity_cn",
+                "tracking_index_id": "IDX_CHINEXT",
+                "clone_group_id": "CG_CHINEXT",
+            },
+            {
+                "security_code": "510880.SH",
+                "sleeve": "dividend",
+                "tracking_index_id": "IDX_DIV",
+                "clone_group_id": "CG_DIV",
+            },
+            {
+                "security_code": "513100.SH",
+                "sleeve": "equity_us",
+                "tracking_index_id": "IDX_NDX",
+                "clone_group_id": "CG_NDX",
+            },
+            {
+                "security_code": "513180.SH",
+                "sleeve": "equity_hk",
+                "tracking_index_id": "IDX_HSTECH",
+                "clone_group_id": "CG_HSTECH",
+            },
+            {
+                "security_code": "518880.SH",
+                "sleeve": "commodity",
+                "tracking_index_id": "IDX_GOLD",
+                "clone_group_id": "CG_GOLD",
+            },
+            {
+                "security_code": "511260.SH",
+                "sleeve": "defensive",
+                "tracking_index_id": "IDX_10Y_CGB",
+                "clone_group_id": "CG_10Y_CGB",
+            },
+            {
+                "security_code": "511880.SH",
+                "sleeve": "cash",
+                "tracking_index_id": "IDX_MMF",
+                "clone_group_id": "CG_MMF",
+            },
         ]
     )
 
@@ -131,7 +164,9 @@ def test_all_weather_trend_gates_downtrends_caps_bond_and_parks_cash() -> None:
     dates = pd.bdate_range("2024-10-01", periods=170)
     prices = _build_synthetic_prices(dates)
     universe = _build_universe()
-    prof = yaml.safe_load((STRATEGY_DIR / "profiles/aw_trend_6etf_v41.yaml").read_text(encoding="utf-8"))
+    prof = yaml.safe_load(
+        (STRATEGY_DIR / "profiles/aw_trend_6etf_v41.yaml").read_text(encoding="utf-8")
+    )
 
     req = _make_mock_request(prices, universe, prof["signal"])
     res = mod.generate_intent(req)
@@ -153,7 +188,9 @@ def test_rebalance_buffer_suppresses_tiny_midmonth_churn() -> None:
     dates = pd.bdate_range("2024-10-01", periods=170)
     prices = _build_synthetic_prices(dates)
     universe = _build_universe()
-    prof = yaml.safe_load((STRATEGY_DIR / "profiles/aw_trend_6etf_v41.yaml").read_text(encoding="utf-8"))
+    prof = yaml.safe_load(
+        (STRATEGY_DIR / "profiles/aw_trend_6etf_v41.yaml").read_text(encoding="utf-8")
+    )
 
     res0 = mod.generate_intent(_make_mock_request(prices, universe, prof["signal"]))
     assert res0.status == "READY"
@@ -163,7 +200,9 @@ def test_rebalance_buffer_suppresses_tiny_midmonth_churn() -> None:
     }
     p_state = SimpleNamespace(nav=200000.0, positions=positions)
 
-    res1 = mod.generate_intent(_make_mock_request(prices, universe, prof["signal"], portfolio_state=p_state))
+    res1 = mod.generate_intent(
+        _make_mock_request(prices, universe, prof["signal"], portfolio_state=p_state)
+    )
     assert res1.status == "NO_REBALANCE"
     assert "WITHIN_REBALANCE_BUFFER" in res1.reason_codes
 
@@ -173,7 +212,9 @@ def test_fail_closed_on_insufficient_history() -> None:
     dates = pd.bdate_range("2025-06-01", periods=10)
     prices = _build_synthetic_prices(dates)
     universe = _build_universe()
-    prof = yaml.safe_load((STRATEGY_DIR / "profiles/aw_trend_6etf_v41.yaml").read_text(encoding="utf-8"))
+    prof = yaml.safe_load(
+        (STRATEGY_DIR / "profiles/aw_trend_6etf_v41.yaml").read_text(encoding="utf-8")
+    )
 
     res = mod.generate_intent(_make_mock_request(prices, universe, prof["signal"]))
     assert res.status == "NO_REBALANCE"

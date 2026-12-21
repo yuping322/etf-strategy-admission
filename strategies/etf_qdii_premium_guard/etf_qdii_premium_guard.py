@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -78,8 +79,8 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         )
 
     min_bars = max(z_window + nav_lag, trend_window, vol_window + 1)
-    obs_rows: list[dict[str, object]] = []
-    candidates: list[dict[str, object]] = []
+    obs_rows: list[dict[str, Any]] = []
+    candidates: list[dict[str, Any]] = []
     stale_nav_skipped = False
 
     nav_clean = nav_df.copy()
@@ -220,7 +221,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             idle -= def_w
 
     obs_by_code = {str(r["security_code"]): r for r in obs_rows}
-    target_rows: list[dict[str, object]] = []
+    target_rows: list[dict[str, Any]] = []
     for code, weight in sorted(final_weights.items()):
         if weight <= 1e-12:
             continue

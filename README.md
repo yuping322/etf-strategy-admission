@@ -1,6 +1,6 @@
 # ETF 策略准入系统
 
-> 当前仓库已包含可运行的 fixture admission core、二十七个独立 ETF 策略 bundle（含三档生产组合 COMBO G/H/I）、analysis_v2 wheel 锁、真实 ETF 技术验证 bundle、多策略组合账本与个人 paper forward 全自动技术证据链；不提供法律授权判断、券商连接或 production 批准。
+> 当前仓库已包含可运行的 fixture admission core、三十四个独立 ETF 策略 bundle（含 COMBO A–L 全量 12 套例行纸盘组合）、analysis_v2 wheel 锁、真实 ETF 技术验证 bundle、多策略组合账本与个人 paper forward 全自动技术证据链；不提供法律授权判断、券商连接或 production 批准。
 
 ## 1. 项目定位
 
@@ -99,7 +99,7 @@ etf-strategy-admission
 - Card/RuntimeSpec/Registry、PIT Intent、ETF 执行、目标权重会计、Review/Decision、paper/periodic review 的最小闭环；
 - 十二个独立策略 bundle：七个 JK2BT 代表性策略族（经典动量、R² 动量、动量+RSRS、宽基 BBI、行业轮动、低相关/EPO、NAV/IOPV 溢价折价）、一个 `analysis_v2` plain trailing-return/low-vol 基线（`etf_momentum_return`），以及四个 Batch 32 正式策略 bundle（`etf_fixed_income_plus`、`etf_all_weather_es`、`etf_multi_sleeve_macd`、`etf_contrarian_fear_greed`）；核心 wheel 不包含具体策略实现。
 - `dependency/analysis_v2.lock.yaml` 已锁定 clean `analysis_v2` wheel 的版本、SHA256、API contract 和 source commit；外部环境仍需安装该 wheel 后才能通过 verifier。
-- `dependency/strategy_registry.lock.yaml` 锁定全部二十七个 formal bundle 的 Card/Profile/Data Requirements/Module hash；`registry-verify --installed` 可验收已安装 wheels。
+- `dependency/strategy_registry.lock.yaml` 锁定全部三十四个 formal bundle 的 Card/Profile/Data Requirements/Module hash；`registry-verify --installed` 可验收已安装 wheels。
 - `dependency/strategy_wheels.lock.yaml` 锁定全部十二个发布 wheel 的 distribution/version/strategy id/SHA256；发布目录必须先通过 `strategy-wheel-verify`。
 - `dependency/jk2bt_strategy_sources.yaml` 记录七类策略的 JK2BT 源文件、SHA256 和参数提取 claims；`evidence-verify` 只证明源文件未漂移，不把规则等价性误报为完成。
 - 外部数据 bundle 可用 `data-bundle-lock` 固定表文件/数据 frame hash，评估时用 `--require-bundle-manifest` fail closed；个人 EvidenceSet 还自动绑定 `config/data_sources.yaml` hash。

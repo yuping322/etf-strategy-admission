@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import pandas as pd
 
@@ -17,7 +18,9 @@ from etf_strategy_admission.strategy_api import (
 )
 
 
-def _cap_and_normalize(weights: dict[str, float], budget: float, max_single: float) -> dict[str, float]:
+def _cap_and_normalize(
+    weights: dict[str, float], budget: float, max_single: float
+) -> dict[str, float]:
     """Iteratively cap weights at ``max_single`` while preserving up to ``budget`` total."""
     if not weights or budget <= 1e-12:
         return {}
@@ -41,7 +44,7 @@ def _cap_and_normalize(weights: dict[str, float], budget: float, max_single: flo
 
 
 def generate_intent(request: StrategyRequest) -> IntentBuildResult:
-    """Allocate risky multi-asset ETFs via HRP and modulate risk budget via Absorption Ratio Z-score."""
+    """Allocate risky ETFs via HRP and modulate risk budget via Absorption Ratio Z-score."""
     signal = request.runtime.signal_config
     cov_window = max(20, int(signal.get("cov_window", 120)))
     corr_window = max(20, int(signal.get("corr_window", 40)))
@@ -138,7 +141,9 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
 
     cov = cov_rets.cov() * 243.0
     hrp_w = compute_hrp_weights(cov)
-    raw_risky = {str(c): float(w) for c, w in hrp_w.items() if math.isfinite(float(w)) and float(w) > 1e-12}
+    raw_risky = {
+        str(c): float(w) for c, w in hrp_w.items() if math.isfinite(float(w)) and float(w) > 1e-12
+    }
     final_weights = _cap_and_normalize(raw_risky, min(max(risk_budget, 0.0), 1.0), max_single)
 
     if gold_boost > 1e-12 and gold_code in meta_by_code:
@@ -155,7 +160,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         if def_w > 1e-12:
             final_weights[defensive_code] = final_weights.get(defensive_code, 0.0) + def_w
 
-    obs_rows: list[dict[str, object]] = []
+    obs_rows: list[dict[str, Any]] = []
     for code in sorted(cov_rets.columns):
         meta = meta_by_code[code]
         ann_vol = float(cov_rets[code].std(ddof=1) * math.sqrt(243.0))
@@ -171,7 +176,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         )
 
     obs_by_code = {str(r["security_code"]): r for r in obs_rows}
-    target_rows: list[dict[str, object]] = []
+    target_rows: list[dict[str, Any]] = []
     for code, weight in sorted(final_weights.items()):
         if weight <= 1e-12:
             continue

@@ -31,9 +31,9 @@
 | `paper-state/combo-b` | `paper-state/combo-b-balanced-6` |
 | `paper-state/combo-c` | `paper-state/combo-c-alpha-div` |
 
-## 扩展与三档主力纸盘：`main`（COMBO D–I）
+## 扩展与主力纸盘：`main`（COMBO D–L）
 
-`COMBO A/B/C` 保持锁定在 `v2.1.2-paper-combos` 不动；`COMBO D–I` 跟踪 `main` 并采用错峰 5 分钟的独立状态分支运行：
+`COMBO A/B/C` 保持锁定在 `v2.1.2-paper-combos` 不动；`COMBO D–L` 跟踪 `main` 并采用错峰 5 分钟的独立状态分支运行：
 
 | 档位 / 定位 | Workflow 文件 | Cron (UTC) | State 分支 | Config | portfolio_id |
 | --- | --- | --- | --- | --- | --- |
@@ -43,3 +43,6 @@
 | **Tier 1 极稳型 COMBO G** | `paper-combo-g-zero-eq-all-weather-4.yml` | `13 10 * * 1-5` | `paper-state/combo-g-zero-eq-all-weather-4` | `daily_paper_combo_g.yaml` | `combo_g_zero_eq_all_weather_4_v1` |
 | **Tier 2 进取平衡型 COMBO H** | `paper-combo-h-growth-all-weather-3.yml` | `18 10 * * 1-5` | `paper-state/combo-h-growth-all-weather-3` | `daily_paper_combo_h.yaml` | `combo_h_growth_all_weather_3_v1` |
 | **Tier 3 全球进攻型 COMBO I** | `paper-combo-i-global-offensive-2.yml` | `23 10 * * 1-5` | `paper-state/combo-i-global-offensive-2` | `daily_paper_combo_i.yaml` | `combo_i_global_offensive_2_v1` |
+| COMBO J（G70+低波趋势 30%） | `paper-combo-j-g70-lowvol-exfi30.yml` | `28 10 * * 1-5` | `paper-state/combo-j-g70-lowvol-exfi30` | `daily_paper_combo_j.yaml` | `combo_j_g70_lowvol_exfi30_v1` |
+| COMBO K（G55+双均线/外汇门控） | `paper-combo-k-g55-exfi20-gates25.yml` | `33 10 * * 1-5` | `paper-state/combo-k-g55-exfi20-gates25` | `daily_paper_combo_k.yaml` | `combo_k_g55_exfi20_gates25_v1` |
+| COMBO L（全天候 Alpha 波动率目标） | `paper-combo-l-all-weather-alpha.yml` | `38 10 * * 1-5` | `paper-state/combo-l-all-weather-alpha` | `daily_paper_combo_l.yaml` | `combo_l_all_weather_alpha_v1` |

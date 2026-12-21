@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -24,7 +25,7 @@ from etf_strategy_admission.strategy_api import (
     make_target_portfolio,
 )
 
-DEFAULT_ASSET_CONFIGS: dict[str, dict[str, object]] = {
+DEFAULT_ASSET_CONFIGS: dict[str, dict[str, Any]] = {
     "512890.SH": {
         "rule": "ema_z_grid",
         "sleeve_budget": 0.70,
@@ -146,9 +147,9 @@ def _extract_close_series(prices: pd.DataFrame, code: str) -> pd.Series:
     )
 
 
-def _normalize_asset_configs(raw: object) -> dict[str, dict[str, object]]:
+def _normalize_asset_configs(raw: object) -> dict[str, dict[str, Any]]:
     if isinstance(raw, Mapping) and raw:
-        out: dict[str, dict[str, object]] = {}
+        out: dict[str, dict[str, Any]] = {}
         for k, v in raw.items():
             if isinstance(v, Mapping):
                 out[str(k).strip()] = {str(ck): cv for ck, cv in v.items()}
@@ -204,7 +205,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
 
     raw_sleeve_weights: dict[str, float] = {}
     sleeve_budgets: dict[str, float] = {}
-    obs_rows: list[dict[str, object]] = []
+    obs_rows: list[dict[str, Any]] = []
 
     for code in active_codes:
         cfg = asset_configs[code]
@@ -338,7 +339,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
                     reason_codes=("WITHIN_REBALANCE_BUFFER",),
                 )
 
-    target_rows: list[dict[str, object]] = []
+    target_rows: list[dict[str, Any]] = []
     for code, w in sorted(target_weights.items()):
         meta = meta_by_code[code]
         target_rows.append(

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pandas as pd
 
@@ -196,7 +198,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             "us_ease": bool(us_ease),
         }
     ]
-    target_rows: list[dict[str, object]] = []
+    target_rows: list[dict[str, Any]] = []
     for code, weight in sorted(raw_weights.items()):
         if weight <= 1e-12:
             continue

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pandas as pd
 
@@ -26,7 +28,7 @@ def generate_jk2bt_intent(request: StrategyRequest) -> IntentBuildResult:
 
 def _build(
     request: StrategyRequest,
-    signal: dict[str, object],
+    signal: dict[str, Any],
     *,
     source_mode: bool = False,
 ) -> IntentBuildResult:

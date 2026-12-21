@@ -190,8 +190,13 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             reason_codes=("INSUFFICIENT_HRP_HISTORY",),
         )
 
-    # Reindex weekly/periodic option surface onto union index before causal ffill so sparse dates aren't dropped
-    opt_daily = comp.reindex(close_wide.index.union(comp.index)).sort_index().ffill().reindex(close_wide.index)
+    # Reindex option surface onto union index before causal ffill to keep sparse dates
+    opt_daily = (
+        comp.reindex(close_wide.index.union(comp.index))
+        .sort_index()
+        .ffill()
+        .reindex(close_wide.index)
+    )
     atm_iv_series = opt_daily["atm_iv"].dropna()
     if atm_iv_series.empty:
         return make_target_portfolio(
@@ -279,7 +284,11 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         risky_sum = 1.0
 
     rem_def = max(0.0, 1.0 - risky_sum)
-    if defensive_code in meta_by_code and _has_recent_valid_close(defensive_code) and rem_def > 1e-12:
+    if (
+        defensive_code in meta_by_code
+        and _has_recent_valid_close(defensive_code)
+        and rem_def > 1e-12
+    ):
         raw_weights[defensive_code] = min(max_single, rem_def)
 
     if max_sleeve < 1.0 - 1e-12:

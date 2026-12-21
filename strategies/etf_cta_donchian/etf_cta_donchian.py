@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -61,7 +62,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
 
     min_bars = max(slow_entry, fast_entry, atr_window) + 2
     raw_weights: dict[str, float] = {}
-    obs_rows: list[dict[str, object]] = []
+    obs_rows: list[dict[str, Any]] = []
     valid_assets = 0
 
     for code in codes:
@@ -165,7 +166,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             final_weights[dcode] = final_weights.get(dcode, 0.0) + def_w
             idle -= def_w
 
-    target_rows: list[dict[str, object]] = []
+    target_rows: list[dict[str, Any]] = []
     obs_by_code = {str(r["security_code"]): r for r in obs_rows}
     for code, weight in sorted(final_weights.items()):
         if weight <= 1e-12:

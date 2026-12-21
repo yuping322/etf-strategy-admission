@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -207,7 +208,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         if def_w > 1e-12:
             final_weights[defensive_code] = final_weights.get(defensive_code, 0.0) + def_w
 
-    obs_rows: list[dict[str, object]] = []
+    obs_rows: list[dict[str, Any]] = []
     for code in sorted(ret_df.columns):
         meta = meta_by_code[code]
         ann_vol = float(ret_df[code].std(ddof=1) * math.sqrt(243.0))
@@ -223,7 +224,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         )
 
     obs_by_code = {str(r["security_code"]): r for r in obs_rows}
-    target_rows: list[dict[str, object]] = []
+    target_rows: list[dict[str, Any]] = []
     for code, weight in sorted(final_weights.items()):
         if weight <= 1e-12:
             continue

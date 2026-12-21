@@ -13,11 +13,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
 import io
 import os
-import urllib.request
 import re
+import urllib.request
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -102,8 +102,10 @@ def fetch_macro_bond_yield(start_date: str = "20150101") -> pd.DataFrame:
     # Forward-fill holiday mismatches between CN and US bond calendars (strictly causal)
     df["cn_10y"] = df["cn_10y"].ffill()
     df["us_10y"] = df["us_10y"].ffill()
-    df = df.loc[df["trade_date"] >= start_ts].dropna(subset=["cn_10y", "us_10y"]).reset_index(
-        drop=True
+    df = (
+        df.loc[df["trade_date"] >= start_ts]
+        .dropna(subset=["cn_10y", "us_10y"])
+        .reset_index(drop=True)
     )
     if df.empty:
         raise RuntimeError("fetch_macro_bond_yield produced an empty DataFrame")
@@ -162,8 +164,6 @@ def fetch_index_valuation(
     return df
 
 
-
-
 _FRED_DEXCHUS_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DEXCHUS"
 _HTTP_USER_AGENT = (
     "Mozilla/5.0 (compatible; Google-Agent; "
@@ -189,7 +189,9 @@ def _normalize_usdcny_frame(raw_df: pd.DataFrame, *, start_ts: pd.Timestamp) -> 
         df["usdcny"] = df["usdcny"] / 100.0
     df = df.loc[df["trade_date"] >= start_ts].reset_index(drop=True)
     if df.empty:
-        raise RuntimeError("fetch_macro_fx_usdcny produced an empty DataFrame after start_date filter")
+        raise RuntimeError(
+            "fetch_macro_fx_usdcny produced an empty DataFrame after start_date filter"
+        )
     vals = df["usdcny"].to_numpy(dtype=float)
     if not np.isfinite(vals).all() or (vals < 4.0).any() or (vals > 12.0).any():
         raise ValueError(
@@ -237,7 +239,7 @@ def fetch_macro_fx_usdcny(
     start_date: str = "20150101",
     source: str = "auto",
 ) -> pd.DataFrame:
-    """Fetch daily USD/CNY exchange rate with SAFE/CFETS (AkShare) primary and FRED DEXCHUS failover.
+    """Fetch daily USD/CNY rate via SAFE/CFETS (AkShare) primary and FRED DEXCHUS failover.
 
     Parameters
     ----------
@@ -328,13 +330,11 @@ def expand_monthly_valuation_to_daily(
     if daily.empty:
         return val_df.copy()
 
-    daily["pe_ttm"] = (
-        daily["snap_pe"] * (daily["adj_close"] / daily["snap_adj_close"])
-    ).clip(3.5, 145.0)
-    daily["index_code"] = index_code
-    daily["known_at"] = pd.to_datetime(
-        daily["trade_date"].dt.strftime("%Y-%m-%d 18:00:00+08:00")
+    daily["pe_ttm"] = (daily["snap_pe"] * (daily["adj_close"] / daily["snap_adj_close"])).clip(
+        3.5, 145.0
     )
+    daily["index_code"] = index_code
+    daily["known_at"] = pd.to_datetime(daily["trade_date"].dt.strftime("%Y-%m-%d 18:00:00+08:00"))
     return daily[["trade_date", "index_code", "pe_ttm", "known_at"]].reset_index(drop=True)
 
 
@@ -415,7 +415,18 @@ def main() -> None:
         type=str,
         default="auto",
         choices=("auto", "akshare", "fred"),
-        help="USD/CNY data source: auto (AkShare SAFE primary + FRED DEXCHUS failover), akshare, or fred.",
+        help=(
+            "USD/CNY data source: auto (AkShare SAFE primary + FRED DEXCHUS failover), "
+            "akshare, or fred."
+        ),
+    )
+    parser.add_argument(
+        "--fx-only",
+        action="store_true",
+        help=(
+            "Only fetch macro_fx_usdcny (skips AkShare bond yield & index valuation so "
+            "FRED DEXCHUS failover works in minimal GHA environments without akshare)."
+        ),
     )
     parser.add_argument(
         "--refresh-manifest-only",
@@ -438,6 +449,19 @@ def main() -> None:
             "Pass --rebuild-manifest to rebuild the manifest cleanly after writing."
         )
 
+    if args.fx_only:
+        fx_df = fetch_macro_fx_usdcny(start_date=start_yyyymmdd, source=args.fx_source)
+        if fx_df.empty:
+            raise RuntimeError("fetch_macro_fx_usdcny returned an empty DataFrame")
+        args.output_dir.mkdir(parents=True, exist_ok=True)
+        fx_path = args.output_dir / "macro_fx_usdcny.parquet"
+        _write_parquet_atomic(fx_df, fx_path)
+        print(f"Saved {len(fx_df)} rows to {fx_path}")
+        if args.rebuild_manifest:
+            rebuilt = _rebuild_bundle_manifest(args.output_dir, manifest_path)
+            print(f"Rebuilt manifest at {rebuilt}")
+        return
+
     # Fetch and validate both datasets in memory before writing either file so
     # network/validation failures cannot leave a half-updated bundle directory.
     bond_df = fetch_macro_bond_yield(start_date=start_yyyymmdd)
@@ -446,7 +470,7 @@ def main() -> None:
     val_df = fetch_index_valuation(start_date=start_yyyymmdd)
     if val_df.empty:
         raise RuntimeError("fetch_index_valuation returned an empty DataFrame")
-    fx_df: pd.DataFrame | None = None
+    fx_df = None
     if not args.skip_fx:
         fx_df = fetch_macro_fx_usdcny(start_date=start_yyyymmdd, source=args.fx_source)
         if fx_df.empty:
@@ -454,9 +478,7 @@ def main() -> None:
     etf_daily_path = args.output_dir / "etf_market_daily.parquet"
     if not args.no_expand_daily and etf_daily_path.exists():
         etf_daily = pd.read_parquet(etf_daily_path)
-        val_df = expand_monthly_valuation_to_daily(
-            val_df, etf_daily, proxy_code=args.proxy_code
-        )
+        val_df = expand_monthly_valuation_to_daily(val_df, etf_daily, proxy_code=args.proxy_code)
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     bond_path = args.output_dir / "macro_bond_yield.parquet"

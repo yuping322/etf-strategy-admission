@@ -33,7 +33,9 @@ def _code_aliases(code: str) -> set[str]:
     return aliases
 
 
-def _load_reference_closes(request: StrategyRequest, reference_security: str, fallback_etf: str) -> pd.Series:
+def _load_reference_closes(
+    request: StrategyRequest, reference_security: str, fallback_etf: str
+) -> pd.Series:
     """Load trailing close series for the reference index (or fallback ETF in fixture mode)."""
     aliases = _code_aliases(reference_security)
     try:
@@ -208,9 +210,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
 
     obs = pd.DataFrame(rows)
     selected = (
-        obs.sort_values(["score_raw", "security_code"], ascending=[False, True])
-        .head(top_n)
-        .copy()
+        obs.sort_values(["score_raw", "security_code"], ascending=[False, True]).head(top_n).copy()
     )
     w = min(1.0 / len(selected), max_single)
     selected["target_weight"] = float(w)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -123,7 +124,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     elif defensive_code in meta_by_code:
         final_weights[defensive_code] = min(1.0, max_single)
 
-    obs_rows: list[dict[str, object]] = []
+    obs_rows: list[dict[str, Any]] = []
     for code in sorted(all_obs_scores):
         meta = meta_by_code[code]
         obs_rows.append(
@@ -138,7 +139,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         )
 
     obs_by_code = {str(r["security_code"]): r for r in obs_rows}
-    target_rows: list[dict[str, object]] = []
+    target_rows: list[dict[str, Any]] = []
     for code, weight in sorted(final_weights.items()):
         if weight <= 1e-12:
             continue

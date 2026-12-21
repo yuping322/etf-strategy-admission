@@ -491,3 +491,39 @@ def test_v254_zero_eq_defensive_excludes_mmf_when_anchor_healthy_without_asset_c
     codes_out = set(res.intents["security_code"].astype(str))
     assert "511010.SH" in codes_out
     assert "511880.SH" not in codes_out
+
+
+def test_all_combo_configs_have_unique_staggered_gha_workflows_and_sync_flags() -> None:
+    """Every COMBO A-L config must have a unique-cron workflow with required macro/nav sync."""
+    import yaml
+
+    repo_root = Path(__file__).resolve().parents[2]
+    cfg_rels = {
+        f"config/{p.name}" for p in sorted((repo_root / "config").glob("daily_paper_combo_*.yaml"))
+    }
+    wf_configs: set[str] = set()
+    crons: dict[str, str] = {}
+    for wf in sorted((repo_root / ".github" / "workflows").glob("paper-combo-*.yml")):
+        raw = yaml.safe_load(wf.read_text(encoding="utf-8"))
+        on_block = raw.get("on") or raw.get(True) or {}
+        sched = on_block.get("schedule") or []
+        assert sched, f"missing schedule in {wf.name}"
+        cron = str(sched[0]["cron"])
+        assert cron not in crons, f"duplicate cron {cron} in {wf.name} and {crons[cron]}"
+        crons[cron] = wf.name
+        cfg_rel = str((raw.get("env") or {}).get("CONFIG_REL") or "")
+        assert cfg_rel in cfg_rels, f"unknown CONFIG_REL {cfg_rel} in {wf.name}"
+        wf_configs.add(cfg_rel)
+
+    assert wf_configs == cfg_rels, f"combos missing workflow: {sorted(cfg_rels - wf_configs)}"
+
+    wf_i_txt = (
+        repo_root / ".github" / "workflows" / "paper-combo-i-global-offensive-2.yml"
+    ).read_text(encoding="utf-8")
+    assert "--sync-nav" in wf_i_txt
+    wf_k_txt = (
+        repo_root / ".github" / "workflows" / "paper-combo-k-g55-exfi20-gates25.yml"
+    ).read_text(encoding="utf-8")
+    assert "--sync-macro" in wf_k_txt
+    sh_txt = (repo_root / "tools" / "run_gha_combo_paper.sh").read_text(encoding="utf-8")
+    assert "macro_fx_usdcny.parquet" in sh_txt

@@ -179,10 +179,12 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             }
         )
 
-    # Bond-duration protection: route defensive slot to priced MMF when anchor or long bond breaks MA.
+    # Bond-duration protection: route defensive slot to MMF when anchor/long bond breaks MA.
     if (
-        (gate_anchor_by_trend and anchor_below_ma) or long_bond_gated_out
-    ) and cash_fallback_code in meta_by_code and _has_valid_price(prices, cash_fallback_code):
+        ((gate_anchor_by_trend and anchor_below_ma) or long_bond_gated_out)
+        and cash_fallback_code in meta_by_code
+        and _has_valid_price(prices, cash_fallback_code)
+    ):
         inv_vol[cash_fallback_code] = max(
             inv_vol.get(cash_fallback_code, 0.0),
             (1.0 / vol_floor) ** inv_vol_power,

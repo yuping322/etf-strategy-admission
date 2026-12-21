@@ -1,6 +1,16 @@
 # 当前状态
 
-更新时间：2026-12-20。
+更新时间：2026-12-21。
+
+## 2026-12-21：34 策略 / COMBO A–L 全量例行纸盘闭环与静态检查清零
+
+基于 `origin/main`（`ccd8bbb`，34 个正式策略，含第 34 策略 `etf_anchor_wide_grid`；12 套纸盘组合 `COMBO A–L`）补齐例行自动化闭环、静态检查清零并修复 GHA 数据同步缺口：
+
+- **补齐 COMBO J / K 定时纸盘工作流**：新增 `.github/workflows/paper-combo-j-g70-lowvol-exfi30.yml`（UTC `28 10 * * 1-5`，18:28 CST）与 `.github/workflows/paper-combo-k-g55-exfi20-gates25.yml`（UTC `33 10 * * 1-5`，18:33 CST，启用 `--sync-macro` 自动拉取 `macro_fx_usdcny.parquet`），12 套组合 `COMBO A–L` 全部按 5 分钟严格错峰（`43 9`–`38 10` UTC）运行在独立 state 分支。
+- **GHA 数据同步加固**：
+  1. `paper-combo-i-global-offensive-2.yml` 补充 `--sync-nav` 并将 `timeout-minutes` 提升至 `30`，确保 `global_off_4etf_ma200_v2` 的 8% QDII 裸价溢价硬熔断在 GHA 纸盘中持续生效。
+  2. `scripts/fetch_macro_datasets_akshare.py` 新增 `--fx-only` 模式（跳过 `akshare` 国债/估值接口，仅走零依赖 FRED `DEXCHUS` 备源拉取 `macro_fx_usdcny`）；`tools/run_gha_combo_paper.sh` 在全量宏观拉取失败时先回退至 `--fx-only`，再回退至 `PREV_BUNDLE` 承接（含 `macro_fx_usdcny.parquet`）。
+- **静态检查与注册表同步**：合入 `ruff`/`mypy` 清理（含 `etf_anchor_wide_grid.py` 类型注记修正），`PAPER_RELEASES.md` 与 `README.md` 同步至 34 策略 / `COMBO A–L`；`registry-verify`（34 策略 `PASS`）、`release_integrity.py`、`ruff check .`、`mypy src scripts strategies`、`pytest` 全绿。
 
 ## 2026-12-20：v2.5.2–v2.5.4 三档实盘架构（COMBO G/H/I）、27 策略注册表与全仓边界加固
 

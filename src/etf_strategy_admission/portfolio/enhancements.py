@@ -301,6 +301,7 @@ def compute_meta_strategy_weights(
                 w = w / total
     return w.reindex(strategy_returns.columns).fillna(0.0)
 
+
 def compute_absorption_ratio_zscore(
     returns_df: pd.DataFrame,
     *,
@@ -326,7 +327,9 @@ def compute_absorption_ratio_zscore(
     min_valid_obs = max(10, int(corr_window * 0.7))
     ar_series: list[float] = []
     for i in range(corr_window - 1, len(tail)):
-        sub = tail.iloc[i - corr_window + 1 : i + 1].dropna(axis=1, thresh=min_valid_obs).fillna(0.0)
+        sub = (
+            tail.iloc[i - corr_window + 1 : i + 1].dropna(axis=1, thresh=min_valid_obs).fillna(0.0)
+        )
         if sub.shape[1] < min_assets:
             ar_series.append(float("nan"))
             continue

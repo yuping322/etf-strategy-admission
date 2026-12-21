@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pandas as pd
 
@@ -275,7 +277,7 @@ def generate_simple_epo_intent(request: StrategyRequest) -> IntentBuildResult:
         momentum_scores=mom_scores,
     )
     weights = cap_weights(weights, request.runtime.max_single_etf_weight)
-    rows: list[dict[str, object]] = []
+    rows: list[dict[str, Any]] = []
     for code, weight in sorted(weights.items()):
         if weight <= 1e-6:
             continue
@@ -370,7 +372,7 @@ def get_rank(
     universe: pd.DataFrame,
     lookback: int,
 ) -> tuple[pd.DataFrame, dict[str, pd.Series]]:
-    rows: list[dict[str, object]] = []
+    rows: list[dict[str, Any]] = []
     histories: dict[str, pd.Series] = {}
     for _, meta in universe.iterrows():
         code = str(meta["security_code"])
@@ -472,7 +474,7 @@ def generate_r2_epo_monthly_v2_intent(request: StrategyRequest) -> IntentBuildRe
     top_n = max(2, int(signal.get("top_n", 3)))
     universe = request.data.universe()
     prices = request.data.history(universe["security_code"].astype(str), fields=["close"])
-    rows: list[dict[str, object]] = []
+    rows: list[dict[str, Any]] = []
     for _, meta in universe.iterrows():
         code = str(meta["security_code"])
         sub = prices.loc[prices["security_code"].astype(str).eq(code)]

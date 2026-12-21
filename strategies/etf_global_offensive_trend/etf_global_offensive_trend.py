@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -157,7 +158,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     as_of_ts = pd.Timestamp(request.context.as_of_date)
 
     active_codes: list[str] = []
-    obs_rows: list[dict[str, object]] = []
+    obs_rows: list[dict[str, Any]] = []
     for code in codes:
         if code in {anchor_code, cash_fallback_code}:
             continue
@@ -248,7 +249,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             )
 
     score_map = {str(r["security_code"]): float(r["score_raw"]) for r in obs_rows}
-    target_rows: list[dict[str, object]] = []
+    target_rows: list[dict[str, Any]] = []
     for code, w in sorted(weights.items()):
         if w <= 1e-12:
             continue

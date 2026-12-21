@@ -11,7 +11,10 @@ import yaml
 
 from etf_strategy_admission.daily_paper import load_daily_config, run_daily_paper
 from etf_strategy_admission.data.bundle import write_bundle_manifest
-from etf_strategy_admission.data.fetchers.base import load_instrument_catalog, resolve_universe_symbols
+from etf_strategy_admission.data.fetchers.base import (
+    load_instrument_catalog,
+    resolve_universe_symbols,
+)
 from etf_strategy_admission.data.parquet_provider import ParquetETFProvider
 from etf_strategy_admission.portfolio.aggregator import load_portfolio_policy
 from etf_strategy_admission.runner_support import fixture_registry
@@ -47,7 +50,11 @@ def test_combo_d_config_policy_and_orthogonality_with_combos_a_b_c() -> None:
 
     # Zero strategy overlap with legacy COMBO A/B/C
     legacy_ids: set[str] = set()
-    for legacy_name in ("daily_paper_combo_a.yaml", "daily_paper_combo_b.yaml", "daily_paper_combo_c.yaml"):
+    for legacy_name in (
+        "daily_paper_combo_a.yaml",
+        "daily_paper_combo_b.yaml",
+        "daily_paper_combo_c.yaml",
+    ):
         legacy_cfg = load_daily_config(REPO_ROOT / "config" / legacy_name)
         legacy_ids.update(s.strategy_id for s in legacy_cfg.strategies)
     assert combo_d_ids.isdisjoint(legacy_ids)
@@ -149,13 +156,19 @@ def test_combo_d_end_to_end_daily_paper_run_on_synthetic_pit_bundle(tmp_path: Pa
                 }
             )
     pd.DataFrame(mkt_rows).to_parquet(bundle_dir / "etf_market_daily.parquet", index=False)
-    write_bundle_manifest(bundle_dir, bundle_id="combo_d_e2e_bundle", price_basis="raw_with_adj_factor")
+    write_bundle_manifest(
+        bundle_dir, bundle_id="combo_d_e2e_bundle", price_basis="raw_with_adj_factor"
+    )
 
     # Point state/reports to tmp_path while loading the real COMBO D config & policy
-    raw_cfg = yaml.safe_load((REPO_ROOT / "config" / "daily_paper_combo_d.yaml").read_text(encoding="utf-8"))
+    raw_cfg = yaml.safe_load(
+        (REPO_ROOT / "config" / "daily_paper_combo_d.yaml").read_text(encoding="utf-8")
+    )
     raw_cfg["paths"]["state"] = str(tmp_path / "combo_d_state")
     raw_cfg["paths"]["reports"] = str(tmp_path / "combo_d_reports")
-    raw_cfg["paths"]["universe_memberships"] = str(REPO_ROOT / "config" / "universe_memberships.yaml")
+    raw_cfg["paths"]["universe_memberships"] = str(
+        REPO_ROOT / "config" / "universe_memberships.yaml"
+    )
     raw_cfg["portfolio_policy"] = str(REPO_ROOT / "config" / "portfolio_policy_combo_d.yaml")
     tmp_cfg_path = tmp_path / "daily_paper_combo_d_tmp.yaml"
     tmp_cfg_path.write_text(yaml.safe_dump(raw_cfg, sort_keys=False), encoding="utf-8")

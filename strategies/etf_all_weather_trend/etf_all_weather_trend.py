@@ -42,7 +42,9 @@ def _llt_series(close: pd.Series, d: int) -> pd.Series:
     k1 = 2.0 * (1.0 - alpha)
     k2 = (1.0 - alpha) ** 2
     for i in range(2, n):
-        llt[i] = c0 * vals[i] + c1 * vals[i - 1] - c2 * vals[i - 2] + k1 * llt[i - 1] - k2 * llt[i - 2]
+        llt[i] = (
+            c0 * vals[i] + c1 * vals[i - 1] - c2 * vals[i - 2] + k1 * llt[i - 1] - k2 * llt[i - 2]
+        )
     return pd.Series(llt, index=close.index)
 
 
@@ -146,7 +148,9 @@ def _extract_asset_frame(prices: pd.DataFrame, code: str) -> pd.DataFrame:
     sub = sub.dropna(subset=["close"])
     sub = sub[np.isfinite(sub["close"]) & (sub["close"] > 0.0)]
     if "high" in sub.columns:
-        sub["high"] = sub["high"].where(np.isfinite(sub["high"]) & (sub["high"] > 0.0), sub["close"])
+        sub["high"] = sub["high"].where(
+            np.isfinite(sub["high"]) & (sub["high"] > 0.0), sub["close"]
+        )
     if "low" in sub.columns:
         sub["low"] = sub["low"].where(np.isfinite(sub["low"]) & (sub["low"] > 0.0), sub["close"])
     return sub
@@ -165,7 +169,11 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     ma_short_w = max(2, int(signal.get("ma_short_window", 20)))
     ma_long_w = max(ma_short_w + 1, int(signal.get("ma_long_window", 60)))
     raw_llt = signal.get("llt_periods", [25, 35, 50])
-    llt_periods = tuple(max(3, int(p)) for p in raw_llt) if isinstance(raw_llt, (list, tuple)) else (25, 35, 50)
+    llt_periods = (
+        tuple(max(3, int(p)) for p in raw_llt)
+        if isinstance(raw_llt, (list, tuple))
+        else (25, 35, 50)
+    )
     min_bars = max(vol_long_w + 1, ma_long_w + 1, int(signal.get("min_history_bars", 65)))
     cash_code = str(signal.get("cash_security_code", "")).strip()
 
@@ -201,7 +209,9 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         fetch_codes.append(cash_code)
 
     try:
-        prices = request.data.history(fetch_codes, fields=["open", "high", "low", "close", "amount"])
+        prices = request.data.history(
+            fetch_codes, fields=["open", "high", "low", "close", "amount"]
+        )
     except KeyError:
         prices = request.data.history(fetch_codes, fields=["close"])
 
@@ -271,7 +281,12 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             reason_codes=("INSUFFICIENT_ASSET_HISTORY",),
         )
 
-    max_total = float(request.runtime.risk_budget.get("max_total_exposure", 1.0)) if hasattr(request.runtime, "risk_budget") and isinstance(request.runtime.risk_budget, Mapping) else 1.0
+    max_total = (
+        float(request.runtime.risk_budget.get("max_total_exposure", 1.0))
+        if hasattr(request.runtime, "risk_budget")
+        and isinstance(request.runtime.risk_budget, Mapping)
+        else 1.0
+    )
     tot_budget = sum(budgets.values())
     scale = (max_total / tot_budget) if tot_budget > max_total and tot_budget > 0.0 else 1.0
 
@@ -291,9 +306,7 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     # 3% drift buffer when portfolio state is available and no signal flipped
     p_state = getattr(request, "portfolio_state", None)
     if p_state is not None and getattr(p_state, "positions", None):
-        sig_flipped = any(
-            abs(cur_sigs[c] - prev_sigs[c]) >= sig_change_thr for c in budgets
-        )
+        sig_flipped = any(abs(cur_sigs[c] - prev_sigs[c]) >= sig_change_thr for c in budgets)
         if not sig_flipped and not is_month_start_any and rebal_buffer > 0.0:
             nav = float(getattr(p_state, "nav", 0.0) or 0.0)
             if nav > 0.0:
@@ -301,7 +314,9 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
                 all_check_codes = set(target_weights) | set(p_state.positions)
                 for c in all_check_codes:
                     pos = p_state.positions.get(c)
-                    cur_w = float(getattr(pos, "market_value", 0.0) / nav) if pos is not None else 0.0
+                    cur_w = (
+                        float(getattr(pos, "market_value", 0.0) / nav) if pos is not None else 0.0
+                    )
                     tgt_w = float(target_weights.get(c, 0.0))
                     max_drift = max(max_drift, abs(tgt_w - cur_w))
                 if max_drift < rebal_buffer:

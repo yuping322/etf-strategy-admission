@@ -17,6 +17,7 @@ import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -121,7 +122,7 @@ def combine_strategy_navs(
     weights: dict[str, float],
     *,
     rebalance_freq: str = "M",
-) -> dict[str, object]:
+) -> dict[str, Any]:
     """Combine aligned daily NAV curves with periodic rebalancing and crisis diagnostics."""
     df_nav = pd.DataFrame(nav_map).sort_index().ffill().dropna()
     rets = df_nav.pct_change().dropna()
@@ -177,7 +178,7 @@ def combine_strategy_navs(
     }
 
 
-def _run_single_eval(task: dict[str, object]) -> dict[str, object]:
+def _run_single_eval(task: dict[str, Any]) -> dict[str, Any]:
     from etf_strategy_admission.config import load_config
     from etf_strategy_admission.data.parquet_provider import ParquetETFProvider
     from etf_strategy_admission.runner import evaluate_config

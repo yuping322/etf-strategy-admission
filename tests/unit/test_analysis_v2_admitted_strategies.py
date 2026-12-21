@@ -84,9 +84,7 @@ def _make_request(
 
     data = SimpleNamespace(
         universe=lambda: universe.copy(),
-        history=lambda codes, fields=None: prices[
-            prices["security_code"].isin(list(codes))
-        ].copy(),
+        history=lambda codes, fields=None: prices[prices["security_code"].isin(list(codes))].copy(),
         dataset=_dataset,
     )
     as_of_ts = pd.Timestamp(as_of)
@@ -402,8 +400,9 @@ def test_dampened_rsrs_v2_and_r2_epo_monthly_v2_profiles_execute_cleanly() -> No
 
 
 def test_macro_fx_usdcny_bundle_provider_and_fetcher_failover(tmp_path: Path, monkeypatch) -> None:
-    """macro_fx_usdcny must pass bundle manifest, load via ParquetETFProvider, and fail over to FRED."""
+    """macro_fx_usdcny passes manifest, loads via ParquetETFProvider, and fails over to FRED."""
     import importlib.util
+
     from etf_strategy_admission.data.bundle import (
         OPTIONAL_TABLES,
         verify_bundle_manifest,
@@ -504,12 +503,17 @@ def test_macro_fx_usdcny_bundle_provider_and_fetcher_failover(tmp_path: Path, mo
 def test_combo_j_and_k_configs_and_release_integrity() -> None:
     """COMBO J and COMBO K policies/daily-paper configs must be valid and registered."""
     import importlib.util
+
     import yaml
 
     repo_root = Path(__file__).resolve().parents[2]
     for combo in ("combo_j", "combo_k"):
-        pol = yaml.safe_load((repo_root / "config" / f"portfolio_policy_{combo}.yaml").read_text(encoding="utf-8"))
-        dp = yaml.safe_load((repo_root / "config" / f"daily_paper_{combo}.yaml").read_text(encoding="utf-8"))
+        pol = yaml.safe_load(
+            (repo_root / "config" / f"portfolio_policy_{combo}.yaml").read_text(encoding="utf-8")
+        )
+        dp = yaml.safe_load(
+            (repo_root / "config" / f"daily_paper_{combo}.yaml").read_text(encoding="utf-8")
+        )
         assert pol["schema_version"] == "portfolio_policy/1.0"
         assert dp["schema_version"] == "etf_daily_paper/1.0"
         assert dp["portfolio_policy"] == f"portfolio_policy_{combo}.yaml"

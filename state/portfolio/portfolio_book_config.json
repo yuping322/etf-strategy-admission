@@ -1,0 +1,7 @@
+{
+  "allocation_mode": "static_weight",
+  "breach_policy": "cap_and_park_cash",
+  "portfolio_id": "combo_j_g70_lowvol_exfi30_v1",
+  "portfolio_policy_sha256": "bd1f6b3f942ee3956f9cdd927b0331b6e89623f8200048353b10374967ac4c3e",
+  "schema_version": "portfolio_book_config/3.0"
+}

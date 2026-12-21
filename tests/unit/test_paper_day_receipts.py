@@ -80,3 +80,13 @@ def test_morning_audit_is_read_only() -> None:
     assert wf["permissions"] == {"contents": "read"}
     assert "workflow_dispatch" in triggers
     assert "tools/audit_paper.py" in wf["jobs"]["audit"]["steps"][-1]["run"]
+
+
+def test_paper_actions_use_immutable_revisions() -> None:
+    for path in (Path(__file__).resolve().parents[2] / ".github/workflows").glob("paper-*.yml"):
+        workflow = yaml.safe_load(path.read_text())
+        for job in workflow["jobs"].values():
+            for step in job["steps"]:
+                if "uses" in step:
+                    revision = step["uses"].split("@", 1)[1]
+                    assert len(revision) == 40 and all(c in "0123456789abcdef" for c in revision)

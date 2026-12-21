@@ -33,7 +33,7 @@ env:
 jobs:
   daily-paper-combo-k-g55-exfi20-gates25:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Checkout pinned strategy code (${{ inputs.code_ref || env.CODE_VERSION_TAG }})
         uses: actions/checkout@v4
@@ -72,7 +72,7 @@ jobs:
 
       - name: Install frozen dependencies
         working-directory: app
-        run: uv sync --frozen --no-dev
+        run: uv sync --frozen --no-dev --python 3.12 --extra macro
 
       - name: Run combo-k-g55-exfi20-gates25 daily paper pipeline
         id: paper

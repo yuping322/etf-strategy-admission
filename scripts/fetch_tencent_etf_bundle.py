@@ -138,6 +138,16 @@ def fetch_daily(
     ].drop_duplicates("trade_date").sort_values("trade_date")
 
 
+def selected_nav_codes(universe_config: Path | None) -> set[str] | None:
+    """Scope optional NAV requests to the configured paper universe, or all by default."""
+    name = os.environ.get("ETF_ADMISSION_NAV_UNIVERSE", "").strip()
+    if not name:
+        return None
+    if universe_config is None:
+        raise ValueError("Scoped NAV requires a universe registry")
+    return set(resolve_universe_symbols(universe_config, [name]).tradable_codes)
+
+
 def fetch_nav(
     fund_code: str,
     start: str,
@@ -172,7 +182,7 @@ def fetch_nav(
         last_exc: Exception | None = None
         for attempt in range(3):
             try:
-                with urllib.request.urlopen(request, timeout=30) as response:
+                with urllib.request.urlopen(request, timeout=10) as response:
                     payload = json.load(response)
                 break
             except Exception as exc:
@@ -368,9 +378,12 @@ def write_bundle(
         nav_frames: list[pd.DataFrame] = []
         instruments: list[dict[str, object]] = []
         source_audit: dict[str, dict[str, object]] = {}
+        nav_codes = selected_nav_codes(universe_config)
         for security_code, (symbol, sleeve, tracking_index_id) in target_symbols.items():
             if price_basis == "raw_with_adj_factor":
-                fetched = fetch_dual_basis_daily(failover, security_code, start, end)
+                fetched = fetch_dual_basis_daily(
+                    failover, security_code, start, end, include_ohlc=True
+                )
                 frame = fetched.frame.copy()
                 source_audit[security_code] = {
                     "source_id": fetched.source_id,
@@ -397,7 +410,7 @@ def write_bundle(
                 }
             frame.insert(1, "security_code", security_code)
             market.append(frame)
-            if not skip_nav:
+            if not skip_nav and (nav_codes is None or security_code in nav_codes):
                 try:
                     nav_frames.append(
                         fetch_nav(security_code, start, end, endpoint=endpoints["eastmoney_nav"])

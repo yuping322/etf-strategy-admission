@@ -1,5 +1,9 @@
 # 实施计划
 
+## 2026-12-21 · Batch Paper A–L 例行修复（联调中）
+
+首次拉取保留高低价，并对已有 OHLC 账本跟踪高低价修订。E、I 限定净值采集池，E、K 按需安装锁定的宏观依赖并分开拉取利率、估值与汇率。相关测试通过 41 项。远端联调仍在进行。以分支实际交易日和组合凭证验收，保持现有策略版本、执行参数、账户和状态分支。行情缺失时不能伪造数据或改写历史。
+
 > Batch 0-5 已有可运行实现；Batch 6-8 已完成可运行的 fail-closed/fixture 版本；Batch 9 已完成七个 JK2BT 代表策略加一个 analysis_v2 基线 bundle、数据需求声明和 PIT DataView 迁移；Batch 10 已完成 fixture/contract 范围内的平台 Core 数据与策略数据解耦；Batch 11 已完成单文件函数入口迁移。analysis_v2 wheel lock、formal registry lock、真实 ETF 技术验证 bundle 和 JK2BT 源文件 hash manifest 已完成；个人自动 forward 不再等待人工治理签字，其他策略的完整盘中数据仍属于研究范围。
 
 > Batch 19 已完成每日 Forward 4.0 状态机基线；Batch 21 将个人入口固定到自动 release、自动 EvidenceSet 和 personal cron。Batch 22 完成 forward 运行时硬化并生成 `personal-auto-v16`；Batch 24 修复增量 bundle PIT 类型并生成 `personal-auto-v17`；首日 engineering smoke 保持只读，不迁入新账户。

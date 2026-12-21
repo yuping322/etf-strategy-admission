@@ -258,3 +258,23 @@ def test_missing_core_security_still_blocks_publication(
 
     assert not (tmp_path / "current.txt").exists()
     assert not (tmp_path / "bundles" / "bundle_date=2026-09-03").exists()
+
+
+def test_nav_scope_and_intraday_range_revisions(monkeypatch: pytest.MonkeyPatch) -> None:
+    root = Path(__file__).parents[2]
+    monkeypatch.syspath_prepend(str(root / "scripts"))
+    fetch = importlib.import_module("fetch_tencent_etf_bundle")
+    update = importlib.import_module("update_tencent_etf_bundle")
+    monkeypatch.delenv("ETF_ADMISSION_NAV_UNIVERSE", raising=False)
+    assert fetch.selected_nav_codes(None) is None
+    monkeypatch.setenv("ETF_ADMISSION_NAV_UNIVERSE", "qdii_relative_value_10_pool")
+    codes = fetch.selected_nav_codes(root / "config/universe_memberships.yaml")
+    assert "513500.SH" in codes and "510300.SH" not in codes
+    old = pd.DataFrame([dict(
+        security_code="513500.SH", trade_date=pd.Timestamp("2026-12-17"),
+        open=1., close=1., amount=100., high=1.1, low=.9, known_at="2026-12-17",
+    )])
+    revised = old.assign(high=1.2, known_at="2026-12-18")
+    merged = update._merge_market_rows_preserving_known_at(old, revised)
+    assert merged.iloc[0].high == 1.2
+    assert merged.iloc[0].known_at == "2026-12-18"

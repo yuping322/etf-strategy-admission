@@ -211,6 +211,9 @@ def test_wp1_expand_universe_zero_python_changes_and_failover(
         price_basis="raw_with_adj_factor",
         failover_fetcher=failover,
     )
+    bars = pd.read_parquet(out / "etf_market_daily.parquet")
+    assert (bars["high"] >= bars["close"]).all()
+    assert (bars["low"] <= bars["close"]).all()
     receipt = verify_bundle_manifest(out)
     assert receipt["status"] == "PASS", receipt
     assert receipt["price_basis"] == "raw_with_adj_factor"

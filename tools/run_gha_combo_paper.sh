@@ -264,10 +264,20 @@ fi
 if [ "$SYNC_MACRO" = "1" ]; then
   STAGE="macro_sync"
   echo "[${COMBO_NAME}] Syncing optional macro datasets into ${ACTIVE_BUNDLE}..."
+  macro_timeout=()
+  if command -v timeout >/dev/null; then macro_timeout=(timeout 240); fi
+  macro_args=()
+  case "$COMBO_NAME" in
+    combo_e_macro_qdii_5) macro_args+=(--skip-fx) ;;
+    combo_k_g55_exfi20_gates25) macro_args+=(--fx-only) ;;
+  esac
   macro_ok=0
   for attempt in 1 2 3; do
-    if "$PYTHON_BIN" "$REPO_ROOT/scripts/fetch_macro_datasets_akshare.py" \
-      --output-dir "$ACTIVE_BUNDLE" \
+    if [ "$attempt" -gt 1 ] && [ "$COMBO_NAME" = "combo_k_g55_exfi20_gates25" ]; then
+      macro_args=(--fx-only --fx-source fred)
+    fi
+    if "${macro_timeout[@]}" "$PYTHON_BIN" "$REPO_ROOT/scripts/fetch_macro_datasets_akshare.py" \
+      --output-dir "$ACTIVE_BUNDLE" "${macro_args[@]}" \
       --refresh-manifest; then
       macro_ok=1
       break
@@ -275,11 +285,11 @@ if [ "$SYNC_MACRO" = "1" ]; then
     echo "[${COMBO_NAME}] Macro dataset sync attempt ${attempt} failed; retrying..." >&2
     sleep $((attempt * 10))
   done
-  if [ "$macro_ok" -ne 1 ]; then
+  if [ "$macro_ok" -ne 1 ] && [ "$COMBO_NAME" != "combo_e_macro_qdii_5" ]; then
     echo "[${COMBO_NAME}] Full macro sync failed; attempting --fx-only (FRED DEXCHUS) fallback..." >&2
-    if "$PYTHON_BIN" "$REPO_ROOT/scripts/fetch_macro_datasets_akshare.py" \
+    if "${macro_timeout[@]}" "$PYTHON_BIN" "$REPO_ROOT/scripts/fetch_macro_datasets_akshare.py" \
       --output-dir "$ACTIVE_BUNDLE" \
-      --fx-only \
+      --fx-only --fx-source fred \
       --refresh-manifest; then
       echo "[${COMBO_NAME}] --fx-only USD/CNY sync succeeded."
     else

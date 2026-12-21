@@ -17,6 +17,9 @@ dev = [
   "ruff>=0.6",
   "mypy>=1.8",
 ]
+macro = [
+    "akshare==1.20.40 ; python_full_version >= '3.11.5'",
+]
 
 [project.scripts]
 etf-admission = "etf_strategy_admission.cli:main"

@@ -33,7 +33,7 @@ env:
 jobs:
   daily-paper-combo-e-macro-qdii-5:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Checkout pinned strategy code (${{ inputs.code_ref || env.CODE_VERSION_TAG }})
         uses: actions/checkout@v4
@@ -72,7 +72,7 @@ jobs:
 
       - name: Install frozen dependencies
         working-directory: app
-        run: uv sync --frozen --no-dev
+        run: uv sync --frozen --no-dev --python 3.12 --extra macro
 
       - name: Run combo-e-macro-qdii-5 daily paper pipeline
         id: paper
@@ -83,6 +83,7 @@ jobs:
           ETF_ADMISSION_DINGTALK_SECRET: ${{ secrets.ETF_ADMISSION_DINGTALK_SECRET }}
           ETF_ADMISSION_TELEGRAM_CHAT_ID: ${{ secrets.ETF_ADMISSION_TELEGRAM_CHAT_ID }}
           ETF_ADMISSION_TENCENT_ENDPOINT: ${{ vars.ETF_ADMISSION_TENCENT_ENDPOINT || 'https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get' }}
+          ETF_ADMISSION_NAV_UNIVERSE: qdii_relative_value_10_pool
           INPUT_TARGET_DATE: ${{ inputs.target_date || 'latest_closed' }}
           INPUT_CODE_REF: ${{ inputs.code_ref || env.CODE_VERSION_TAG }}
         run: |

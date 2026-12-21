@@ -38,6 +38,7 @@ from fetch_tencent_etf_bundle import (
     fetch_daily,
     fetch_nav,
     resolve_target_catalog,
+    selected_nav_codes,
 )
 
 from etf_strategy_admission.data.bundle import (
@@ -306,6 +307,7 @@ def update_bundle(
             backfill_start
             or pd.Timestamp(pd.to_datetime(old_market["trade_date"]).min()).date().isoformat()
         )
+        nav_codes = selected_nav_codes(universe_config)
         fetch_start_by_code: dict[str, str] = {}
         for security_code, (symbol, _, _) in target_symbols.items():
             prev_rows = old_market.loc[old_market["security_code"].eq(security_code)].copy()
@@ -334,6 +336,7 @@ def update_bundle(
                         fetch_start,
                         end,
                         prev_close=prev_close,
+                        include_ohlc={"high", "low"}.issubset(old_market.columns),
                         prev_frame=prev_rows if not prev_rows.empty else None,
                     )
                 else:
@@ -368,6 +371,8 @@ def update_bundle(
             frame.insert(1, "security_code", security_code)
             frame["known_at"] = known_at
             market_updates.append(frame)
+            if nav_codes is not None and security_code not in nav_codes:
+                continue
             try:
                 nav_updates.append(
                     fetch_nav(security_code, fetch_start, end, endpoint=endpoints["eastmoney_nav"])
@@ -1053,9 +1058,10 @@ def _merge_market_rows_preserving_known_at(
         previous = old_lookup.loc[matched_index]
         compare_cols = list(MARKET_VALUE_COLUMNS)
         price_only_cols = ["open", "close"]
-        if "adj_factor" in old.columns and "adj_factor" in updates.columns:
-            compare_cols.append("adj_factor")
-            price_only_cols.append("adj_factor")
+        for field in ("adj_factor", "high", "low", "volume"):
+            if field in old.columns and field in updates.columns:
+                compare_cols.append(field)
+                price_only_cols.append(field)
         current = updates.loc[matched, compare_cols].reset_index(drop=True)
         previous_values = previous.loc[:, compare_cols].reset_index(drop=True)
         codes_matched = updates.loc[matched, "security_code"].astype(str).reset_index(drop=True)

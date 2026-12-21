@@ -4,9 +4,11 @@
 
 个人前瞻运行时单独回移交易日历修复，保留原有策略和账本。中断恢复按实际处理交易日标记延迟结算，缺失计划继续使用工程恢复分类。已补齐回归测试，见 [ADR-019](../decisions/ADR-019-forward-recovery-timeliness.md)。
 
-## 2026-12-21 · Batch Paper A–L 例行修复（联调中）
+## 2026-12-21 · Batch Paper A–L 已验收
 
-首次拉取保留高低价，并对已有 OHLC 账本跟踪高低价修订。E、I 限定净值采集池，E、K 按需安装锁定的宏观依赖并分开拉取利率、估值与汇率。相关测试通过 41 项。A–C 动量改用专用配置，12 条工作流已按组合固定版本并加入重复调度与凭证验证。联调发现旧 Action 的 Node 20 兼容提示，已固定支持 Node 24 的 Action 提交，相关回归 57 项通过，1 项受本地环境限制跳过。以分支实际交易日和组合凭证验收，保持现有策略版本、执行参数、账户和状态分支。行情缺失时不能伪造数据或改写历史。
+[组合清单与运行凭证](../operations/PAPER_RELEASES.md)包含 12 套模拟账本、22 个不同策略和 56 项配置。12 月 21 日全部通过，K 按原有上限截断单只标的，其余 11 套处于 READY。12 个独立标签、同日重复触发与[次日巡检](https://github.com/yuping322/etf-strategy-admission/actions/runs/50822120638)已在远端验证。定时执行时间与账本分支不变。
+
+A–C 使用专用动量配置。首次拉取保留高低价，E、I 限定净值采集池，E、K 安装宏观依赖并分开拉取数据。工作流固定到支持 Node 24 的 Action 提交。干净代码副本测试通过 558 项，5 项因环境条件跳过。2027 年交易日历仍为暂定版本。
 
 > Batch 0-5 已有可运行实现；Batch 6-8 已完成可运行的 fail-closed/fixture 版本；Batch 9 已完成七个 JK2BT 代表策略加一个 analysis_v2 基线 bundle、数据需求声明和 PIT DataView 迁移；Batch 10 已完成 fixture/contract 范围内的平台 Core 数据与策略数据解耦；Batch 11 已完成单文件函数入口迁移。analysis_v2 wheel lock、formal registry lock、真实 ETF 技术验证 bundle 和 JK2BT 源文件 hash manifest 已完成；个人自动 forward 不再等待人工治理签字，其他策略的完整盘中数据仍属于研究范围。
 

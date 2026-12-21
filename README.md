@@ -2,6 +2,8 @@
 
 > 当前仓库已包含可运行的 fixture admission core、三十四个独立 ETF 策略 bundle（含 COMBO A–L 全量 12 套例行纸盘组合）、analysis_v2 wheel 锁、真实 ETF 技术验证 bundle、多策略组合账本与个人 paper forward 全自动技术证据链；不提供法律授权判断、券商连接或 production 批准。
 
+[查看 12 套 ETF 模拟盘的调度、独立版本、策略权重与运行凭证](docs/operations/PAPER_RELEASES.md)
+
 ## 1. 项目定位
 
 `etf-strategy-admission` 是 ETF 策略的准入、复评、paper、激活和生命周期管理项目。

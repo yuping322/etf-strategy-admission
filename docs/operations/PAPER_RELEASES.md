@@ -1,48 +1,99 @@
-# Paper 例行发布对照表
+# ETF 组合模拟盘发布清单
 
-例行 GHA 的 **workflow 定义**在默认分支 `main`；**执行代码**固定 checkout `CODE_VERSION_TAG`。
-修 bug 时：从 Actions 名里的 pin tag 检出对应版本（例如 `git checkout v2.1.2-paper-combos`）。
+2026-12-21 核对。GitHub 上按名称区分 12 套独立组合，合计 56 个策略配置，涉及 34 个已注册策略中的 22 个。每套模拟本金 100 万元，采用 `experimental_paper` 和 `engineering` 口径。组合之间会复用策略与标的，不能把 12 套当成相互独立的风险来源。
 
-## 当前 pin：`v2.1.2-paper-combos`
+## 运行清单
 
-| Actions 显示名 | Workflow 文件 | COMBO_NAME | State 分支 | Config | portfolio_id |
-| --- | --- | --- | --- | --- | --- |
-| `paper@v2.1.2-paper-combos / combo-a-core-def` | `paper-combo-a-core-def.yml` | `combo_a_core_def` | `paper-state/combo-a-core-def` | `daily_paper_combo_a.yaml` | `combo_a_core_def_v1` |
-| `paper@v2.1.2-paper-combos / combo-b-balanced-6` | `paper-combo-b-balanced-6.yml` | `combo_b_balanced_6` | `paper-state/combo-b-balanced-6` | `daily_paper_combo_b.yaml` | `combo_b_balanced_6_v1` |
-| `paper@v2.1.2-paper-combos / combo-c-alpha-div` | `paper-combo-c-alpha-div.yml` | `combo_c_alpha_div` | `paper-state/combo-c-alpha-div` | `daily_paper_combo_c.yaml` | `combo_c_alpha_div_v1` |
+北京时间周一至周五错开 5 分钟。表内为计划时间，GitHub 可能排队。组合名称链接到 Actions。A–K 是静态预算，L 列出基础预算。表内比例是策略配置，实际标的仓位还受信号、现金和组合风控影响。
 
-## 命名约定
+| 组合 | 北京时间 | 代码标签与提交 | 策略预算 |
+| --- | --- | --- | --- |
+| [A · 核心防御](https://github.com/yuping322/etf-strategy-admission/actions/workflows/paper-combo-a-core-def.yml) | 17:43 | [`paper-combo-a-core-def-r1`](https://github.com/yuping322/etf-strategy-admission/tree/paper-combo-a-core-def-r1) · [`c9d9d3f`](https://github.com/yuping322/etf-strategy-admission/commit/c9d9d3ff3af390c10d54729455001a2013b98451) | 收益低波动量 40%、固收增强 30%、全天候 ES 30% |
+| [B · 六策略均衡](https://github.com/yuping322/etf-strategy-admission/actions/workflows/paper-combo-b-balanced-6.yml) | 17:48 | [`paper-combo-b-balanced-6-r1`](https://github.com/yuping322/etf-strategy-admission/tree/paper-combo-b-balanced-6-r1) · [`c9d9d3f`](https://github.com/yuping322/etf-strategy-admission/commit/c9d9d3ff3af390c10d54729455001a2013b98451) | 收益低波动量 25%、固收增强 20%、全天候 ES 15%、多资产 MACD 15%、低相关 EPO 10%、恐慌逆向 15% |
+| [C · 双动量分散](https://github.com/yuping322/etf-strategy-admission/actions/workflows/paper-combo-c-alpha-div.yml) | 17:53 | [`paper-combo-c-alpha-div-r1`](https://github.com/yuping322/etf-strategy-admission/tree/paper-combo-c-alpha-div-r1) · [`c9d9d3f`](https://github.com/yuping322/etf-strategy-admission/commit/c9d9d3ff3af390c10d54729455001a2013b98451) | 收益低波动量 30%、R² 动量 20%、固收增强 20%、全天候 ES 15%、恐慌逆向 15% |
+| [D · 多资产趋势与风险配置](https://github.com/yuping322/etf-strategy-admission/actions/workflows/paper-combo-d-nextgen-6.yml) | 17:58 | [`paper-combo-d-nextgen-6-r1`](https://github.com/yuping322/etf-strategy-admission/tree/paper-combo-d-nextgen-6-r1) · [`3e46490`](https://github.com/yuping322/etf-strategy-admission/commit/3e4649049bcdaf5ac34454ccd3aef93663b5fcff) | 全球层次风险平价 25%、趋势风险平价 20%、目标波动时序动量 15%、商品 CTA 15%、唐奇安突破 10%、低波质量 15% |
+| [E · 宏观与跨境溢价](https://github.com/yuping322/etf-strategy-admission/actions/workflows/paper-combo-e-macro-qdii-5.yml) | 18:03 | [`paper-combo-e-macro-qdii-5-r1`](https://github.com/yuping322/etf-strategy-admission/tree/paper-combo-e-macro-qdii-5-r1) · [`3e46490`](https://github.com/yuping322/etf-strategy-admission/commit/3e4649049bcdaf5ac34454ccd3aef93663b5fcff) | 中美利率择时 30%、股权风险溢价风险平价 25%、QDII 溢价控制 20%、全球层次风险平价 15%、商品 CTA 10% |
+| [F · 全天候含固收增强](https://github.com/yuping322/etf-strategy-admission/actions/workflows/paper-combo-f-all-weather-5.yml) | 18:08 | [`paper-combo-f-all-weather-5-r1`](https://github.com/yuping322/etf-strategy-admission/tree/paper-combo-f-all-weather-5-r1) · [`5d8df45`](https://github.com/yuping322/etf-strategy-admission/commit/5d8df45a1153f9963f33458f8e35ae958eeff1f0) | 恐慌逆向 25%、低波质量 20%、多资产 MACD 20%、固收增强 20%、商品 CTA 15% |
+| [G · 全天候含非权益防御](https://github.com/yuping322/etf-strategy-admission/actions/workflows/paper-combo-g-zero-eq-all-weather-4.yml) | 18:13 | [`paper-combo-g-zero-eq-all-weather-4-r1`](https://github.com/yuping322/etf-strategy-admission/tree/paper-combo-g-zero-eq-all-weather-4-r1) · [`5d8df45`](https://github.com/yuping322/etf-strategy-admission/commit/5d8df45a1153f9963f33458f8e35ae958eeff1f0) | 恐慌逆向 25%、低波质量 20%、多资产 MACD 20%、非权益防御平价 35% |
+| [H · 成长全天候](https://github.com/yuping322/etf-strategy-admission/actions/workflows/paper-combo-h-growth-all-weather-3.yml) | 18:18 | [`paper-combo-h-growth-all-weather-3-r1`](https://github.com/yuping322/etf-strategy-admission/tree/paper-combo-h-growth-all-weather-3-r1) · [`3e46490`](https://github.com/yuping322/etf-strategy-admission/commit/3e4649049bcdaf5ac34454ccd3aef93663b5fcff) | 恐慌逆向 35%、唐奇安突破 25%、非权益防御平价 40% |
+| [I · 全球进攻](https://github.com/yuping322/etf-strategy-admission/actions/workflows/paper-combo-i-global-offensive-2.yml) | 18:23 | [`paper-combo-i-global-offensive-2-r1`](https://github.com/yuping322/etf-strategy-admission/tree/paper-combo-i-global-offensive-2-r1) · [`3e46490`](https://github.com/yuping322/etf-strategy-admission/commit/3e4649049bcdaf5ac34454ccd3aef93663b5fcff) | 全球趋势 70%、恐慌逆向 30% |
+| [J · G 配比加低波趋势](https://github.com/yuping322/etf-strategy-admission/actions/workflows/paper-combo-j-g70-lowvol-exfi30.yml) | 18:28 | [`paper-combo-j-g70-lowvol-exfi30-r1`](https://github.com/yuping322/etf-strategy-admission/tree/paper-combo-j-g70-lowvol-exfi30-r1) · [`5d8df45`](https://github.com/yuping322/etf-strategy-admission/commit/5d8df45a1153f9963f33458f8e35ae958eeff1f0) | 恐慌逆向 17.5%、低波质量 14%、多资产 MACD 14%、非权益防御平价 24.5%、剔除防御资产的低波趋势 30% |
+| [K · 多重风控信号](https://github.com/yuping322/etf-strategy-admission/actions/workflows/paper-combo-k-g55-exfi20-gates25.yml) | 18:33 | [`paper-combo-k-g55-exfi20-gates25-r1`](https://github.com/yuping322/etf-strategy-admission/tree/paper-combo-k-g55-exfi20-gates25-r1) · [`3e46490`](https://github.com/yuping322/etf-strategy-admission/commit/3e4649049bcdaf5ac34454ccd3aef93663b5fcff) | 恐慌逆向 13.75%、低波质量 11%、多资产 MACD 11%、非权益防御平价 19.25%、剔除防御资产的低波趋势 20%、双均线开关 12.5%、汇率趋势开关 12.5%（可选） |
+| [L · 动态全天候 Alpha](https://github.com/yuping322/etf-strategy-admission/actions/workflows/paper-combo-l-all-weather-alpha.yml) | 18:38 | [`paper-combo-l-all-weather-alpha-r1`](https://github.com/yuping322/etf-strategy-admission/tree/paper-combo-l-all-weather-alpha-r1) · [`5d8df45`](https://github.com/yuping322/etf-strategy-admission/commit/5d8df45a1153f9963f33458f8e35ae958eeff1f0) | 非权益防御平价 25%、上升趋势低波回撤 25%、全天候 ES 15%、商品 CTA 15%、R² 动量 20% |
 
-- **策略组 ID**（`COMBO_NAME` / state 分支）：稳定，不随 patch tag 改名；与 `portfolio_id` 词干一致。
-- **Actions 显示名 / `CODE_VERSION_TAG`**：带 pin tag；发新 pin 时同步改 workflow `name:`、`env.CODE_VERSION_TAG`、`workflow_dispatch` 默认值。
-- **State 分支**：跨同一策略组的 patch 升级连续复用，不因 tag  bump 新建空账本。
+### 怎样读这些组合
 
-## 发新 pin（例：`v2.1.3-paper-combos`）
+- A、B、C 共用周频动量。A 的该策略预算最高，B 引入低相关和 MACD，C 增加日频 R² 动量。动量内部单只 ETF 上限从 50% 收至 40%，与原有同指数约束一致。三个账户沿用原状态，没有更改排名公式或放宽风控。
+- D、H 的突破策略需要有效的日内高低价。E 的利率、估值和跨境净值分别影响不同策略。I 的全球趋势使用 200 日均线，并有跨境溢价限制。E 与 I 分别拉取 12 只和 6 只基金的净值。
+- F 与 G 前三项相同。G 的 35% 防御策略配置债券、黄金和商品，其他策略仍可持有权益。H 的突破和防御配置与 D、G 有区别。恐慌逆向共出现 8 次，不能按 8 个独立信号计算。
+- J、K 的前四项按 G 的预算比例缩放，但非权益防御使用 v1 配置，G 使用 v2。K 的 12.5% 汇率趋势是唯一标记为可选的策略，巡检时也要看该项是否通过。
+- L 有 60 日逆波动率估权，至少 20 日历史，单策略权重范围 10%–35%。组合另设 20 日波动率估算与 8% 年化目标，防御标的是 511880.SH。波动率目标不代表收益或风险承诺。
+- 组合层单只上限 A–K 为 45%，L 为 55%。超额截断后保留现金。下个交易日开盘模拟执行，100 股一手，最低交易金额 1 万元。计划明细包含需要调整的目标金额，低于起点的调整可能不成交。
 
-1. 在 `main` 合入修复后打 tag。
-2. 更新三个 workflow 的显示名与 `CODE_VERSION_TAG` / `code_ref` 默认值。
-3. 更新本文对照表；不必改 state 分支名。
+## 2026-12-21 远端验收
 
-## 历史 state 分支（已迁移）
+[只读总巡检已通过](https://github.com/yuping322/etf-strategy-admission/actions/runs/50822120638)。12 个组合、56 项策略配置全部通过。下表逐项链接到运行、任务清单、报告清单和组合计划。已结算表示本次处理了上个交易日的计划。首日仅生成计划，模拟净资产仍为初始本金。目标现金比例来自组合配置结果，和账户中尚未成交的现金余额不同。
 
-| 旧分支 | 新分支 |
-| --- | --- |
-| `paper-state/combo-a` | `paper-state/combo-a-core-def` |
-| `paper-state/combo-b` | `paper-state/combo-b-balanced-6` |
-| `paper-state/combo-c` | `paper-state/combo-c-alpha-div` |
+| 运行 | 策略通过 | 计划状态 | 账本 | 模拟净资产（元） | 目标标的数 | 目标现金 | 计划明细行数 |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| [A](https://github.com/yuping322/etf-strategy-admission/actions/runs/50814618502) | [3 / 3](https://github.com/yuping322/etf-strategy-admission/blob/83c65bec30a58aeb2203298bb2262b317555cee6/state/jobs/job_id=daily_paper_2026-12-21_05216b6b5488_c9d9d3ff3af3/manifest.json) | [READY](https://github.com/yuping322/etf-strategy-admission/blob/83c65bec30a58aeb2203298bb2262b317555cee6/reports/date=2026-12-21__job_id=daily_paper_2026-12-21_05216b6b5488_c9d9d3ff3af3/manifest.json) | 已结算 | 1,004,535.32 | 8 | 0.00% | [8](https://github.com/yuping322/etf-strategy-admission/tree/83c65bec30a58aeb2203298bb2262b317555cee6/state/portfolio/strategy_id=combo_a_core_def_v1/trade_date=2026-12-21) |
+| [B](https://github.com/yuping322/etf-strategy-admission/actions/runs/50814618488) | [6 / 6](https://github.com/yuping322/etf-strategy-admission/blob/684fa70970182cabfd262f1c1d27c6b84a44dbf5/state/jobs/job_id=daily_paper_2026-12-21_bd534b60c38f_c9d9d3ff3af3/manifest.json) | [READY](https://github.com/yuping322/etf-strategy-admission/blob/684fa70970182cabfd262f1c1d27c6b84a44dbf5/reports/date=2026-12-21__job_id=daily_paper_2026-12-21_bd534b60c38f_c9d9d3ff3af3/manifest.json) | 已结算 | 1,002,845.76 | 13 | 0.00% | [13](https://github.com/yuping322/etf-strategy-admission/tree/684fa70970182cabfd262f1c1d27c6b84a44dbf5/state/portfolio/strategy_id=combo_b_balanced_6_v1/trade_date=2026-12-21) |
+| [C](https://github.com/yuping322/etf-strategy-admission/actions/runs/50814619711) | [5 / 5](https://github.com/yuping322/etf-strategy-admission/blob/35629b5ebdf5ae6d58f3b804a9562dd4eb872055/state/jobs/job_id=daily_paper_2026-12-21_c9039084d871_c9d9d3ff3af3/manifest.json) | [READY](https://github.com/yuping322/etf-strategy-admission/blob/35629b5ebdf5ae6d58f3b804a9562dd4eb872055/reports/date=2026-12-21__job_id=daily_paper_2026-12-21_c9039084d871_c9d9d3ff3af3/manifest.json) | 已结算 | 1,002,267.89 | 9 | 0.00% | [9](https://github.com/yuping322/etf-strategy-admission/tree/35629b5ebdf5ae6d58f3b804a9562dd4eb872055/state/portfolio/strategy_id=combo_c_alpha_div_v1/trade_date=2026-12-21) |
+| [D](https://github.com/yuping322/etf-strategy-admission/actions/runs/50813375052) | [6 / 6](https://github.com/yuping322/etf-strategy-admission/blob/24d0bd57ce06ed04cea7c52199bcd793c3deec31/state/jobs/job_id=daily_paper_2026-12-21_ef1f5c0fb562_3e4649049bcd/manifest.json) | [READY](https://github.com/yuping322/etf-strategy-admission/blob/24d0bd57ce06ed04cea7c52199bcd793c3deec31/reports/date=2026-12-21/manifest.json) | 首日计划 | 1,000,000.00 | 16 | 8.85% | [16](https://github.com/yuping322/etf-strategy-admission/tree/24d0bd57ce06ed04cea7c52199bcd793c3deec31/state/portfolio/strategy_id=combo_d_nextgen_6_v1/trade_date=2026-12-21) |
+| [E](https://github.com/yuping322/etf-strategy-admission/actions/runs/50813370831) | [5 / 5](https://github.com/yuping322/etf-strategy-admission/blob/09a0cbdf9f169c12fde48ccded84333fba6f7195/state/jobs/job_id=daily_paper_2026-12-21_b58a3835b747_3e4649049bcd/manifest.json) | [READY](https://github.com/yuping322/etf-strategy-admission/blob/09a0cbdf9f169c12fde48ccded84333fba6f7195/reports/date=2026-12-21/manifest.json) | 首日计划 | 1,000,000.00 | 13 | 13.50% | [13](https://github.com/yuping322/etf-strategy-admission/tree/09a0cbdf9f169c12fde48ccded84333fba6f7195/state/portfolio/strategy_id=combo_e_macro_qdii_5_v1/trade_date=2026-12-21) |
+| [F](https://github.com/yuping322/etf-strategy-admission/actions/runs/50812240787) | [5 / 5](https://github.com/yuping322/etf-strategy-admission/blob/178c44f342a712afe3ca27be6efb4e7f95bfb642/state/jobs/job_id=daily_paper_2026-12-21_1f9262552e1f_5d8df45a1153/manifest.json) | [READY](https://github.com/yuping322/etf-strategy-admission/blob/178c44f342a712afe3ca27be6efb4e7f95bfb642/reports/date=2026-12-21/manifest.json) | 已结算 | 998,700.19 | 8 | 5.25% | [8](https://github.com/yuping322/etf-strategy-admission/tree/178c44f342a712afe3ca27be6efb4e7f95bfb642/state/portfolio/strategy_id=combo_f_all_weather_5_v1/trade_date=2026-12-21) |
+| [G](https://github.com/yuping322/etf-strategy-admission/actions/runs/50812238443) | [4 / 4](https://github.com/yuping322/etf-strategy-admission/blob/74a0ca301808ef9e25a488fa16d0e95544553d81/state/jobs/job_id=daily_paper_2026-12-21_e518e037b1b1_5d8df45a1153/manifest.json) | [READY](https://github.com/yuping322/etf-strategy-admission/blob/74a0ca301808ef9e25a488fa16d0e95544553d81/reports/date=2026-12-21/manifest.json) | 已结算 | 998,790.34 | 8 | 0.00% | [8](https://github.com/yuping322/etf-strategy-admission/tree/74a0ca301808ef9e25a488fa16d0e95544553d81/state/portfolio/strategy_id=combo_g_zero_eq_all_weather_4_v1/trade_date=2026-12-21) |
+| [H](https://github.com/yuping322/etf-strategy-admission/actions/runs/50813372941) | [3 / 3](https://github.com/yuping322/etf-strategy-admission/blob/df17a0b36b0f53e702bc64b83110302986684ecd/state/jobs/job_id=daily_paper_2026-12-21_93d5e7fa6efe_3e4649049bcd/manifest.json) | [READY](https://github.com/yuping322/etf-strategy-admission/blob/df17a0b36b0f53e702bc64b83110302986684ecd/reports/date=2026-12-21/manifest.json) | 首日计划 | 1,000,000.00 | 6 | 4.47% | [6](https://github.com/yuping322/etf-strategy-admission/tree/df17a0b36b0f53e702bc64b83110302986684ecd/state/portfolio/strategy_id=combo_h_growth_all_weather_3_v1/trade_date=2026-12-21) |
+| [I](https://github.com/yuping322/etf-strategy-admission/actions/runs/50813373992) | [2 / 2](https://github.com/yuping322/etf-strategy-admission/blob/9b935692fe765e6168f24abd1a072bc86c1ac4b0/state/jobs/job_id=daily_paper_2026-12-21_c8472eb60b72_3e4649049bcd/manifest.json) | [READY](https://github.com/yuping322/etf-strategy-admission/blob/9b935692fe765e6168f24abd1a072bc86c1ac4b0/reports/date=2026-12-21/manifest.json) | 首日计划 | 1,000,000.00 | 2 | 0.00% | [2](https://github.com/yuping322/etf-strategy-admission/tree/9b935692fe765e6168f24abd1a072bc86c1ac4b0/state/portfolio/strategy_id=combo_i_global_offensive_2_v1/trade_date=2026-12-21) |
+| [J](https://github.com/yuping322/etf-strategy-admission/actions/runs/50812237270) | [5 / 5](https://github.com/yuping322/etf-strategy-admission/blob/9c6f668c680ed697175a971fe3cfff415c61fb3c/state/jobs/job_id=daily_paper_2026-12-21_21ac2b643dd7_5d8df45a1153/manifest.json) | [READY](https://github.com/yuping322/etf-strategy-admission/blob/9c6f668c680ed697175a971fe3cfff415c61fb3c/reports/date=2026-12-21/manifest.json) | 首日计划 | 1,000,000.00 | 10 | 0.00% | [10](https://github.com/yuping322/etf-strategy-admission/tree/9c6f668c680ed697175a971fe3cfff415c61fb3c/state/portfolio/strategy_id=combo_j_g70_lowvol_exfi30_v1/trade_date=2026-12-21) |
+| [K](https://github.com/yuping322/etf-strategy-admission/actions/runs/50819814636) | [7 / 7](https://github.com/yuping322/etf-strategy-admission/blob/c9dccfbc0295aa9fbc138bbd1235e23cbf76b797/state/jobs/job_id=daily_paper_2026-12-21_dd4d1ac98522_3e4649049bcd/manifest.json) | [CAPPED](https://github.com/yuping322/etf-strategy-admission/blob/c9dccfbc0295aa9fbc138bbd1235e23cbf76b797/reports/date=2026-12-21/manifest.json) | 首日计划 | 1,000,000.00 | 10 | 9.35% | [10](https://github.com/yuping322/etf-strategy-admission/tree/c9dccfbc0295aa9fbc138bbd1235e23cbf76b797/state/portfolio/strategy_id=combo_k_g55_exfi20_gates25_v1/trade_date=2026-12-21) |
+| [L](https://github.com/yuping322/etf-strategy-admission/actions/runs/50812237817) | [5 / 5](https://github.com/yuping322/etf-strategy-admission/blob/dd68d42a4ea292b009fa0000968f3051001bba5d/state/jobs/job_id=daily_paper_2026-12-21_e150742fdd39_5d8df45a1153/manifest.json) | [READY](https://github.com/yuping322/etf-strategy-admission/blob/dd68d42a4ea292b009fa0000968f3051001bba5d/reports/date=2026-12-21/manifest.json) | 首日计划 | 1,000,000.00 | 11 | 5.25% | [11](https://github.com/yuping322/etf-strategy-admission/tree/dd68d42a4ea292b009fa0000968f3051001bba5d/state/portfolio/strategy_id=combo_l_all_weather_alpha_v1/trade_date=2026-12-21) |
 
-## 扩展与主力纸盘：`main`（COMBO D–L）
+### 当日例外与数据
 
-`COMBO A/B/C` 保持锁定在 `v2.1.2-paper-combos` 不动；`COMBO D–L` 跟踪 `main` 并采用错峰 5 分钟的独立状态分支运行：
+- A、B、C 的原失败记录保留，表中指向同日修复后成功的记录。D 与 E 从 12 月 21 日开始记账，12 月 18 日失败的运行不作为成功记录。
+- E 有 12 只基金的 6,066 行净值、3,186 行收益率和 500 行估值。I 有 6 只基金的 3,034 行净值。K 有 2,909 行汇率。各表最大日期均为 12 月 21 日，信号仍按当时可用的时间筛选。
+- K 首次在行情下载阶段停滞，停止后重跑成功。7 条子策略均通过。511010.SH 合并后占 54.3509%，[组合风控记录](https://github.com/yuping322/etf-strategy-admission/blob/c9dccfbc0295aa9fbc138bbd1235e23cbf76b797/state/portfolio/strategy_id=combo_k_g55_exfi20_gates25_v1/trade_date=2026-12-21/risk_breaches.json)显示已截断至 45%，余量保留为现金。该状态符合现有风控规则。
 
-| 档位 / 定位 | Workflow 文件 | Cron (UTC) | State 分支 | Config | portfolio_id |
-| --- | --- | --- | --- | --- | --- |
-| COMBO D（扩展 6 策略） | `paper-combo-d-nextgen-6.yml` | `58 9 * * 1-5` | `paper-state/combo-d-nextgen-6` | `daily_paper_combo_d.yaml` | `combo_d_nextgen_6_v1` |
-| COMBO E（宏观 QDII 5 策略） | `paper-combo-e-macro-qdii-5.yml` | `3 10 * * 1-5` | `paper-state/combo-e-macro-qdii-5` | `daily_paper_combo_e.yaml` | `combo_e_macro_qdii_5_v1` |
-| COMBO F（全天候 5 策略） | `paper-combo-f-all-weather-5.yml` | `8 10 * * 1-5` | `paper-state/combo-f-all-weather-5` | `daily_paper_combo_f.yaml` | `combo_f_all_weather_5_v1` |
-| **Tier 1 极稳型 COMBO G** | `paper-combo-g-zero-eq-all-weather-4.yml` | `13 10 * * 1-5` | `paper-state/combo-g-zero-eq-all-weather-4` | `daily_paper_combo_g.yaml` | `combo_g_zero_eq_all_weather_4_v1` |
-| **Tier 2 进取平衡型 COMBO H** | `paper-combo-h-growth-all-weather-3.yml` | `18 10 * * 1-5` | `paper-state/combo-h-growth-all-weather-3` | `daily_paper_combo_h.yaml` | `combo_h_growth_all_weather_3_v1` |
-| **Tier 3 全球进攻型 COMBO I** | `paper-combo-i-global-offensive-2.yml` | `23 10 * * 1-5` | `paper-state/combo-i-global-offensive-2` | `daily_paper_combo_i.yaml` | `combo_i_global_offensive_2_v1` |
-| COMBO J（G70+低波趋势 30%） | `paper-combo-j-g70-lowvol-exfi30.yml` | `28 10 * * 1-5` | `paper-state/combo-j-g70-lowvol-exfi30` | `daily_paper_combo_j.yaml` | `combo_j_g70_lowvol_exfi30_v1` |
-| COMBO K（G55+双均线/外汇门控） | `paper-combo-k-g55-exfi20-gates25.yml` | `33 10 * * 1-5` | `paper-state/combo-k-g55-exfi20-gates25` | `daily_paper_combo_k.yaml` | `combo_k_g55_exfi20_gates25_v1` |
-| COMBO L（全天候 Alpha 波动率目标） | `paper-combo-l-all-weather-alpha.yml` | `38 10 * * 1-5` | `paper-state/combo-l-all-weather-alpha` | `daily_paper_combo_l.yaml` | `combo_l_all_weather_alpha_v1` |
+## 子策略与调仓频率
+
+频率按配置字段列示。每个交易日都会检查并处理已有计划，信号、最低持有期和风控还会影响是否下单。
+
+| 策略 | 配置 | 频率 | 标的池 | 使用组合 |
+| --- | --- | --- | --- | --- |
+| 恐慌逆向 · `etf_contrarian_fear_greed` v1 | [`fear_greed_daily_v1`](../../strategies/etf_contrarian_fear_greed/profiles/fear_greed_daily_v1.yaml) | 日 | `fear_greed_2etf_pool` | B, C, F, G, H, I, J, K |
+| 低波质量 · `etf_lowvol_max_quality` v1 | [`lowvol_max_k4_monthly_v1`](../../strategies/etf_lowvol_max_quality/profiles/lowvol_max_k4_monthly_v1.yaml) | 月 | `lowvol_max_quality_pool` | D, F, G, J, K |
+| 多资产 MACD · `etf_multi_sleeve_macd` v1 | [`macd_monthly_v1`](../../strategies/etf_multi_sleeve_macd/profiles/macd_monthly_v1.yaml) | 月 | `multi_sleeve_macd_6etf_pool` | B, F, G, J, K |
+| 全天候 ES · `etf_all_weather_es` v1 | [`es4_monthly_cap60_v1`](../../strategies/etf_all_weather_es/profiles/es4_monthly_cap60_v1.yaml) | 月 | `all_weather_es4_pool` | A, B, C, L |
+| 商品 CTA · `etf_commodity_cta` v1 | [`commodity_cta_5etf_v1`](../../strategies/etf_commodity_cta/profiles/commodity_cta_5etf_v1.yaml) | 周 | `commodity_cta_5etf_pool` | D, E, F, L |
+| 固收增强 · `etf_fixed_income_plus` v1 | [`fixed_income_static_v1`](../../strategies/etf_fixed_income_plus/profiles/fixed_income_static_v1.yaml) | 日 | `fixed_income_plus_4etf_pool` | A, B, C, F |
+| 收益低波动量 · `etf_momentum_return` v2 | [`combo_momentum_cap40_v1`](../../strategies/etf_momentum_return/profiles/combo_momentum_cap40_v1.yaml) | 周 | `analysis_v2_etf_pool` | A, B, C |
+| 全球层次风险平价 · `etf_hrp_global` v1 | [`hrp_global_10etf_v1`](../../strategies/etf_hrp_global/profiles/hrp_global_10etf_v1.yaml) | 月 | `hrp_global_10etf_pool` | D, E |
+| 剔除防御资产的低波趋势 · `etf_lowvol_trend_beta` v1 | [`lowvol_trend_exfi_v1`](../../strategies/etf_lowvol_trend_beta/profiles/lowvol_trend_exfi_v1.yaml) | 月 | `analysis_v2_lowvol_beta_pool` | J, K |
+| R² 动量 · `etf_momentum_r2` v1 | [`core4_wls_v1`](../../strategies/etf_momentum_r2/profiles/core4_wls_v1.yaml) | 日 | `core_4_etf_pool` | C, L |
+| 非权益防御平价 · `etf_zero_eq_defensive_parity` v1 | [`zero_eq_def_5etf_v1`](../../strategies/etf_zero_eq_defensive_parity/profiles/zero_eq_def_5etf_v1.yaml) | 月 | `zero_eq_defensive_pool` | J, K |
+| 唐奇安突破 · `etf_cta_donchian` v1 | [`cta_dual_speed_liquid_v2`](../../strategies/etf_cta_donchian/profiles/cta_dual_speed_liquid_v2.yaml) | 日 | `cta_cross_asset_liquid_11_pool` | H |
+| 唐奇安突破 · `etf_cta_donchian` v1 | [`cta_dual_speed_v1`](../../strategies/etf_cta_donchian/profiles/cta_dual_speed_v1.yaml) | 日 | `cta_cross_asset_12_pool` | D |
+| 双均线开关 · `etf_dual_ma_gated` v1 | [`dual_ma_bond_park_v1`](../../strategies/etf_dual_ma_gated/profiles/dual_ma_bond_park_v1.yaml) | 月 | `analysis_v2_lowvol_beta_pool` | K |
+| 低相关 EPO · `etf_epo_lowcorr` v1 | [`epo_250d_pure`](../../strategies/etf_epo_lowcorr/profiles/epo_250d_pure.yaml) | 月 | `jk2bt_epo_lowcorr_10etf_pool` | B |
+| 股权风险溢价风险平价 · `etf_erp_risk_parity` v1 | [`erp_rp_tilt_monthly_v1`](../../strategies/etf_erp_risk_parity/profiles/erp_rp_tilt_monthly_v1.yaml) | 月 | `macro_rate_erp_pool` | E |
+| 全球趋势 · `etf_global_offensive_trend` v1 | [`global_off_4etf_ma200_v2`](../../strategies/etf_global_offensive_trend/profiles/global_off_4etf_ma200_v2.yaml) | 月 | `global_offensive_4etf_pool` | I |
+| 中美利率择时 · `etf_macro_rate_timing` v1 | [`macro_rate_cn_us10y_v1`](../../strategies/etf_macro_rate_timing/profiles/macro_rate_cn_us10y_v1.yaml) | 月 | `macro_rate_erp_pool` | E |
+| QDII 溢价控制 · `etf_qdii_premium_guard` v1 | [`qdii_prem_guard_v1`](../../strategies/etf_qdii_premium_guard/profiles/qdii_prem_guard_v1.yaml) | 周 | `qdii_relative_value_10_pool` | E |
+| 趋势风险平价 · `etf_trend_risk_parity` v1 | [`trp_7asset_monthly_v1`](../../strategies/etf_trend_risk_parity/profiles/trp_7asset_monthly_v1.yaml) | 月 | `trend_risk_parity_7_pool` | D |
+| 上升趋势低波回撤 · `etf_uptrend_lowvol_pullback` v1 | [`uptrend_lowvol_pullback_biweekly_v1`](../../strategies/etf_uptrend_lowvol_pullback/profiles/uptrend_lowvol_pullback_biweekly_v1.yaml) | 周 | `cross_asset_22etf_pool` | L |
+| 汇率趋势开关 · `etf_usd_trend_gated` v1 | [`usd_trend_gated_v1`](../../strategies/etf_usd_trend_gated/profiles/usd_trend_gated_v1.yaml) | 月 | `analysis_v2_lowvol_beta_pool` | K |
+| 目标波动时序动量 · `etf_vol_target_tsmom` v1 | [`tsmom_vol85_v1`](../../strategies/etf_vol_target_tsmom/profiles/tsmom_vol85_v1.yaml) | 周 | `cta_cross_asset_12_pool` | D |
+| 非权益防御平价 · `etf_zero_eq_defensive_parity` v1 | [`zero_eq_def_5etf_bond_guard_v1`](../../strategies/etf_zero_eq_defensive_parity/profiles/zero_eq_def_5etf_bond_guard_v1.yaml) | 月 | `zero_eq_def_5etf_pool` | L |
+| 非权益防御平价 · `etf_zero_eq_defensive_parity` v1 | [`zero_eq_def_5etf_v2`](../../strategies/etf_zero_eq_defensive_parity/profiles/zero_eq_def_5etf_v2.yaml) | 月 | `zero_eq_defensive_mmf_pool` | G |
+| 非权益防御平价 · `etf_zero_eq_defensive_parity` v1 | [`zero_eq_def_growth_5etf_v2`](../../strategies/etf_zero_eq_defensive_parity/profiles/zero_eq_def_growth_5etf_v2.yaml) | 月 | `zero_eq_defensive_mmf_pool` | H |
+
+已注册但未列入这 12 套的策略包括 `etf_absorption_hrp`、`etf_all_weather_trend`、`etf_anchor_wide_grid`、`etf_bbi_broad`、`etf_industry_rotation`、`etf_macro_curve_fx_erp`、`etf_momentum_classic`、`etf_momentum_rsrs`、`etf_option_vrp_skew_hrp`、`etf_overnight_momentum`、`etf_premium_discount`、`etf_vol_managed_mm`。
+
+## 日常维护
+
+1. 每个工作流文件名为 `paper-<组合名>.yml`，执行标签为 `paper-<组合名>-rN`，账本为 `paper-state/<组合名>`。组合名包括前缀 `combo-`。A、B、C 早期短名分支仅作历史存档。工作流执行上限为 60 分钟，检出、环境准备和报告上传组件均固定到支持 Node.js 24 的提交。
+2. 定时运行使用固定标签并核对完整提交。编排和凭证检查由工作流所在提交提供。手动运行默认同版本，显式指定其他代码会影响同一模拟账本。独立修复从对应标签切出，验证后新增 r2、r3 等标签，先推标签，再更新具体工作流的显示名、默认值、标签和提交。保留原账本分支和旧标签。
+3. 以北京时间 15:05 后最近闭市交易日为准。已有通过的日报时核对任务、报告首页摘要、数据日期和组合计划，避免重复写入。历史失败报告继续保留。同日后续成功报告可能在带 `__job_id=` 的路径下。
+4. [次日巡检](../../.github/workflows/paper-health.yml) 在北京时间周二至周六 09:17 只读核对最新应有的交易日。手动验收可指定日期。缺报、标签不符、必要策略失败或文件不一致会使巡检失败。巡检不会补单或代替停用的定时任务。未配置外部通知时需查看 Actions 或启用 GitHub 通知。
+5. 2027 年的[交易日历](../../config/xshg_calendar_overrides.yaml)标记为暂定，待[上交所公告](https://www.sse.com.cn/disclosure/dealinstruc/closed/list/)核对。变更要同步覆盖固定版本。超出日历覆盖范围时应停止，不能向前填充行情冒充新交易日。

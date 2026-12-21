@@ -1,0 +1,7 @@
+{
+  "allocation_mode": "static_weight",
+  "breach_policy": "cap_and_park_cash",
+  "portfolio_id": "combo_e_macro_qdii_5_v1",
+  "portfolio_policy_sha256": "d44157124629f977b72f3f64cee2360ea3dce44dd989dcbf045e5e2eb7e4ac41",
+  "schema_version": "portfolio_book_config/3.0"
+}

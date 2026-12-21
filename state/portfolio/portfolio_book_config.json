@@ -1,0 +1,7 @@
+{
+  "allocation_mode": "static_weight",
+  "breach_policy": "cap_and_park_cash",
+  "portfolio_id": "combo_k_g55_exfi20_gates25_v1",
+  "portfolio_policy_sha256": "1ee9f2117aaf188baba9be9613407a1981cda490363c14f470b4a4ce23b94722",
+  "schema_version": "portfolio_book_config/3.0"
+}

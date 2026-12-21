@@ -22,7 +22,7 @@ execution:
 strategies:
   - strategy_id: etf_momentum_return
     version: v2
-    profile_id: analysis_v2_v2
+    profile_id: combo_momentum_cap40_v1
     allocation: 0.40
     required: true
     enabled: true

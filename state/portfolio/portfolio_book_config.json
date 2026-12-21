@@ -1,0 +1,7 @@
+{
+  "allocation_mode": "static_weight",
+  "breach_policy": "cap_and_park_cash",
+  "portfolio_id": "combo_h_growth_all_weather_3_v1",
+  "portfolio_policy_sha256": "b23fe23e15cb9deb59a47aef967959679a6c366216279b491ce16a01f254fd7e",
+  "schema_version": "portfolio_book_config/3.0"
+}

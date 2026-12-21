@@ -83,21 +83,35 @@ strategies:
   strategy_module_sha256: b278223fc5ec79316fc647c0b8af6ac411dde109e145934e0069bb7c49413e2c
   card_sha256: 8972c1fd07e9c0d991126c7fbf7d59b1628c071aa3050791308b2cbde7eb6bd2
   profile_sha256:
+    cta_dual_speed_liquid_v2: 03d48a84193659f4c425515cd882412ef88885db0cead3b7f720554deb3511f3
     cta_dual_speed_v1: 7214f6906f927b17fe3154657de74a6023346c30f7eae85afe99f47c4564bed0
     fixture_v1: c937e06f60c623a3af005b58dae47ee00e1a09a6ecf97824eea4b0720e46b3f8
   data_requirements_sha256: 25f47d8acbaab03039359ff310b4ccf51b8a29389406e409dcdde63b38b76865
+- strategy_id: etf_dual_ma_gated
+  version: v1
+  distribution: etf-strategy-dual-ma-gated
+  distribution_version: 0.1.0
+  bundle: strategies/etf_dual_ma_gated
+  strategy_entrypoint: etf_dual_ma_gated:generate_intent
+  strategy_module_sha256: fc1a3678bf60857a8b06bdeab5cf2cd6324ee94fe00ae2d0bbad8c4c456603de
+  card_sha256: 303bad9ecaa499b8772488839f842f983f41c024d03109498cd35f31bb993b35
+  profile_sha256:
+    dual_ma_bond_park_v1: bae8233e058a81974c95ae836fd35f4a7b54ed183ee926598ab9c9058577d0c9
+    fixture_v1: 0869789ba0cd3d7e0e83a5146deb228d07d04d975f535bf096b72e4146be28be
+  data_requirements_sha256: 7a75a94b9e1e180703f2789829736ff6f9ebd6488ea1e18e7341e7efe99ae831
 - strategy_id: etf_epo_lowcorr
   version: v1
   distribution: etf-strategy-epo-lowcorr
   distribution_version: 0.1.0
   bundle: strategies/etf_epo_lowcorr
   strategy_entrypoint: etf_epo_lowcorr:generate_intent
-  strategy_module_sha256: ef2913dda5c61df044b627229f7c70b827f6123ac2bfbafcaa83e1711ffdda08
+  strategy_module_sha256: 8736e053824221d402925dd6fcc5437883ab43e15300b110dbadf14173f476c0
   card_sha256: d9c3b3e4af7353bf973c42c314dedda2c0ab3745d65758874dd59a0fcd472881
   profile_sha256:
     epo_250d_pure: 882756554fc08e529de7d641d5b56ec0024e7456fda86b230c62d48770fad799
     fixture_v1: 4ff27d541b41f4df202bda344e98a670f67083598c1cfe679247678a5f36aa40
     jk2bt_v1: 910321caaf9c0250e7a8f842f8cf785a391275bb448cff2ea798e259d560155a
+    r2_monthly_v2: 417127c3569ba9f3a861e5cf276a6e7d340181b18aed7538ed1a03cdc2f1f45b
   data_requirements_sha256: 4fb87c3fd7050d1006fb8eccb656f2e8fa9e10944fca0858183691a26f8fd7dd
 - strategy_id: etf_erp_risk_parity
   version: v1
@@ -105,7 +119,7 @@ strategies:
   distribution_version: 0.1.0
   bundle: strategies/etf_erp_risk_parity
   strategy_entrypoint: etf_erp_risk_parity:generate_intent
-  strategy_module_sha256: 36f60a8121073261af377da8cd661c3ba4c53978f4d3447f0b4f2cf39a2f060a
+  strategy_module_sha256: 1066fbd27888663ffa5b9c18c58e8da6a81cdd1d24c2d5c59872f48b8c823068
   card_sha256: a735ce90dacfd50da2fa1cb7d006d7bfb121f95fb3ba34b61f87131608acf56a
   profile_sha256:
     erp_rp_tilt_monthly_v1: 4d71e6e709846c13604f4dcd7f0dca0f3f94ce68fe960b8d846a921153774acb
@@ -124,6 +138,19 @@ strategies:
     fixture_v1: a6420248c0dfa79c28a02a9a6766af933ad8c1efafcc19354b2afb6be408a56c
     vol_balance_etf_v1: b653428a6a606a79d00e995a6c9d018f7e43b8d51863a2b34a046079794f937b
   data_requirements_sha256: 58c2c3be459b34f160db0029d03990ffe12549153c134dd921b2946923f94193
+- strategy_id: etf_global_offensive_trend
+  version: v1
+  distribution: etf-strategy-global-offensive-trend
+  distribution_version: 0.1.0
+  bundle: strategies/etf_global_offensive_trend
+  strategy_entrypoint: etf_global_offensive_trend:generate_intent
+  strategy_module_sha256: ea9e23a11a2ef18656d69bb133836620824256406c5a6b91f00a2a87d325cd73
+  card_sha256: 50cbab12d528167b12f29af233f6cb27e8977d548fd0e1393bf535376f3c226b
+  profile_sha256:
+    fixture_v1: 08cb21bbd1111a4263e09d5f6bc54b3748c0927aba4dd29a64a14305c2a9c4c5
+    global_off_4etf_ma200_v1: 784df7fe99c24b2c9af4b2d41f9cbd3cbdf03ee9eeec865c609c886ba2e57a57
+    global_off_4etf_ma200_v2: e743306d918fa7f400b3c6904041f8a79d00d2480e2feac32b33fbb88f74bc7e
+  data_requirements_sha256: 758db1ba63171fbe7642033803a190e8f3f8faf6f75e93ba27dd14848d42b7c0
 - strategy_id: etf_hrp_global
   version: v1
   distribution: etf-strategy-hrp-global
@@ -160,6 +187,31 @@ strategies:
     fixture_v1: 51b608eb2c66e31f990d30e594b2de24b347ce1858f7dbf3faf6feb1d8d33e37
     lowvol_max_k4_monthly_v1: 85c60657425b7cc6d1827301f9e2a823ec629ea472af08ce91f2812c20bd25fb
   data_requirements_sha256: c3d6cbd87584471d14095652a392b7259cae96333c7f1bb1df4760af75c35746
+- strategy_id: etf_lowvol_trend_beta
+  version: v1
+  distribution: etf-strategy-lowvol-trend-beta
+  distribution_version: 0.1.0
+  bundle: strategies/etf_lowvol_trend_beta
+  strategy_entrypoint: etf_lowvol_trend_beta:generate_intent
+  strategy_module_sha256: ca72bcf82a7eb419c5be1028183d90a71d6b045f554b25d217f8e817846a1d8a
+  card_sha256: efb7ef1e6faed28b3fd54a49feef4b096cbb13a3a1857ff027a64d42a6da9953
+  profile_sha256:
+    fixture_v1: 9cdd1eac79874e431112c993eed2457ff727a78bd8e56bd2475fcb8f69acc62b
+    lowvol_trend_exfi_v1: 4915d44e505491c9ddfd3bd022edf50d7fa916a958c6c25fa1ebcd7ac5a71225
+    lowvol_trend_v1: 20b8fd9feece84f810882411ac4c2d87e29196b931aad228439cf4dc00f48bef
+  data_requirements_sha256: 0625b909be2bae87a06d25553519e3b820d25b8af4101279c698af4c178f0999
+- strategy_id: etf_macro_curve_fx_erp
+  version: v1
+  distribution: etf-strategy-macro-curve-fx-erp
+  distribution_version: 0.1.0
+  bundle: strategies/etf_macro_curve_fx_erp
+  strategy_entrypoint: etf_macro_curve_fx_erp:generate_intent
+  strategy_module_sha256: c39125e0b99d1a12841c2f7343b5a402f88dbcee1eb3c6b8787cb015c7c58aff
+  card_sha256: ff710409658b446d61dbe808b817b941698bd4d21c92bd6c606391756b6d544b
+  profile_sha256:
+    fixture_v1: 2cf4e0be3cb90a4a82332b1c45ffa35b487bb570ac364d8528b48da90e4bf6c7
+    macro_curve_fx_erp_monthly_v1: 3fad66ab56377cce93a54a2ea660d0ff69a22ffb645f6a00a093b0357c6283e3
+  data_requirements_sha256: d40bcb9d80fbfa253dd5a7b564cc8227bb39d868a41b3d8af79f67c01de923b1
 - strategy_id: etf_macro_rate_timing
   version: v1
   distribution: etf-strategy-macro-rate-timing
@@ -217,9 +269,10 @@ strategies:
   distribution_version: 0.1.0
   bundle: strategies/etf_momentum_rsrs
   strategy_entrypoint: etf_momentum_rsrs:generate_intent
-  strategy_module_sha256: 9a3e5d58ba9bd4e1dd5f6ddeb940048839bf48a3a0e73e225e511d1f92c10d9c
+  strategy_module_sha256: 2f23f6940869dc6b9aa169ab426d327598320b577c255afdfcf02a05155d2582
   card_sha256: 8e79ec9c6c5a3dc99714a4969b3489477f6500d7e711cf2096092dd8e8d19763
   profile_sha256:
+    dampened_rsrs_v2: b7826e6172aa0b4f073e83114b674bdaa91bbef554dae93d13c60ff5fe1fb4dc
     fixture_v1: b5495f9eaac1aac922e8acbf51306035baf51fc564bf8df4b7b84132f5e95b97
     jk2bt_v1: baeba575b07203507523f70918cf32e91a02b0af3927830b1af6e5136d797f47
   data_requirements_sha256: 82cc5cd11917fd2664b2501242ce70890ce76a1ac11eb01bec06e1f53c453adf
@@ -235,6 +288,18 @@ strategies:
     fixture_v1: 8eee2e0535a5d60e239ac45751ac23301c2e2c228e988143c14db7cbc636c7b2
     macd_monthly_v1: aefdfc5fac8f0fc4d0e081474c5233056eddf328d2f7e16d830085c82a740826
   data_requirements_sha256: bfa37ba2eee3bd283f24208a8fca6273600b706b4d48d325c19a6c8c7725da29
+- strategy_id: etf_option_vrp_skew_hrp
+  version: v1
+  distribution: etf-strategy-option-vrp-skew-hrp
+  distribution_version: 0.1.0
+  bundle: strategies/etf_option_vrp_skew_hrp
+  strategy_entrypoint: etf_option_vrp_skew_hrp:generate_intent
+  strategy_module_sha256: 656536b292fa5f3c26688e147cc596b8b5bcc2720ad812cdc55db59c1a5cac1d
+  card_sha256: 11a02505987d98808c0dd07688b2c08f32f1c71ee1051e69dab9bcc32937793a
+  profile_sha256:
+    fixture_v1: a077afe0579b38be6a3d4d00f7ce1c67e7928372f4ddebffab4c910e5022d867
+    option_vrp_skew_hrp_monthly_v1: 35d865c0ecc66a459368fbb5386ef2281969cbe3b8aa52b374a5fe39227bc6d1
+  data_requirements_sha256: 255e8ea5651c89638b5d9a379320dd507b98d2db0bfe07aecf04fc8b5b6dcd02
 - strategy_id: etf_overnight_momentum
   version: v1
   distribution: etf-strategy-overnight-momentum
@@ -283,6 +348,30 @@ strategies:
     fixture_v1: 16f191fd43366a5cee64a49c7ed84fe2c06d7607899230f8d7b767f79aad4692
     trp_7asset_monthly_v1: b7e6677165364a18e13c9f08e2235e92b7a3c66cd116365727dfb101794dc088
   data_requirements_sha256: 6c4c3cedb402b1c34fcd946a95fa27dc5febeb43325313565c4501ba0d406127
+- strategy_id: etf_uptrend_lowvol_pullback
+  version: v1
+  distribution: etf-uptrend-lowvol-pullback-bundle
+  distribution_version: 0.1.0
+  bundle: strategies/etf_uptrend_lowvol_pullback
+  strategy_entrypoint: etf_uptrend_lowvol_pullback:generate_intent
+  strategy_module_sha256: af5e2bf74a3556eb2733d0543c66fcd8d469a2779f2f36eb22e2a759d9c0e1e0
+  card_sha256: f4598165c16f61a9d514dcd2ab561a2b9ae02bebdb9418448fd80c1fc896eb6e
+  profile_sha256:
+    fixture_v1: 0a772e3f70da60ea63a3cf2cd91b7c9a72d5df49e8bcb304f374a24b25659524
+    uptrend_lowvol_pullback_biweekly_v1: a0605b262dbf091f320109183c03f6ed90ed4b7f7697de23b01564168a991b78
+  data_requirements_sha256: 7a6ca073cfff6307d3a1e205072fb1dcbb177daf1c326dcf26d14f3708121b50
+- strategy_id: etf_usd_trend_gated
+  version: v1
+  distribution: etf-strategy-usd-trend-gated
+  distribution_version: 0.1.0
+  bundle: strategies/etf_usd_trend_gated
+  strategy_entrypoint: etf_usd_trend_gated:generate_intent
+  strategy_module_sha256: 4768eee82d38344541de64254f0cf6b028f32db5cef290e71c88d87c25ed7d0f
+  card_sha256: 0266b0b59974406a373de158a20db0875368573f2d669076557b7dbfd1703ae5
+  profile_sha256:
+    fixture_v1: 78c3a82b17af20b9633b8bc5fb8e8977d94e271c83982d853241f0573074677f
+    usd_trend_gated_v1: 2d018d47b90a343357a574eeb19c4fac8441a1f60ee124ecb2f956567a4641eb
+  data_requirements_sha256: a2ebd60d03a9d2e4c353e36be3a81bfef2428025c64d6feba2861cc016253954
 - strategy_id: etf_vol_managed_mm
   version: v1
   distribution: etf-strategy-vol-managed-mm
@@ -313,9 +402,13 @@ strategies:
   distribution_version: 0.1.0
   bundle: strategies/etf_zero_eq_defensive_parity
   strategy_entrypoint: etf_zero_eq_defensive_parity:generate_intent
-  strategy_module_sha256: 6748d5f6813edbdcdc15cdf925405e02adf4934ba115efc6270bf10274e79bdf
+  strategy_module_sha256: eb397718f56552bad9ee8e0acb34e7128f26ab226e1851fdb7247d9adc93b66f
   card_sha256: ef33a6bc7cadb023d68034c5da27730ccfc2896948e1e7ed31202d2d6c5d6e90
   profile_sha256:
     fixture_v1: 64a65ce1dd9f1830f1f8c88999eab25973244f00b07e4d2a590d59f008bec834
+    zero_eq_def_5etf_bond_guard_v1: b8f0aa8b2475ea1991ec8b8f2d7ffa0dd2b3c72f78a60dd5daf60ff929a4b03b
     zero_eq_def_5etf_v1: 135b19f6fd77bb68056455b16b9f0d3d75913a8af6ab303d91fee0092275a54f
+    zero_eq_def_5etf_v2: 8c0b77fe7a3cc45d5053e6bfc9efce1875de5b1e9285098c5f0a416b11d7c136
+    zero_eq_def_growth_5etf_v1: e343907960582d229ad1234ae0aa11315b924b58c92be161cdb7cf1d50599a32
+    zero_eq_def_growth_5etf_v2: eca089368a9c795221bd329a7890d251e23ac8ecd1ef0bda375c320ab025adee
   data_requirements_sha256: 5f3f9ca32d9db9b03e45a908f073d4ded6866d76ab9d3ff12e9d3b435726765d

@@ -20,4 +20,5 @@ risk_limits:
   max_sector_weight: 0.65
   max_clone_group_weight: 0.50
   min_cash_buffer: 0.00
+  exempt_defensive_from_concentration_caps: true
 breach_policy: cap_and_park_cash

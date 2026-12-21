@@ -51,6 +51,10 @@ PLATFORM_OPTIONAL_DATASETS = {
     "cross_border_calendar": frozenset({"trade_date", "market_open"}),
     "macro_bond_yield": frozenset({"trade_date", "cn_10y", "us_10y"}),
     "index_valuation": frozenset({"trade_date", "pe_ttm"}),
+    "macro_fx_usdcny": frozenset({"trade_date", "usdcny"}),
+    "etf_share_flow": frozenset({"trade_date", "security_code", "fd_share"}),
+    "etf_nav_premium": frozenset({"trade_date", "security_code", "unit_nav", "ann_date"}),
+    "etf_option_iv_surface": frozenset({"trade_date", "underlying_code", "atm_iv", "pcr_oi"}),
 }
 
 

@@ -40,7 +40,7 @@ strategies:
     enabled: true
   - strategy_id: etf_zero_eq_defensive_parity
     version: v1
-    profile_id: zero_eq_def_5etf_v1
+    profile_id: zero_eq_def_5etf_v2
     allocation: 0.35
     required: true
     enabled: true

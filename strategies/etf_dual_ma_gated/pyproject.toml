@@ -1,0 +1,20 @@
+[project]
+name = "etf-strategy-dual-ma-gated"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["etf-strategy-admission"]
+
+[project.entry-points."etf_strategy_admission.intent_builders"]
+etf_dual_ma_gated_v1 = "etf_dual_ma_gated:generate_intent"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["etf_dual_ma_gated.py"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"strategy.yaml" = "etf_strategy_dual_ma_gated/strategy.yaml"
+"data_requirements.yaml" = "etf_strategy_dual_ma_gated/data_requirements.yaml"
+"profiles" = "etf_strategy_dual_ma_gated/profiles"

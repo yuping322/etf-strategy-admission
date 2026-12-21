@@ -1,0 +1,52 @@
+schema_version: etf_daily_paper/1.0
+timezone: Asia/Shanghai
+mode: experimental_paper
+evidence_mode: engineering
+decision_timing_version: post_bundle_known_at/v1
+book_id: combo_j_g70_lowvol_exfi30_paper_v1
+initial_capital: 1000000
+portfolio_policy: portfolio_policy_combo_j.yaml
+paths:
+  state: ../var/forward/combo_j_state
+  reports: ../var/forward/combo_j_reports
+  universe_memberships: universe_memberships.yaml
+execution:
+  scenario_id: paper_next_open_v2
+  commission_rate: 0.0003
+  exchange_fee_rate: 0.0001
+  slippage_bps: 1.0
+  participation_rate: 0.02
+  min_trade_notional: 10000
+  lot_size: 100
+  auto_size_down_for_fees: true
+strategies:
+  - strategy_id: etf_contrarian_fear_greed
+    version: v1
+    profile_id: fear_greed_daily_v1
+    allocation: 0.175
+    required: true
+    enabled: true
+  - strategy_id: etf_lowvol_max_quality
+    version: v1
+    profile_id: lowvol_max_k4_monthly_v1
+    allocation: 0.140
+    required: true
+    enabled: true
+  - strategy_id: etf_multi_sleeve_macd
+    version: v1
+    profile_id: macd_monthly_v1
+    allocation: 0.140
+    required: true
+    enabled: true
+  - strategy_id: etf_zero_eq_defensive_parity
+    version: v1
+    profile_id: zero_eq_def_5etf_v1
+    allocation: 0.245
+    required: true
+    enabled: true
+  - strategy_id: etf_lowvol_trend_beta
+    version: v1
+    profile_id: lowvol_trend_exfi_v1
+    allocation: 0.300
+    required: true
+    enabled: true

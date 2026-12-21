@@ -1,6 +1,6 @@
 # ETF Strategy Admission & 12-Year Stress-Test Ledger
 
-Last updated: `2026-12-17` (verified on `origin/main` `9042d7a` + 50-ETF 12-year clean bundle `2015-01-01..2026-12-14`, 2,902 trading days, 6 bps/side baseline & 20 bps/side stress).
+Last updated: `2026-12-20` (rebased on `origin/main` `1102df7`, 27 formal strategies, v2.5.4 hardened) (verified on `origin/main` `9042d7a` + 50-ETF 12-year clean bundle `2015-01-01..2026-12-14`, 2,902 trading days, 6 bps/side baseline & 20 bps/side stress).
 
 ## 1. Strategy Lifecycle Tiering (22 Formal Strategies)
 
@@ -46,3 +46,28 @@ Composition: `0.25 etf_contrarian_fear_greed` + `0.20 etf_lowvol_max_quality` + 
   - Lockbox OOS (`2022–2026`): CAGR **`+7.30%`** (vs `+6.62%`), Sharpe **`1.61`** (vs `1.36`, **`+0.25`**), MDD **`-4.09%`** (vs `-4.12%`).
 - **Three Historical Crises — All Positive**: `2015–16 Crash +0.9%` (COMBO D `-1.7%`) | `2018 Bear +2.2%` (COMBO D `+0.9%`) | `2022 Stock+Bond Bear +5.0%` (COMBO D `+1.4%`).
 - **1,000-Trial Circular Block Bootstrap (20-day blocks)**: 95%-tail MDD **`-6.16%`** (vs COMBO D `-7.66%`, **150 bps tighter**), 5th-percentile Sharpe **`1.19`** (vs `0.98`, **`+0.21`**).
+
+## 4. Three-Tier Production Architecture (`COMBO G / H / I`) & v2.5.3–v2.5.4 Hardening (2026-12-20)
+
+Repository now hosts **27 formal strategies** (including `etf_global_offensive_trend` added for Tier 3 and `etf_all_weather_trend` v4.1 merged in `1102df7`).
+
+### 4.1 Portfolio-Level PIT Net-Order Baseline (`v2.5.2`, `lot_size=100`, `min_trade_notional=10000`, `participation_rate=0.02`, T+1, 0 breaches)
+
+| Tier | Combo | Composition (v2.5.3 Profiles) | 12Y CAGR / SR / MDD | 5Y OOS (22–26) CAGR / SR / MDD | 2022 Bear | Role |
+| :--- | :--- | :--- | :---: | :---: | :---: | :--- |
+| **Tier 1 极稳型** | **COMBO G** | `0.25 fear_greed` + `0.20 lowvol_max` + `0.20 macd` + `0.35 zero_eq_def_5etf_v2` | `+7.26%` / `1.83` / `-4.00%` | `+8.04%` / `1.78` / `-3.43%` | `+5.00%` | 压舱石 / 现金增强 |
+| **Tier 2 进取平衡型** | **COMBO H** | `0.35 fear_greed` + `0.25 cta_dual_speed_liquid_v2` + `0.40 zero_eq_def_growth_5etf_v2` | `+7.74%`* / `1.45`* / `-5.84%`* | `+9.93%` / `1.61` / `-4.82%` | `+9.36%` | 主力复利增长 |
+| **Tier 3 全球进攻型** | **COMBO I** | `0.70 global_off_4etf_ma200_v2` + `0.30 fear_greed` | `+11.67%` / `1.21` / `-13.71%` | `+13.02%` / `1.27` / `-10.37%` | `+7.47%` | 全球牛市高弹性进攻 |
+
+*\*COMBO H 12Y 列为单策略加权基线；5Y OOS 列为完整组合级净单回测。*
+
+### 4.2 v2.5.3 Empirical Ablation Upgrades (12Y PIT `2015-01-05..2026-12-14`, T+1, 8 bps/side)
+
+1. **Bond-Duration MA120 Protection (`511010.SH -> 511880.SH`)**：`zero_eq_def_5etf_v2` 12Y CAGR `+5.05% -> +5.12%`, SR `1.54 -> 1.66`, MDD `-4.90% -> -3.57%`, 2016–17 债熊 `-2.41% -> +0.16%`；`zero_eq_def_growth_5etf_v2` 12Y `+6.93% -> +7.01%`, SR `1.20 -> 1.23`, 16–17 `-2.49% -> -0.07%`。
+2. **QDII Raw-Price 8% Premium Hard Gate (`global_off_4etf_ma200_v2`)**：核心策略 12Y `+11.77% -> +12.58%`（SR `0.91 -> 0.98`），5Y OOS **`+13.10% -> +15.05%`**（SR `1.02 -> 1.21`，MDD `-13.45% -> -12.24%`），25–26 `+5.83% -> +10.93%`。
+3. **High-Liquidity CTA Pool (`cta_dual_speed_liquid_v2`)**：剔除 `510170.SH`（ADV60 仅 970 万）后全池 ADV60 ≥ 8,880 万，容量提升 ~8x，5Y OOS `+7.53% -> +7.71%`, SR `0.89 -> 0.96`, MDD `-7.14% -> -6.10%`。
+
+### 4.3 Pre-Framework Research vs. In-Framework Admission Boundary
+
+- **框架前（研究端）**：经济逻辑、样本外/跨周期鲁棒性、参数高原、成本压力、相关性与组合边际贡献。
+- **框架内（准入与执行端）**：PIT 零前视门禁、双轨复权与分红拆股会计守恒、手数/最小成交额/ADV 执行仿真、组合级风控上限、锁文件与不可变 manifest 校验、以及 **20 / 60 / 120 有效交易日前瞻纸盘（Forward Paper）**（当前 60 日正式前瞻样本尚在积累期）。

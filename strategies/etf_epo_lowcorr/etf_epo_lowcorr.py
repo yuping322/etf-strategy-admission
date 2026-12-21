@@ -18,6 +18,8 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         return generate_simple_epo_intent(request)
     if signal.get("implementation") == "jk2bt_epo_v1":
         return generate_jk2bt_intent(request)
+    if signal.get("implementation") == "r2_epo_monthly_v2":
+        return generate_r2_epo_monthly_v2_intent(request)
     lookback = int(signal.get("lookback_days", 60))
     top_n = max(2, int(signal.get("top_n", 4)))
     universe = request.data.universe()
@@ -439,3 +441,108 @@ def cap_weights(weights: dict[str, float], max_weight: float | None) -> dict[str
                 clean[key] += excess * clean[key] / base
     total = sum(clean.values())
     return {key: value / total for key, value in clean.items()}
+
+
+def _r2_annualized_momentum(closes: np.ndarray) -> float | None:
+    """Compute annualized log-linear return * R^2 (Strat02 momentum_score)."""
+    n = len(closes)
+    if n < 5 or not np.all(np.isfinite(closes)) or np.any(closes <= 0.0):
+        return None
+    y = np.log(closes)
+    x = np.arange(n, dtype=float)
+    x_dm = x - x.mean()
+    y_dm = y - y.mean()
+    x_ss = float(np.dot(x_dm, x_dm))
+    y_ss = float(np.dot(y_dm, y_dm))
+    if x_ss <= 1e-15 or y_ss <= 1e-15:
+        return 0.0
+    cov = float(np.dot(x_dm, y_dm))
+    slope = cov / x_ss
+    r2 = float(max(0.0, min(1.0, (cov * cov) / (x_ss * y_ss))))
+    ann_ret = float(np.expm1(np.clip(slope * 250.0, -20.0, 20.0)))
+    score = ann_ret * r2
+    return float(score) if np.isfinite(score) else None
+
+
+def generate_r2_epo_monthly_v2_intent(request: StrategyRequest) -> IntentBuildResult:
+    """R^2-weighted momentum top-N + hardened pinv anchored EPO monthly allocation."""
+    signal = request.runtime.signal_config
+    lookback = max(5, int(signal.get("lookback_days", 25)))
+    cov_window = max(20, int(signal.get("covariance_window", 120)))
+    top_n = max(2, int(signal.get("top_n", 3)))
+    universe = request.data.universe()
+    prices = request.data.history(universe["security_code"].astype(str), fields=["close"])
+    rows: list[dict[str, object]] = []
+    for _, meta in universe.iterrows():
+        code = str(meta["security_code"])
+        sub = prices.loc[prices["security_code"].astype(str).eq(code)]
+        if "trade_date" in sub.columns:
+            sub = sub.sort_values("trade_date", kind="mergesort")
+        closes = pd.to_numeric(sub["close"], errors="coerce").dropna().astype(float)
+        if len(closes) < lookback:
+            continue
+        score = _r2_annualized_momentum(closes.tail(lookback).to_numpy(dtype=float))
+        if score is None:
+            continue
+        rows.append(
+            {
+                "security_code": code,
+                "sleeve": str(meta["sleeve"]),
+                "tracking_index_id": str(meta["tracking_index_id"]),
+                "clone_group_id": str(meta["clone_group_id"]),
+                "score_raw": score,
+            }
+        )
+    candidates = pd.DataFrame(rows)
+    if len(candidates) < 2:
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=candidates,
+            status="NO_SIGNAL",
+            reason_codes=("INSUFFICIENT_CANDIDATES",),
+        )
+    ranked = (
+        candidates.loc[candidates["score_raw"] > 0.0]
+        .sort_values(["score_raw", "security_code"], ascending=[False, True])
+        .head(top_n)
+        .copy()
+    )
+    if len(ranked) < 2:
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=candidates,
+            status="NO_SIGNAL",
+            reason_codes=("INSUFFICIENT_POSITIVE_MOMENTUM",),
+        )
+    codes = ranked["security_code"].astype(str).tolist()
+    close_piv = prices.loc[prices["security_code"].astype(str).isin(codes)].pivot_table(
+        index="trade_date", columns="security_code", values="close", aggfunc="last"
+    )
+    returns = close_piv.sort_index().tail(cov_window).pct_change(fill_method=None).dropna()
+    if len(returns) < 2 or returns.shape[1] < 2:
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            observations=candidates,
+            status="NO_SIGNAL",
+            reason_codes=("EPO_COVARIANCE_HISTORY_INSUFFICIENT",),
+        )
+    weights = epo_anchored_weights(
+        returns,
+        lambda_=float(signal.get("epo_lambda", 10.0)),
+        anchor_weight=float(signal.get("epo_anchor_weight", 0.6)),
+    )
+    weights = cap_weights(weights, request.runtime.max_single_etf_weight)
+    ranked["target_weight"] = ranked["security_code"].map(weights).fillna(0.0)
+    ranked = ranked.loc[ranked["target_weight"] > 0.0].copy()
+    total_w = float(ranked["target_weight"].sum()) if not ranked.empty else 0.0
+    cash_w = max(0.0, 1.0 - total_w) if total_w < 1.0 - 1e-9 else None
+    return make_target_portfolio(
+        request,
+        ranked,
+        observations=candidates,
+        rebalance_reason="r2_epo_monthly_v2",
+        cash_target_weight=cash_w,
+    )

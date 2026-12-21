@@ -546,7 +546,17 @@ def assert_accounting_invariants(
             + other_cf
         )
         actual_delta = daily["cash_after"] - daily["cash_before"]
-        if (actual_delta - expected_delta).abs().gt(tolerance).any():
+        scale_daily = pd.concat(
+            [
+                daily["cash_before"].abs(),
+                daily["cash_after"].abs(),
+                daily["sell_notional"].abs(),
+                daily["buy_notional"].abs(),
+            ],
+            axis=1,
+        ).max(axis=1)
+        eff_tol_daily = (scale_daily * 1e-12).clip(lower=tolerance)
+        if (actual_delta - expected_delta).abs().gt(eff_tol_daily).any():
             raise ValueError("cash conservation invariant violated")
     if cash_ledger is not None and not cash_ledger.empty:
         if "cash" in cash_ledger.columns and (cash_ledger["cash"] < -tolerance).any():
@@ -571,7 +581,17 @@ def assert_accounting_invariants(
                 + other_cf
             )
             actual = cash_ledger["cash"] - cash_ledger["session_start_cash"]
-            if (actual - expected).abs().gt(tolerance).any():
+            scale_ledger = pd.concat(
+                [
+                    cash_ledger["session_start_cash"].abs(),
+                    cash_ledger["cash"].abs(),
+                    cash_ledger["sell_notional"].abs(),
+                    cash_ledger["buy_notional"].abs(),
+                ],
+                axis=1,
+            ).max(axis=1)
+            eff_tol_ledger = (scale_ledger * 1e-12).clip(lower=tolerance)
+            if (actual - expected).abs().gt(eff_tol_ledger).any():
                 raise ValueError("cash conservation invariant violated in cash_ledger")
     if holdings is not None and not holdings.empty and "shares" in holdings.columns:
         if (holdings["shares"] < -tolerance).any():

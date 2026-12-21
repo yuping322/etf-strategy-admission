@@ -69,6 +69,10 @@ MARKET_VALUE_COLUMNS = ("open", "close", "amount")
 CARRY_FORWARD_OPTIONAL_TABLES = (
     "macro_bond_yield",
     "index_valuation",
+    "macro_fx_usdcny",
+    "etf_share_flow",
+    "etf_nav_premium",
+    "etf_option_iv_surface",
     "underlying_calendar",
     "cross_border_calendar",
     "industry_membership",

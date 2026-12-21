@@ -65,13 +65,20 @@ class ParquetETFProvider:
             "corporate_actions": "corporate_actions",
             "macro_bond_yield": "macro_bond_yield",
             "index_valuation": "index_valuation",
+            "macro_fx_usdcny": "macro_fx_usdcny",
+            "etf_share_flow": "etf_share_flow",
+            "etf_nav_premium": "etf_nav_premium",
+            "etf_option_iv_surface": "etf_option_iv_surface",
         }
         stem = paths.get(logical_name)
         if stem is None:
             return None
         path = self.root / stem
         if not _exists(path):
-            return None
+            if logical_name == "etf_nav_iopv" and _exists(self.root / "etf_nav_iopv"):
+                path = self.root / "etf_nav_iopv"
+            else:
+                return None
         frame = _read_table(path)
         if logical_name == "corporate_actions" and self.price_basis == "qfq_legacy":
             if not frame.empty:

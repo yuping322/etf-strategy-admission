@@ -729,6 +729,7 @@ def _run_daily_paper_locked(
             state_root=state_root,
             bundle_hash=bundle_hash,
             registry_hash=registry_hash,
+            price_basis=str(getattr(provider, "price_basis", "qfq_legacy") or "qfq_legacy"),
         )
     manifest: dict[str, Any] = {
         "schema_version": "daily_paper_job/1.0",
@@ -898,9 +899,7 @@ def _run_one(
     if allocation.strategy_id in {"etf_momentum_rsrs", "etf_bbi_broad", "etf_industry_rotation"}:
         required.add("etf_market_intraday")
     t_minus_1_datasets = {
-        spec.logical_name
-        for spec in _catalog_specs()
-        if spec.known_at_rule == "T_minus_1_close"
+        spec.logical_name for spec in _catalog_specs() if spec.known_at_rule == "T_minus_1_close"
     }
     prior_sessions = calendar[calendar < as_of]
     t_minus_1_floor = (
@@ -987,6 +986,16 @@ def _run_one(
     prices["trade_date"] = pd.to_datetime(prices["trade_date"])
     settlement: dict[str, Any] = {}
     if state.last_plan_date:
+        from .runner import synthesize_missing_corporate_actions_from_adj_factor
+
+        resolved_basis = str(getattr(provider, "price_basis", "qfq_legacy") or "qfq_legacy")
+        effective_ca = (
+            synthesize_missing_corporate_actions_from_adj_factor(
+                prices, frames.get("corporate_actions"), price_basis=resolved_basis
+            )
+            if resolved_basis == "raw_with_adj_factor"
+            else frames.get("corporate_actions")
+        )
         settlement = _settle_pending_and_recover_gaps(
             config,
             allocation,
@@ -996,7 +1005,7 @@ def _run_one(
             instruments=instruments,
             calendar=calendar,
             as_of=as_of,
-            corporate_actions=frames.get("corporate_actions"),
+            corporate_actions=effective_ca,
         )
         state = load_forward_state(book_root, allocation.strategy_id, config.initial_capital)
 
@@ -1802,6 +1811,10 @@ def _catalog_specs() -> tuple[DatasetSpec, ...]:
     t_minus_1_names = (
         "macro_bond_yield",
         "index_valuation",
+        "macro_fx_usdcny",
+        "etf_share_flow",
+        "etf_nav_premium",
+        "etf_option_iv_surface",
     )
     return tuple(
         [DatasetSpec(name, f"{name}/1.0", "T_close", optional=True) for name in t_close_names]
@@ -1932,6 +1945,7 @@ def _run_portfolio_layer(
     state_root: Path,
     bundle_hash: str,
     registry_hash: str,
+    price_basis: str = "qfq_legacy",
 ) -> dict[str, Any]:
     """Aggregate strategy intents via PortfolioAllocator and maintain net portfolio book (WP3)."""
     policy = load_portfolio_policy(policy_path)
@@ -1977,6 +1991,15 @@ def _run_portfolio_layer(
     )
     settlement: dict[str, Any] = {}
     if state.last_plan_date:
+        from .runner import synthesize_missing_corporate_actions_from_adj_factor
+
+        effective_pf_ca = (
+            synthesize_missing_corporate_actions_from_adj_factor(
+                prices, frames.get("corporate_actions"), price_basis=price_basis
+            )
+            if price_basis == "raw_with_adj_factor"
+            else frames.get("corporate_actions")
+        )
         settlement = _settle_pending_and_recover_gaps(
             config,
             portfolio_alloc,
@@ -1986,7 +2009,7 @@ def _run_portfolio_layer(
             instruments=instruments,
             calendar=calendar,
             as_of=as_of,
-            corporate_actions=frames.get("corporate_actions"),
+            corporate_actions=effective_pf_ca,
         )
         state = load_forward_state(portfolio_book_root, portfolio_id, config.initial_capital)
 
@@ -2082,10 +2105,7 @@ def _run_portfolio_layer(
                 td_series = pd.to_datetime(port_pnl["trade_date"], errors="coerce")
                 nav_series = pd.to_numeric(port_pnl["nav"], errors="coerce")
                 pit_mask = (
-                    td_series.notna()
-                    & td_series.lt(as_of)
-                    & nav_series.notna()
-                    & nav_series.gt(0)
+                    td_series.notna() & td_series.lt(as_of) & nav_series.notna() & nav_series.gt(0)
                 )
                 pit_df = (
                     pd.DataFrame({"trade_date": td_series[pit_mask], "nav": nav_series[pit_mask]})

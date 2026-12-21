@@ -133,3 +133,48 @@ datasets:
   - index_code
   - pe_ttm
   - known_at
+- logical_name: macro_fx_usdcny
+  schema_version: macro_fx_usdcny/1.0
+  known_at_rule: T_minus_1_close
+  producer: fred_dexchus_or_cfets_usdcny
+  uri: macro_fx_usdcny.parquet
+  optional: true
+  required_columns:
+  - trade_date
+  - usdcny
+  - known_at
+- logical_name: etf_share_flow
+  schema_version: etf_share_flow/1.0
+  known_at_rule: T_minus_1_close
+  producer: tushare_fund_share
+  uri: etf_share_flow.parquet
+  optional: true
+  required_columns:
+  - trade_date
+  - security_code
+  - fd_share
+  - known_at
+- logical_name: etf_nav_premium
+  schema_version: etf_nav_premium/1.0
+  known_at_rule: T_minus_1_close
+  producer: tushare_fund_nav
+  uri: etf_nav_premium.parquet
+  optional: true
+  required_columns:
+  - trade_date
+  - security_code
+  - unit_nav
+  - ann_date
+  - known_at
+- logical_name: etf_option_iv_surface
+  schema_version: etf_option_iv_surface/1.0
+  known_at_rule: T_minus_1_close
+  producer: tushare_opt_daily
+  uri: etf_option_iv_surface.parquet
+  optional: true
+  required_columns:
+  - trade_date
+  - underlying_code
+  - atm_iv
+  - pcr_oi
+  - known_at

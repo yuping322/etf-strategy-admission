@@ -1,6 +1,22 @@
 # 当前状态
 
-更新时间：2026-12-17。
+更新时间：2026-12-20。
+
+## 2026-12-20：v2.5.2–v2.5.4 三档实盘架构（COMBO G/H/I）、27 策略注册表与全仓边界加固
+
+基于 `origin/main`（`1102df7`，含 `etf_all_weather_trend`）完成三档 ETF 组合架构落地、三项实证盲区升级、以及四项核心/策略边界缺陷彻底修复（**零修改** `COMBO A/B/C` 与既有 `v1` 池/配置）：
+
+- **三档生产组合架构（COMBO G / H / I）**：
+  - **第一档·极稳型 `COMBO G`**（`combo_g_zero_eq_all_weather_4_v1`，cron `13 10 * * 1-5`）：12Y PIT `+7.26%` / SR `1.83` / MDD `-4.00%` | 5Y OOS `+8.04%` / SR `1.78` / MDD `-3.43%`；`v2.5.3` 接入 `zero_eq_def_5etf_v2`（MA120 债熊货币基金保护，16–17 债熊由 `-2.41%` 翻正至 `+0.16%`，12Y MDD 由 `-4.90%` 压至 `-3.57%`）。
+  - **第二档·进取平衡型 `COMBO H`**（`combo_h_growth_all_weather_3_v1`，cron `18 10 * * 1-5`）：5Y OOS PIT `+9.93%` / SR `1.61` / MDD `-4.82%`（2022 `+9.36%`）；`v2.5.3` 接入 `zero_eq_def_growth_5etf_v2` + `cta_dual_speed_liquid_v2`（剔除低流动性 `510170.SH`，单账户容量提升 ~8x 至 1,600 万+，CTA 5Y SR `0.89 -> 0.96`，MDD `-7.14% -> -6.10%`）。
+  - **第三档·全球进攻型 `COMBO I`**（`combo_i_global_offensive_2_v1`，cron `23 10 * * 1-5`）：新增第 27 个正式策略 `etf_global_offensive_trend`（70% 核）+ `etf_contrarian_fear_greed`（30% 卫星）；基线 12Y PIT `+11.67%` / MDD `-13.71%`、5Y OOS `+13.02%` / MDD `-10.37%`；`v2.5.3` 启用 `global_off_4etf_ma200_v2`（裸价 8% QDII 溢价硬熔断 + MA120 债熊保护），核心策略 5Y CAGR 由 `+13.10%` 跃升至 **`+15.05%`**（SR `1.02 -> 1.21`，MDD `-13.45% -> -12.24%`，25–26 年化由 `+5.83%` 升至 `+10.93%`）。
+- **核心引擎与策略边界 Bug 彻底修复**：
+  1. `accounting/target_weight.py`：现金守恒不变量改为按交易规模 `max(scale) * 1e-12` 的 float64 ULP 自适应容差，消除 `etf_momentum_r2` 12 年 PIT 假报错。
+  2. `runner.py` / `portfolio/backtest.py` / `daily_paper.py`：接入 `synthesize_missing_corporate_actions_from_adj_factor` 修复缺失分红/拆股表导致的假暴跌（如 `513100.SH` 5:1 拆股），并在 `v2.5.4` 严格绑定 `price_basis == "raw_with_adj_factor"` 门禁，杜绝 `qfq_legacy` 下复权双算。
+  3. `portfolio/aggregator.py`：新增 `exempt_defensive_from_concentration_caps`（默认 `False` 向后兼容，COMBO F/G/H/I 显式开启），避免风险关闭时国债/货基防御仓触发集中度误砍。
+  4. `etf_zero_eq_defensive_parity.py`：修复 `inv_vol_power` 配置未生效缺陷；新增 MA120 债熊切换 `511880.SH` 保护，并在 `v2.5.4` 拦截缺省 `asset_codes` 时货基误混入常规权重。
+  5. `etf_global_offensive_trend.py`：修复 QDII 溢价计算误用 `hfq` 价（5x 放大）的问题，强制 `price_mode="raw"`；`v2.5.4` 进一步加固 `_coerce_bool`（防 `NaN`/`"false"` 误判）、tz-aware/naive 归一化与未来日期拒绝，以及缺失裸价时不回退 `hfq`。
+- **注册表与全量门禁**：`dependency/strategy_registry.lock.yaml` 刷新至 **27** 个正式策略（`registry-verify` PASS），`COMBO D..I` 端到端 `daily-paper-run`、`ruff`、`mypy`、`pytest` 与 `git apply --check` 全绿。
 
 ## 2026-12-17：Paper 例行命名对齐 pin tag + 分支清理
 

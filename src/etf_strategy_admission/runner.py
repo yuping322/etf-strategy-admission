@@ -835,7 +835,19 @@ def _run_strategy_scenario(
             )
         else:
             prepared_frames[_name] = _PreparedFrame(kind="static", frame=_cur)
-    ca_frame_orig = data_frames.get("corporate_actions")
+    resolved_price_basis = str(getattr(provider, "price_basis", "qfq_legacy") or "qfq_legacy")
+    ca_frame_orig = (
+        _synthesize_missing_corporate_actions_from_adj_factor(
+            data_frames.get("etf_market_daily"),
+            data_frames.get("corporate_actions"),
+            price_basis=resolved_price_basis,
+        )
+        if resolved_price_basis == "raw_with_adj_factor"
+        else data_frames.get("corporate_actions")
+    )
+    if ca_frame_orig is not None:
+        data_frames = dict(data_frames)
+        data_frames["corporate_actions"] = ca_frame_orig
     ca_by_ex_date: dict[pd.Timestamp, pd.DataFrame] = {}
     if ca_frame_orig is not None and not ca_frame_orig.empty and "ex_date" in ca_frame_orig.columns:
         _ca_ex_norm = pd.to_datetime(ca_frame_orig["ex_date"], errors="coerce").dt.normalize()
@@ -1676,6 +1688,107 @@ def _context(
         mode=config.mode,
         data_snapshot_id=snapshot_id,
     )
+
+
+def _synthesize_missing_corporate_actions_from_adj_factor(
+    prices: pd.DataFrame | None,
+    existing_ca: pd.DataFrame | None,
+    *,
+    price_basis: str | None = None,
+) -> pd.DataFrame | None:
+    """Synthesize missing split/dividend corporate actions from adj_factor jumps.
+
+    Only runs when ``price_basis`` is ``None`` (direct callers) or ``raw_with_adj_factor``
+    (never on ``qfq_legacy``), and only fills (security_code, ex_date) pairs absent from
+    existing_ca so explicit corporate_actions.parquet entries are never double-counted.
+    """
+    if price_basis is not None and str(price_basis).strip().lower() != "raw_with_adj_factor":
+        return existing_ca
+    if prices is None or prices.empty or "adj_factor" not in prices.columns:
+        return existing_ca
+    if not {"security_code", "trade_date", "close"}.issubset(prices.columns):
+        return existing_ca
+    existing_keys: set[tuple[str, pd.Timestamp]] = set()
+    if existing_ca is not None and not existing_ca.empty and "ex_date" in existing_ca.columns:
+        code_col = "security_code" if "security_code" in existing_ca.columns else "code"
+        if code_col in existing_ca.columns:
+            ex_norm = pd.to_datetime(existing_ca["ex_date"], errors="coerce").dt.normalize()
+            for c, d in zip(existing_ca[code_col].astype(str), ex_norm, strict=False):
+                if pd.notna(d):
+                    existing_keys.add((c, pd.Timestamp(d)))
+
+    work = prices[["security_code", "trade_date", "close", "adj_factor"]].copy()
+    work["trade_date"] = pd.to_datetime(work["trade_date"], errors="coerce").dt.normalize()
+    work["close"] = pd.to_numeric(work["close"], errors="coerce")
+    work["adj_factor"] = pd.to_numeric(work["adj_factor"], errors="coerce")
+    work = work.dropna(subset=["security_code", "trade_date", "close", "adj_factor"])
+    work = work.sort_values(["security_code", "trade_date"]).drop_duplicates(
+        subset=["security_code", "trade_date"], keep="last"
+    )
+    work["prev_adj"] = work.groupby("security_code")["adj_factor"].shift(1)
+    work["prev_close"] = work.groupby("security_code")["close"].shift(1)
+    work["ratio"] = work["adj_factor"] / work["prev_adj"]
+    jumps = work[
+        work["prev_adj"].gt(0)
+        & work["prev_close"].gt(0)
+        & work["ratio"].notna()
+        & (work["ratio"] - 1.0).abs().gt(1e-4)
+    ]
+    if jumps.empty:
+        return existing_ca
+
+    synth_rows: list[dict[str, object]] = []
+    for row in jumps.itertuples(index=False):
+        code = str(row.security_code)
+        ex_dt = pd.Timestamp(row.trade_date)
+        if (code, ex_dt) in existing_keys:
+            continue
+        ratio = float(row.ratio)
+        prev_close = float(row.prev_close)
+        if ratio >= 1.25 or ratio <= 0.80:
+            synth_rows.append(
+                {
+                    "ex_date": ex_dt,
+                    "security_code": code,
+                    "action_type": "split" if ratio > 1.0 else "reverse_split",
+                    "cash_per_share": 0.0,
+                    "split_ratio": ratio,
+                }
+            )
+        elif ratio > 1.0001:
+            div_ps = prev_close * (1.0 - 1.0 / ratio)
+            if div_ps > 0.0:
+                synth_rows.append(
+                    {
+                        "ex_date": ex_dt,
+                        "security_code": code,
+                        "action_type": "cash_dividend",
+                        "cash_per_share": div_ps,
+                        "split_ratio": 1.0,
+                    }
+                )
+        elif ratio < 0.9999:
+            synth_rows.append(
+                {
+                    "ex_date": ex_dt,
+                    "security_code": code,
+                    "action_type": "reverse_split",
+                    "cash_per_share": 0.0,
+                    "split_ratio": ratio,
+                }
+            )
+
+    if not synth_rows:
+        return existing_ca
+    synth_df = pd.DataFrame(synth_rows)
+    if existing_ca is None or existing_ca.empty:
+        return synth_df
+    return pd.concat([existing_ca, synth_df], ignore_index=True)
+
+
+synthesize_missing_corporate_actions_from_adj_factor = (
+    _synthesize_missing_corporate_actions_from_adj_factor
+)
 
 
 def _historical_known_cutoffs(

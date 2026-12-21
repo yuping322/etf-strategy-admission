@@ -1,0 +1,37 @@
+schema_version: portfolio_policy/1.0
+portfolio_id: combo_l_all_weather_alpha_v1
+allocation_mode: inv_vol
+strategy_weights:
+  - strategy_id: etf_zero_eq_defensive_parity
+    version: v1
+    weight: 0.25
+  - strategy_id: etf_uptrend_lowvol_pullback
+    version: v1
+    weight: 0.25
+  - strategy_id: etf_all_weather_es
+    version: v1
+    weight: 0.15
+  - strategy_id: etf_commodity_cta
+    version: v1
+    weight: 0.15
+  - strategy_id: etf_momentum_r2
+    version: v1
+    weight: 0.20
+meta_weighting:
+  lookback: 60
+  min_history: 20
+  min_weight: 0.10
+  max_weight: 0.35
+vol_target_overlay:
+  enabled: true
+  target_vol: 0.08
+  lookback: 20
+  defensive_code: 511880.SH
+  max_single_weight: 0.55
+risk_limits:
+  max_gross_exposure: 1.00
+  max_single_instrument_weight: 0.55
+  max_sector_weight: 0.75
+  max_clone_group_weight: 0.55
+  min_cash_buffer: 0.00
+breach_policy: cap_and_park_cash

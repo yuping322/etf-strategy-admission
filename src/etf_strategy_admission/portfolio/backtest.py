@@ -126,8 +126,14 @@ def run_portfolio_backtest(
     resolved_basis = price_basis or str(
         getattr(provider, "price_basis", "qfq_legacy") or "qfq_legacy"
     )
+    from ..runner import synthesize_missing_corporate_actions_from_adj_factor
+
     corporate_actions = (
-        _load_optional_dataset(provider, "corporate_actions", start_str, end_str)
+        synthesize_missing_corporate_actions_from_adj_factor(
+            prices,
+            _load_optional_dataset(provider, "corporate_actions", start_str, end_str),
+            price_basis=resolved_basis,
+        )
         if resolved_basis == "raw_with_adj_factor"
         else None
     )
@@ -140,6 +146,10 @@ def run_portfolio_backtest(
         "regime_daily",
         "macro_bond_yield",
         "index_valuation",
+        "macro_fx_usdcny",
+        "etf_share_flow",
+        "etf_nav_premium",
+        "etf_option_iv_surface",
         "industry_membership",
         "cross_border_calendar",
     ):

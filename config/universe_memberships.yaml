@@ -328,7 +328,8 @@ universes:
     source_evidence_id: stress_expanded_50etf_pool_v1_20261217
     effective_from: '2014-01-02'
   zero_eq_defensive_pool:
-    description: 'Zero-equity-beta defensive pool: 5Y/10Y CGB bonds + gold + soymeal + non-ferrous metals'
+    description: 'Zero-equity-beta defensive pool: 5Y/10Y CGB bonds + gold + soymeal
+      + non-ferrous metals'
     effective_from: '2014-01-02'
     tradable_codes:
     - 511010.SH
@@ -347,3 +348,117 @@ universes:
     - 511880.SH
     source_evidence_id: aw_trend_6etf_v41_20261219
     effective_from: 2018-01-02
+  global_offensive_4etf_pool:
+    tradable_codes:
+    - 513100.SH
+    - 513500.SH
+    - 518880.SH
+    - 159985.SZ
+    - 511010.SH
+    - 511880.SH
+    source_evidence_id: admission_v2_5_global_offensive_4etf_v1_20261217
+    effective_from: '2015-01-05'
+  cta_cross_asset_liquid_11_pool:
+    tradable_codes:
+    - 518880.SH
+    - 513100.SH
+    - 513500.SH
+    - 513030.SH
+    - 513520.SH
+    - 159920.SZ
+    - 159985.SZ
+    - 511260.SH
+    - 510300.SH
+    - 159915.SZ
+    - 510880.SH
+    - 511010.SH
+    - 511880.SH
+    source_evidence_id: v2_5_3_liquidity_hardened_cta_pool_20261219
+    description: High-liquidity cross-asset CTA pool (ADV60 >= 88M RMB; excludes illiquid
+      510170.SH)
+  zero_eq_defensive_mmf_pool:
+    description: Zero-equity-beta defensive pool + 511880.SH MMF fallback for MA120
+      bond-duration protection
+    effective_from: '2014-01-02'
+    tradable_codes:
+    - 511010.SH
+    - 511260.SH
+    - 518880.SH
+    - 159985.SZ
+    - 159980.SZ
+    - 511880.SH
+  analysis_v2_lowvol_beta_pool:
+    description: Deduplicated 23-ETF multi-asset pool ported from analysis_v2 ETFRotation_Beta (all registered in instrument_catalog.yaml)
+    effective_from: '2014-01-02'
+    tradable_codes:
+    - 510050.SH
+    - 510300.SH
+    - 510500.SH
+    - 512100.SH
+    - 159915.SZ
+    - 588000.SH
+    - 510880.SH
+    - 512800.SH
+    - 512880.SH
+    - 512010.SH
+    - 512170.SH
+    - 159928.SZ
+    - 512690.SH
+    - 512480.SH
+    - 512660.SH
+    - 513100.SH
+    - 513050.SH
+    - 513180.SH
+    - 518880.SH
+    - 159980.SZ
+    - 511010.SH
+    - 511220.SH
+    - 511880.SH
+  macro_curve_fx_erp_7etf_pool:
+    description: 'Macro yield-curve, USD/CNH, SHIBOR, and CSI300 ERP 7-ETF all-weather pool'
+    source_evidence_id: round8_macro_curve_fx_erp_7etf_v1_20261218
+    effective_from: '2016-01-04'
+    tradable_codes:
+    - 510880.SH
+    - 510300.SH
+    - 513100.SH
+    - 513500.SH
+    - 518880.SH
+    - 510170.SH
+    - 511010.SH
+  cross_asset_22etf_pool:
+    tradable_codes:
+    - 510300.SH
+    - 510500.SH
+    - 512100.SH
+    - 159915.SZ
+    - 510880.SH
+    - 513500.SH
+    - 513100.SH
+    - 513030.SH
+    - 513520.SH
+    - 513180.SH
+    - 518880.SH
+    - 159985.SZ
+    - 159980.SZ
+    - 159981.SZ
+    - 512480.SH
+    - 512010.SH
+    - 512880.SH
+    - 159928.SZ
+    - 510230.SH
+    - 512660.SH
+    - 159930.SZ
+    - 511010.SH
+    source_evidence_id: iter4_uptrend_lowvol_pullback_v1_20261217
+    effective_from: '2018-01-02'
+  zero_eq_def_5etf_pool:
+    description: Non-equity defensive ETFs (5Y/10Y CGB + Gold + Soybean Meal + Non-Ferrous + MMF bond-bear safe haven)
+    tradable_codes:
+    - 511010.SH
+    - 511260.SH
+    - 518880.SH
+    - 159985.SZ
+    - 159980.SZ
+    - 511880.SH
+    signal_only_codes: []

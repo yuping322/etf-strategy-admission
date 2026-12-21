@@ -108,12 +108,16 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             reason_codes=("INSUFFICIENT_ERP_HISTORY",),
         )
 
+    max_val_staleness_days = int(
+        signal.get("max_valuation_staleness_days", max(max_staleness_days, 45))
+    )
+    # Align daily bond yields (left) with causal backward-asof valuation (daily or monthly)
     merged = pd.merge_asof(
-        v_daily.sort_values("trade_date"),
         bdf.sort_values("trade_date"),
+        v_daily.sort_values("trade_date"),
         on="trade_date",
         direction="backward",
-        tolerance=pd.Timedelta(days=max_staleness_days),
+        tolerance=pd.Timedelta(days=max_val_staleness_days),
     ).dropna()
 
     if merged.empty:
@@ -137,10 +141,11 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
             reason_codes=("INSUFFICIENT_ERP_HISTORY",),
         )
 
-    latest_erp_dt = pd.Timestamp(merged["trade_date"].iloc[-1]).normalize()
+    latest_val_dt = v_daily.loc[v_daily["trade_date"] < as_of_ts, "trade_date"].max()
     latest_bond_dt = bdf.loc[bdf["trade_date"] < as_of_ts, "trade_date"].max()
     if (
-        int((as_of_ts - latest_erp_dt).days) > max_staleness_days
+        pd.isna(latest_val_dt)
+        or int((as_of_ts - pd.Timestamp(latest_val_dt).normalize()).days) > max_val_staleness_days
         or pd.isna(latest_bond_dt)
         or int((as_of_ts - pd.Timestamp(latest_bond_dt).normalize()).days) > max_staleness_days
     ):

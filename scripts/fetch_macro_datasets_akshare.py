@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Fetch optional Tier-2 macro datasets (macro_bond_yield & index_valuation) via AkShare.
+"""Fetch optional Tier-2 macro datasets (macro_bond_yield, index_valuation & macro_fx_usdcny).
 
 Outputs Parquet files conforming to `config/data_catalog.yaml` in `etf-strategy-admission`:
   - macro_bond_yield.parquet: trade_date, cn_10y, us_10y, known_at
   - index_valuation.parquet:  trade_date, index_code, pe_ttm, known_at
+  - macro_fx_usdcny.parquet:  trade_date, usdcny, known_at
 
 Usage:
   python3 fetch_macro_datasets_akshare.py --output-dir /path/to/pit_bundle
@@ -13,7 +14,9 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
+import io
 import os
+import urllib.request
 import re
 from pathlib import Path
 from typing import Any
@@ -159,6 +162,113 @@ def fetch_index_valuation(
     return df
 
 
+
+
+_FRED_DEXCHUS_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DEXCHUS"
+_HTTP_USER_AGENT = (
+    "Mozilla/5.0 (compatible; Google-Agent; "
+    "+https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)"
+)
+
+
+def _normalize_usdcny_frame(raw_df: pd.DataFrame, *, start_ts: pd.Timestamp) -> pd.DataFrame:
+    """Validate and normalize a (trade_date, usdcny) DataFrame with conservative PIT known_at."""
+    df = raw_df.copy()
+    df["trade_date"] = pd.to_datetime(df["trade_date"], errors="coerce")
+    df["usdcny"] = pd.to_numeric(df["usdcny"], errors="coerce")
+    df = (
+        df.dropna(subset=["trade_date", "usdcny"])
+        .sort_values("trade_date")
+        .drop_duplicates("trade_date", keep="last")
+        .reset_index(drop=True)
+    )
+    if df.empty:
+        raise RuntimeError("USDCNY raw frame produced zero valid rows")
+    # SAFE/CFETS central parity is quoted per 100 USD (e.g., 710.5 -> 7.105)
+    if float(df["usdcny"].median()) > 50.0:
+        df["usdcny"] = df["usdcny"] / 100.0
+    df = df.loc[df["trade_date"] >= start_ts].reset_index(drop=True)
+    if df.empty:
+        raise RuntimeError("fetch_macro_fx_usdcny produced an empty DataFrame after start_date filter")
+    vals = df["usdcny"].to_numpy(dtype=float)
+    if not np.isfinite(vals).all() or (vals < 4.0).any() or (vals > 12.0).any():
+        raise ValueError(
+            f"Implausible usdcny values detected (expected finite rate in [4.0, 12.0]): "
+            f"min={float(np.nanmin(vals)):.6g}, max={float(np.nanmax(vals)):.6g}"
+        )
+    # Mark known_at conservatively at T+1 08:00+08:00 (safe for both SAFE parity and FRED H.10)
+    df["known_at"] = pd.to_datetime(
+        (df["trade_date"] + pd.Timedelta(days=1)).dt.strftime("%Y-%m-%d 08:00:00+08:00")
+    )
+    return df[["trade_date", "usdcny", "known_at"]].reset_index(drop=True)
+
+
+def _fetch_usdcny_akshare_safe() -> pd.DataFrame:
+    """Fetch official SAFE/CFETS USD/CNY central parity via AkShare (`currency_boc_safe`)."""
+    import akshare as ak
+
+    raw = ak.currency_boc_safe()
+    if raw is None or raw.empty:
+        raise RuntimeError("ak.currency_boc_safe returned an empty DataFrame")
+    date_col = next((c for c in raw.columns if "日期" in str(c)), raw.columns[0])
+    usd_col = next((c for c in raw.columns if str(c).strip() == "美元"), None)
+    if usd_col is None:
+        usd_col = next((c for c in raw.columns if "美元" in str(c)), None)
+    if usd_col is None:
+        raise RuntimeError(f"Unexpected columns from ak.currency_boc_safe: {list(raw.columns)}")
+    return pd.DataFrame({"trade_date": raw[date_col], "usdcny": raw[usd_col]})
+
+
+def _fetch_usdcny_fred_dexchus(timeout: float = 20.0) -> pd.DataFrame:
+    """Fetch Federal Reserve H.10 USD/CNY spot series (`DEXCHUS`) from FRED CSV."""
+    req = urllib.request.Request(
+        _FRED_DEXCHUS_URL,
+        headers={"User-Agent": _HTTP_USER_AGENT},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        payload = resp.read().decode("utf-8")
+    raw = pd.read_csv(io.StringIO(payload), na_values=[".", "", "NA", "NaN"])
+    if raw.empty or len(raw.columns) < 2:
+        raise RuntimeError("FRED DEXCHUS CSV returned empty or malformed payload")
+    return pd.DataFrame({"trade_date": raw.iloc[:, 0], "usdcny": raw.iloc[:, 1]})
+
+
+def fetch_macro_fx_usdcny(
+    start_date: str = "20150101",
+    source: str = "auto",
+) -> pd.DataFrame:
+    """Fetch daily USD/CNY exchange rate with SAFE/CFETS (AkShare) primary and FRED DEXCHUS failover.
+
+    Parameters
+    ----------
+    start_date:
+        Start date in YYYYMMDD or YYYY-MM-DD format.
+    source:
+        ``"auto"`` (SAFE/AkShare primary with automatic failover to FRED DEXCHUS),
+        ``"akshare"`` (SAFE/CFETS only), or ``"fred"`` (FRED DEXCHUS only).
+    """
+    _, start_ts = _parse_start_date(start_date)
+    mode = str(source).strip().lower()
+    if mode not in {"auto", "akshare", "fred"}:
+        raise ValueError(f"Unsupported FX source {source!r}: expected 'auto', 'akshare', or 'fred'")
+
+    errors: list[str] = []
+    fetchers = (
+        [("akshare", _fetch_usdcny_akshare_safe), ("fred", _fetch_usdcny_fred_dexchus)]
+        if mode == "auto"
+        else [("akshare", _fetch_usdcny_akshare_safe)]
+        if mode == "akshare"
+        else [("fred", _fetch_usdcny_fred_dexchus)]
+    )
+    for name, fn in fetchers:
+        try:
+            raw = fn()
+            return _normalize_usdcny_frame(raw, start_ts=start_ts)
+        except Exception as exc:
+            errors.append(f"{name}: {exc}")
+    raise RuntimeError("All USD/CNY FX sources failed: " + "; ".join(errors))
+
+
 def expand_monthly_valuation_to_daily(
     val_df: pd.DataFrame,
     etf_daily_df: pd.DataFrame,
@@ -296,6 +406,18 @@ def main() -> None:
         help="Explicitly rebuild bundle_manifest.yaml after writing into a manifested bundle.",
     )
     parser.add_argument(
+        "--skip-fx",
+        action="store_true",
+        help="Skip fetching macro_fx_usdcny.parquet.",
+    )
+    parser.add_argument(
+        "--fx-source",
+        type=str,
+        default="auto",
+        choices=("auto", "akshare", "fred"),
+        help="USD/CNY data source: auto (AkShare SAFE primary + FRED DEXCHUS failover), akshare, or fred.",
+    )
+    parser.add_argument(
         "--refresh-manifest-only",
         action="store_true",
         help="Only refresh bundle_manifest.yaml for existing tables without fetching AkShare.",
@@ -324,6 +446,11 @@ def main() -> None:
     val_df = fetch_index_valuation(start_date=start_yyyymmdd)
     if val_df.empty:
         raise RuntimeError("fetch_index_valuation returned an empty DataFrame")
+    fx_df: pd.DataFrame | None = None
+    if not args.skip_fx:
+        fx_df = fetch_macro_fx_usdcny(start_date=start_yyyymmdd, source=args.fx_source)
+        if fx_df.empty:
+            raise RuntimeError("fetch_macro_fx_usdcny returned an empty DataFrame")
     etf_daily_path = args.output_dir / "etf_market_daily.parquet"
     if not args.no_expand_daily and etf_daily_path.exists():
         etf_daily = pd.read_parquet(etf_daily_path)
@@ -338,6 +465,10 @@ def main() -> None:
     print(f"Saved {len(bond_df)} rows to {bond_path}")
     _write_parquet_atomic(val_df, val_path)
     print(f"Saved {len(val_df)} rows to {val_path}")
+    if fx_df is not None:
+        fx_path = args.output_dir / "macro_fx_usdcny.parquet"
+        _write_parquet_atomic(fx_df, fx_path)
+        print(f"Saved {len(fx_df)} rows to {fx_path}")
 
     if args.rebuild_manifest:
         rebuilt = _rebuild_bundle_manifest(args.output_dir, manifest_path)

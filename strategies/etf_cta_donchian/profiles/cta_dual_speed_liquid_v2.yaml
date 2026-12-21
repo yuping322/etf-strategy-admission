@@ -1,0 +1,20 @@
+schema_version: etf_strategy_profile/1.0
+strategy_id: etf_cta_donchian
+strategy_version: v1
+profile_id: cta_dual_speed_liquid_v2
+required_history_sessions: {etf_market_daily: 57}
+universe: cta_cross_asset_liquid_11_pool
+signal:
+  implementation: cta_donchian_dual_speed_v1
+  slow_entry_window: 55
+  slow_exit_window: 20
+  fast_entry_window: 25
+  fast_exit_window: 10
+  slow_weight: 0.5
+  fast_weight: 0.5
+  atr_window: 20
+  daily_risk_unit: 0.0025
+  defensive_security_code: 511010.SH
+rebalance: {frequency: daily}
+risk_budget: {max_single_etf_weight: 0.25, max_total_exposure: 1.0}
+execution_policy: {policy_id: etf_execution_policy, policy_version: "1.0"}

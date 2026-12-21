@@ -41,6 +41,10 @@ OPTIONAL_TABLES = (
     "corporate_actions",
     "macro_bond_yield",
     "index_valuation",
+    "macro_fx_usdcny",
+    "etf_share_flow",
+    "etf_nav_premium",
+    "etf_option_iv_surface",
 )
 
 

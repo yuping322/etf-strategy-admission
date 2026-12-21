@@ -85,6 +85,22 @@ def _is_cross_border_instrument(row: object) -> bool:
     return False
 
 
+def _is_defensive_parking_instrument(row: object) -> bool:
+    """Return True for safe-haven bond/money-market parking ETFs."""
+    ce = getattr(row, "cash_equivalent", None)
+    if ce is not None and pd.notna(ce) and _coerce_bool(ce):
+        return True
+    product_type = getattr(row, "product_type", None)
+    if product_type is not None and pd.notna(product_type):
+        if str(product_type).strip().lower() in {"bond", "money", "cash"}:
+            return True
+    sector = getattr(row, "sector", None)
+    if sector is not None and pd.notna(sector):
+        if str(sector).strip().lower() in {"government_bond", "money_market"}:
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class StrategyWeightSpec:
     strategy_id: str
@@ -106,6 +122,7 @@ class PortfolioRiskLimits:
     max_sleeve_weight: float = 1.0
     max_equity_weight: float = 1.0
     max_cross_border_weight: float = 1.0
+    exempt_defensive_from_concentration_caps: bool = False
 
     def __post_init__(self) -> None:
         for name, val in (
@@ -197,6 +214,9 @@ def load_portfolio_policy(path: str | Path) -> PortfolioPolicy:
         max_sleeve_weight=float(limits_raw.get("max_sleeve_weight", 1.0)),
         max_equity_weight=float(limits_raw.get("max_equity_weight", 1.0)),
         max_cross_border_weight=float(limits_raw.get("max_cross_border_weight", 1.0)),
+        exempt_defensive_from_concentration_caps=_coerce_bool(
+            limits_raw.get("exempt_defensive_from_concentration_caps", False)
+        ),
     )
     raw_meta = raw.get("meta_weighting")
     meta_weighting: dict[str, object] = (
@@ -364,9 +384,7 @@ class PortfolioAllocator:
             max_scale = float(raw_ms) if isinstance(raw_ms, (int, float, str)) else 1.0
             raw_def = overlay_cfg.get("defensive_code", "511010.SH")
             defensive_code = (
-                str(raw_def).strip()
-                if raw_def is not None and str(raw_def).strip()
-                else None
+                str(raw_def).strip() if raw_def is not None and str(raw_def).strip() else None
             )
             if (
                 defensive_code is not None
@@ -385,9 +403,7 @@ class PortfolioAllocator:
                     ]
                     if delist_cols:
                         as_of_ts = (
-                            pd.Timestamp(as_of_date).normalize()
-                            if as_of_date is not None
-                            else None
+                            pd.Timestamp(as_of_date).normalize() if as_of_date is not None else None
                         )
                         is_active = pd.Series(True, index=def_rows.index, dtype=bool)
                         for dcol in delist_cols:
@@ -443,6 +459,7 @@ class PortfolioAllocator:
         sleeve_map: dict[str, str] = {}
         equity_map: dict[str, bool] = {}
         cross_border_map: dict[str, bool] = {}
+        defensive_map: dict[str, bool] = {}
         if (
             instrument_master is not None
             and not instrument_master.empty
@@ -463,6 +480,7 @@ class PortfolioAllocator:
                     sector_map[code] = str(sector).strip()
                 equity_map[code] = _is_equity_instrument(row)
                 cross_border_map[code] = _is_cross_border_instrument(row)
+                defensive_map[code] = _is_defensive_parking_instrument(row)
 
         # Stage 2: hard risk controls
         weights = dict(raw_weights)
@@ -470,8 +488,12 @@ class PortfolioAllocator:
         limits = self.policy.risk_limits
         action = "CAPPED" if self.policy.breach_policy == "cap_and_park_cash" else "REJECTED"
 
+        exempt_def = bool(limits.exempt_defensive_from_concentration_caps)
+
         # 2a. Single instrument cap
         for code in sorted(weights):
+            if exempt_def and defensive_map.get(code, False):
+                continue
             if weights[code] > limits.max_single_instrument_weight + 1e-12:
                 breaches.append(
                     RiskBreachRecord(
@@ -488,6 +510,8 @@ class PortfolioAllocator:
         # 2b. Clone group cap
         clone_groups: dict[str, list[str]] = {}
         for code in sorted(weights):
+            if exempt_def and defensive_map.get(code, False):
+                continue
             group = clone_map.get(code, code)
             clone_groups.setdefault(group, []).append(code)
         for group, members in clone_groups.items():
@@ -510,6 +534,8 @@ class PortfolioAllocator:
         # 2c. Sector cap
         sectors: dict[str, list[str]] = {}
         for code in sorted(weights):
+            if exempt_def and defensive_map.get(code, False):
+                continue
             sec = sector_map.get(code)
             if sec:
                 sectors.setdefault(sec, []).append(code)

@@ -1,0 +1,30 @@
+schema_version: etf_strategy_profile/1.0
+strategy_id: etf_option_vrp_skew_hrp
+strategy_version: v1
+profile_id: option_vrp_skew_hrp_monthly_v1
+required_history_sessions: {etf_market_daily: 120, etf_option_iv_surface: 20}
+universe: hrp_global_10etf_pool
+signal:
+  implementation: option_vrp_skew_hrp_v1
+  cov_window: 120
+  rv_window: 20
+  iv_z_window: 120
+  iv_z_min_periods: 15
+  iv_z_stress: 1.2
+  skew_z_stress: 1.2
+  vrp_stress: -0.04
+  iv_z_caution: 0.5
+  skew_z_caution: 0.6
+  risk_budget_normal: 0.72
+  risk_budget_caution: 0.50
+  risk_budget_stress: 0.30
+  gold_boost_caution: 0.05
+  gold_boost_stress: 0.15
+  primary_underlying: 510300.SH
+  fallback_underlying: 510050.SH
+  gold_security_code: 518880.SH
+  defensive_security_code: 511010.SH
+  min_risky_assets: 4
+rebalance: {frequency: monthly}
+risk_budget: {max_single_etf_weight: 0.45, max_total_exposure: 1.0}
+execution_policy: {policy_id: etf_execution_policy, policy_version: "1.0"}

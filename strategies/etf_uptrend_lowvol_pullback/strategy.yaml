@@ -1,0 +1,18 @@
+schema_version: etf_strategy_card/1.0
+strategy_id: etf_uptrend_lowvol_pullback
+version: v1
+display_name: ETF Structural Uptrend Low-Downside-Vol Pullback Rotation
+status: registered
+family: rotation
+hypothesis: {economic_logic: "filter cross-asset ETFs in structural uptrends (close > MA120 and 5d return < +5% anti-chase gate), rank by an orthogonal blend of 50% low 60d downside semivariance, 25% 5d short-term pullback mean-reversion, and 25% 120d Sharpe ratio with max 2 ETFs per economic sleeve, inverse-downside-vol weighted and scaled to an 8% PIT covariance volatility target with residual weight parked in 5Y China Treasury Bond (511010.SH)", expected_edge: "combines slow trend filtering, defensive low-downside-vol quality, and short-term pullback re-entry across A-share broad/sector, QDII global, gold/commodity, and CGB sleeves to deliver ~1.2+ full-sample Sharpe and ~1.3+ OOS Sharpe with low (~0.45) correlation to momentum rotation", falsification: "prolonged synchronized global equity-bond crashes or persistent high-beta melt-ups where defensive low-vol pullbacks underperform"}
+universe: {sleeves: [broad_style, commodity, defensive, diversifier, sector_theme], universe_policy: liquid_etf_v1, min_listing_days: 0, min_adv_20d_cny: 0, clone_policy: best_liquidity_tracking_cost}
+signal_definition: {implementation: uptrend_lowvol_pullback_v1, trend_ma_window: 120, downside_vol_window: 60, pullback_window: 5, max_5d_return: 0.05, sharpe_window: 120, top_k: 5, max_per_sleeve: 2, bond_floor: 0.25, target_vol: 0.08, vol_cov_window: 20, max_risky_single_weight: 0.30, defensive_code: 511010.SH, score: uptrend_lowvol_pullback_rank, selection: {type: top_k_sleeve_capped, top_k: 5, max_per_sleeve: 2}, allocation: {type: inv_downside_vol_with_vol_target_bond_overlay}, rebalance: {type: weekly, min_hold_days: 10}}
+execution: {decision_time: T_close, effective_from: T_plus_1_open, primary_model: next_open, alternatives: [], max_participation: 0.02, min_trade_notional_cny: 10000, allow_renormalize_after_reject: false}
+data:
+  sources: [{logical_name: etf_market_daily, known_at: T_close}, {logical_name: etf_instrument_master, known_at: effective_interval}]
+  point_in_time_risks: [listing_history, ma120_and_downside_vol_history]
+evidence: {external_project: real_2018_2026_factor_iteration_20261217, external_code_revision: pending, source_evidence_id: iter4_uptrend_lowvol_pullback_v1_20261217, equivalence_status: pending, experiment_family: etf_uptrend_lowvol_pullback, final_experiment_id: iter4_s2_r10_m2_5yb, trial_census_status: missing, research_period: [2018-01-02, 2022-12-30], validation_period: [2023-01-03, 2024-12-31], lockbox_period: [2025-01-02, 2026-12-17]}
+expected_defects: [high_beta_rally_lag, sharp_simultaneous_equity_bond_selloff]
+risk_budget: {max_portfolio_weight: 1.0, max_single_etf_weight: 1.0, max_sleeve_weight: 1.0, max_underlying_index_weight: 1.0, max_monthly_turnover: 1.5}
+admission: {requested_role: Core, minimum_decision: Watch, hard_blocks: [pit_failed, accounting_unbalanced, no_lockbox]}
+ownership: {owner: etf_research, created_at: 2026-12-17T14:10:00+08:00, strategy_entrypoint: etf_uptrend_lowvol_pullback:generate_intent}

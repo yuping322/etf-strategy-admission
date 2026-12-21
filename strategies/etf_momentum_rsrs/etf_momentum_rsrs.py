@@ -59,6 +59,8 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
     signal = request.runtime.signal_config
     if signal.get("implementation") == "jk2bt_rsrs_v1":
         return generate_jk2bt_intent(request)
+    if signal.get("implementation") == "dampened_rsrs_v2":
+        return generate_dampened_rsrs_v2_intent(request)
     lookback = int(signal.get("lookback_days", signal.get("window", 20)))
     top_n = max(1, int(signal.get("top_n", 3)))
     min_slope = float(signal.get("min_rsrs_slope", 0.0))
@@ -324,3 +326,197 @@ def linear_r2(values: np.ndarray) -> float:
         return 0.0
     r2 = 1.0 - float(np.sum((y - fitted) ** 2)) / total
     return float(max(0.0, min(1.0, r2))) if np.isfinite(r2) else 0.0
+
+
+def _dampened_rsrs_score(
+    index_frame: pd.DataFrame,
+    *,
+    window: int,
+    zscore_window: int,
+    min_periods: int,
+) -> tuple[float, float, float] | None:
+    """Compute trailing-window dampened RSRS = zscore * r2 ** (2 * vol_quantile).
+
+    Fixes the Strat03_RSRS_Timing iloc[0:n] start-of-history slicing bug by strictly
+    using the trailing ``zscore_window`` OLS regressions ending at as_of_date.
+    """
+    ordered = index_frame.sort_values("trade_date", kind="mergesort")
+    if not {"high", "low", "close"}.issubset(ordered.columns):
+        return None
+    needed = window + zscore_window + 5
+    ordered = ordered.tail(needed)
+    highs = pd.to_numeric(ordered["high"], errors="coerce").to_numpy(dtype=float)
+    lows = pd.to_numeric(ordered["low"], errors="coerce").to_numpy(dtype=float)
+    closes = pd.to_numeric(ordered["close"], errors="coerce").to_numpy(dtype=float)
+    if len(ordered) < window + min_periods:
+        return None
+    start_idx = max(0, len(ordered) - (zscore_window + window - 1))
+    low_tail = lows[start_idx:]
+    high_tail = highs[start_idx:]
+    if len(low_tail) < window:
+        return None
+    x_win = np.lib.stride_tricks.sliding_window_view(low_tail, window)
+    y_win = np.lib.stride_tricks.sliding_window_view(high_tail, window)
+    valid = np.isfinite(x_win).all(axis=1) & np.isfinite(y_win).all(axis=1)
+    if not valid.any():
+        return None
+    xv = x_win[valid]
+    yv = y_win[valid]
+    x_mean = xv.mean(axis=1, keepdims=True)
+    y_mean = yv.mean(axis=1, keepdims=True)
+    dx = xv - x_mean
+    dy = yv - y_mean
+    var_x = (dx * dx).sum(axis=1)
+    ok = var_x > 1e-15
+    if int(ok.sum()) < min_periods:
+        return None
+    cov_xy = (dx[ok] * dy[ok]).sum(axis=1)
+    arr_s = (cov_xy / var_x[ok])[-zscore_window:]
+    std = float(np.std(arr_s, ddof=1))
+    zscore = float((arr_s[-1] - float(np.mean(arr_s))) / std) if np.isfinite(std) and std > 1e-15 else 0.0
+    _, latest_slope, r2 = ols_stats(lows[-window:], highs[-window:])
+    ret_s = pd.Series(closes).pct_change(fill_method=None)
+    vol_s = ret_s.rolling(window).std()
+    vol_tail = vol_s.dropna().tail(zscore_window)
+    ret_q = float((vol_tail <= vol_tail.iloc[-1]).mean()) if len(vol_tail) >= 5 else 0.5
+    score = float(zscore * (r2 ** (2.0 * ret_q)))
+    if not np.isfinite(score):
+        return None
+    return score, float(latest_slope), float(r2)
+
+
+def generate_dampened_rsrs_v2_intent(request: StrategyRequest) -> IntentBuildResult:
+    """Repaired Strat03_RSRS_Timing: 29d log-momentum + dampened RSRS + defensive parking."""
+    signal = request.runtime.signal_config
+    try:
+        index_frame = request.data.dataset("index_market_daily")
+    except KeyError:
+        return make_target_portfolio(
+            request,
+            pd.DataFrame(),
+            status="DATA_BLOCKED",
+            reason_codes=("INDEX_MARKET_DATA_REQUIRED",),
+        )
+    mom_days = max(5, int(signal.get("momentum_days", 29)))
+    window = max(5, int(signal.get("rsrs_window", 18)))
+    zscore_window = max(20, int(signal.get("rsrs_zscore_window", 600)))
+    min_periods = max(20, int(signal.get("rsrs_min_periods", 250)))
+    buy_thresh = float(signal.get("buy_threshold", 0.7))
+    defensive_code = str(signal.get("defensive_parking_code", "511010.SH")).strip()
+    idx_to_etf = dict(
+        signal.get(
+            "index_to_etf_map",
+            {"000300.SH": "510300.SH", "000905.SH": "510500.SH", "399006.SZ": "159915.SZ"},
+        )
+    )
+    universe = request.data.universe()
+    meta_by_code = {str(row["security_code"]): row for _, row in universe.iterrows()}
+    etf_codes = [c for c in idx_to_etf.values() if c in meta_by_code]
+    if defensive_code and defensive_code in meta_by_code and defensive_code not in etf_codes:
+        etf_codes.append(defensive_code)
+    prices = request.data.history(etf_codes, fields=["close"]) if etf_codes else pd.DataFrame()
+
+    candidates: list[dict[str, object]] = []
+    for idx_code, etf_code in idx_to_etf.items():
+        if etf_code not in meta_by_code:
+            continue
+        sub_px = prices.loc[prices["security_code"].astype(str).eq(etf_code)]
+        if "trade_date" in sub_px.columns:
+            sub_px = sub_px.sort_values("trade_date", kind="mergesort")
+        closes = pd.to_numeric(sub_px["close"], errors="coerce").dropna().astype(float)
+        if len(closes) < mom_days + 1:
+            continue
+        c0, c1 = float(closes.iloc[-(mom_days + 1)]), float(closes.iloc[-1])
+        if not (np.isfinite(c0) and np.isfinite(c1) and c0 > 0.0 and c1 > 0.0):
+            continue
+        log_mom = float(np.log(c1 / c0))
+        sub_idx = index_frame.loc[
+            index_frame["security_code"].astype(str).str.strip().str.upper().isin(_code_aliases(idx_code))
+        ]
+        rsrs_res = _dampened_rsrs_score(
+            sub_idx,
+            window=window,
+            zscore_window=zscore_window,
+            min_periods=min_periods,
+        )
+        if rsrs_res is None:
+            continue
+        r_score, r_slope, r_r2 = rsrs_res
+        meta = meta_by_code[etf_code]
+        candidates.append(
+            {
+                "security_code": etf_code,
+                "sleeve": str(meta["sleeve"]),
+                "tracking_index_id": str(meta["tracking_index_id"]),
+                "clone_group_id": str(meta["clone_group_id"]),
+                "score_raw": log_mom,
+                "dampened_rsrs": r_score,
+                "rsrs_slope": r_slope,
+                "rsrs_r2": r_r2,
+            }
+        )
+
+    obs = pd.DataFrame(candidates)
+    passing = (
+        obs.loc[(obs["score_raw"] > 0.0) & (obs["dampened_rsrs"] > buy_thresh)].copy()
+        if not obs.empty
+        else pd.DataFrame()
+    )
+    max_single = (
+        float(request.runtime.max_single_etf_weight)
+        if request.runtime.max_single_etf_weight is not None
+        else 1.0
+    )
+    if not passing.empty:
+        selected = _top_deterministic(passing, max(1, int(signal.get("top_n", 1))))
+        per_w = min(max_single, 1.0 / len(selected))
+        selected["target_weight"] = per_w
+        invested = float(selected["target_weight"].sum())
+        cash_target = max(0.0, 1.0 - invested) if invested < 1.0 - 1e-12 else None
+        return make_target_portfolio(
+            request,
+            selected,
+            observations=obs,
+            status="READY",
+            rebalance_reason="dampened_rsrs_v2_risk_on",
+            cash_target_weight=cash_target,
+        )
+
+    has_def_price = False
+    if defensive_code and defensive_code in meta_by_code and not prices.empty:
+        def_sub = pd.to_numeric(
+            prices.loc[prices["security_code"].astype(str).eq(defensive_code), "close"],
+            errors="coerce",
+        ).to_numpy(dtype=float)
+        has_def_price = bool(np.any(np.isfinite(def_sub) & (def_sub > 0.0)))
+    if defensive_code and defensive_code in meta_by_code and has_def_price:
+        meta = meta_by_code[defensive_code]
+        def_w = min(max_single, 1.0)
+        cash_target = max(0.0, 1.0 - def_w) if def_w < 1.0 - 1e-12 else None
+        target = pd.DataFrame(
+            [
+                {
+                    "security_code": defensive_code,
+                    "sleeve": str(meta["sleeve"]),
+                    "tracking_index_id": str(meta["tracking_index_id"]),
+                    "clone_group_id": str(meta["clone_group_id"]),
+                    "score_raw": 1.0,
+                    "target_weight": def_w,
+                }
+            ]
+        )
+        return make_target_portfolio(
+            request,
+            target,
+            observations=obs if not obs.empty else target,
+            status="READY",
+            rebalance_reason="dampened_rsrs_v2_defensive_park",
+            cash_target_weight=cash_target,
+        )
+    return make_target_portfolio(
+        request,
+        pd.DataFrame(),
+        observations=obs,
+        status="NO_SIGNAL",
+        reason_codes=("DAMPENED_RSRS_RISK_OFF",),
+    )

@@ -1,0 +1,29 @@
+{
+  "accounting_status": "PASS",
+  "cash_sha256": "b2f065b03503662f8486140b5e16671a1b3e30571bf23872fabf8c6edb675c2f",
+  "corporate_actions": [
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 1.1084,
+      "ex_date": "2026-12-22",
+      "security_code": "511010.SH"
+    },
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 2.0381,
+      "ex_date": "2026-12-22",
+      "security_code": "511260.SH"
+    }
+  ],
+  "created_at": "2026-12-22T12:31:56.030591+00:00",
+  "daily_pnl_sha256": "39c9d6a8048b4f94f17ef389a26658b32bd38e773c685e1ebc41dfc2c7ed11d3",
+  "execution_sha256": "2e1cfa82b035c26cbbbdae632cea070514eb8b773f616aaeaf668e2f0be8f10d",
+  "holdings_sha256": "6e0bc3fa059e695ee19c90f1bd8586a2a200c72c3e104bd6e82bf288ebdc2f06",
+  "operational_timeliness": "ON_TIME",
+  "plan_manifest_sha256": "13bd7d488ee1d42a949e0f07c21904b48cf34ee824308f0dc3880e41252771dc",
+  "schema_version": "paper_session/4.0",
+  "session_id": "etf_momentum_r2_v1_2026-12-21",
+  "settlement_date": "2026-12-22",
+  "settlement_status": "T1_SETTLED",
+  "split_ratios": {}
+}

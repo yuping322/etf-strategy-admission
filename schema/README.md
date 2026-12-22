@@ -25,6 +25,8 @@ Schema 是字段和不变量的权威来源。
 | [Strategy Freeze v2](strategy_freeze_v2.schema.md) | 依赖、数据、trial、baseline 和 release 的自动冻结 |
 | [Forward Eligibility v2](forward_eligibility_v2.schema.md) | personal paper 的自动资格门禁 |
 | [Technical Evidence Set](technical_evidence_set.schema.md) | personal forward 唯一的 hash-bound 输入清单 |
+| [Instrument Macro Buckets](instrument_macro_buckets.schema.md) | 50 只 ETF 宏观桶、代理指数序列类型、久期与拖累映射 |
+| [Admission v3 Certificate](admission_v3_certificate.schema.md) | G1–G4 四门禁判决凭证、优先级与严格 JSON 契约 |
 | `etf_strategy_equivalence/1.0` | 外部 source signal 与 admission intent 的 hash、键一致性和权重误差证据 |
 
 所有 Schema 必须带版本。破坏兼容性的字段、主键或语义变化增加 major version；新增可选字段增加 minor version。

@@ -16,6 +16,7 @@ CONFIG_SCHEMA_SPECS: tuple[tuple[str, str, str], ...] = (
     ("period_spec.yaml", "etf_period_spec/1.0", "period_spec"),
     ("source_locks.yaml", "source_locks/1.0", "source_locks"),
     ("instrument_catalog.yaml", "instrument_catalog/1.0", "instrument_catalog"),
+    ("instrument_macro_buckets.yaml", "instrument_macro_buckets/1.0", "instrument_macro_buckets"),
     ("portfolio_policy.yaml", "portfolio_policy/1.0", "portfolio_policy"),
     ("portfolio_policy_combo_a.yaml", "portfolio_policy/1.0", "portfolio_policy_combo_a"),
     ("portfolio_policy_combo_b.yaml", "portfolio_policy/1.0", "portfolio_policy_combo_b"),

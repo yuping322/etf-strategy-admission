@@ -1,0 +1,303 @@
+schema_version: instrument_macro_buckets/1.0
+instruments:
+  510300.SH:
+    macro_bucket: CN_EQUITY_BROAD
+    proxy_index_code: 000300.SH
+    proxy_index_name: CSI 300 Index
+    duration_years: null
+    annual_drag_bps: 60
+  510500.SH:
+    macro_bucket: CN_EQUITY_SMALL
+    proxy_index_code: 000905.SH
+    proxy_index_name: CSI 500 Index
+    duration_years: null
+    annual_drag_bps: 60
+  159915.SZ:
+    macro_bucket: CN_EQUITY_BROAD
+    proxy_index_code: 399006.SZ
+    proxy_index_name: ChiNext Index
+    duration_years: null
+    annual_drag_bps: 60
+  512100.SH:
+    macro_bucket: CN_EQUITY_SMALL
+    proxy_index_code: 000852.SH
+    proxy_index_name: CSI 1000 Index
+    duration_years: null
+    annual_drag_bps: 60
+  512010.SH:
+    macro_bucket: CN_EQUITY_SECTOR
+    proxy_index_code: 000913.SH
+    proxy_index_name: CSI 300 Health Care Index
+    duration_years: null
+    annual_drag_bps: 60
+  512880.SH:
+    macro_bucket: CN_EQUITY_SECTOR
+    proxy_index_code: 399975.SZ
+    proxy_index_name: CSI All Share Securities Company Index
+    duration_years: null
+    annual_drag_bps: 60
+  518880.SH:
+    macro_bucket: GOLD
+    proxy_index_code: AU9999.SGE
+    proxy_index_name: SGE Au99.99 Spot Gold
+    duration_years: null
+    annual_drag_bps: 60
+  511010.SH:
+    macro_bucket: CN_LONG_BOND
+    proxy_index_code: 000012.SH
+    proxy_index_name: SSE Treasury Bond Index (5Y Proxy)
+    duration_years: 4.5
+    annual_drag_bps: 20
+  511260.SH:
+    macro_bucket: CN_LONG_BOND
+    proxy_index_code: 000012.SH
+    proxy_index_name: SSE Treasury Bond Index (10Y Proxy)
+    duration_years: 8.0
+    annual_drag_bps: 20
+  511880.SH:
+    macro_bucket: CN_CASH_SHORT_BOND
+    proxy_index_code: DR007
+    proxy_index_name: China 7-Day Interbank Repo Rate (Money Market Proxy)
+    proxy_series_type: annualized_rate_pct
+    duration_years: 0.1
+    annual_drag_bps: 35
+  513100.SH:
+    macro_bucket: US_CROSS_BORDER
+    proxy_index_code: NDX.GI
+    proxy_index_name: NASDAQ-100 Index
+    duration_years: null
+    annual_drag_bps: 80
+  513500.SH:
+    macro_bucket: US_CROSS_BORDER
+    proxy_index_code: SPX.GI
+    proxy_index_name: S&P 500 Index
+    duration_years: null
+    annual_drag_bps: 80
+  510880.SH:
+    macro_bucket: CN_EQUITY_BROAD
+    proxy_index_code: 000015.SH
+    proxy_index_name: SSE Dividend Index
+    duration_years: null
+    annual_drag_bps: 60
+  510180.SH:
+    macro_bucket: CN_EQUITY_BROAD
+    proxy_index_code: 000010.SH
+    proxy_index_name: SSE 180 Index
+    duration_years: null
+    annual_drag_bps: 60
+  159949.SZ:
+    macro_bucket: CN_EQUITY_BROAD
+    proxy_index_code: 399673.SZ
+    proxy_index_name: ChiNext 50 Index
+    duration_years: null
+    annual_drag_bps: 60
+  159928.SZ:
+    macro_bucket: CN_EQUITY_SECTOR
+    proxy_index_code: 000932.SH
+    proxy_index_name: CSI Main Consumer Index
+    duration_years: null
+    annual_drag_bps: 60
+  510230.SH:
+    macro_bucket: CN_EQUITY_SECTOR
+    proxy_index_code: 000018.SH
+    proxy_index_name: SSE 180 Financials Index
+    duration_years: null
+    annual_drag_bps: 60
+  518800.SH:
+    macro_bucket: GOLD
+    proxy_index_code: AU9999.SGE
+    proxy_index_name: SGE Au99.99 Spot Gold
+    duration_years: null
+    annual_drag_bps: 60
+  159930.SZ:
+    macro_bucket: CN_EQUITY_SECTOR
+    proxy_index_code: 000928.SH
+    proxy_index_name: CSI Energy Index
+    duration_years: null
+    annual_drag_bps: 60
+  513030.SH:
+    macro_bucket: EX_US_CROSS_BORDER
+    proxy_index_code: GDAXI.GI
+    proxy_index_name: DAX Performance Index
+    duration_years: null
+    annual_drag_bps: 80
+  513000.SH:
+    macro_bucket: EX_US_CROSS_BORDER
+    proxy_index_code: N225.GI
+    proxy_index_name: Nikkei 225 Index
+    duration_years: null
+    annual_drag_bps: 65
+  159985.SZ:
+    macro_bucket: COMMODITY_NON_GOLD
+    proxy_index_code: M.DCE
+    proxy_index_name: DCE Soybean Meal Futures Index
+    duration_years: null
+    annual_drag_bps: 60
+  159980.SZ:
+    macro_bucket: COMMODITY_NON_GOLD
+    proxy_index_code: IMCI.SHFE
+    proxy_index_name: SHFE Nonferrous Metals Futures Index
+    duration_years: null
+    annual_drag_bps: 60
+  159981.SZ:
+    macro_bucket: COMMODITY_NON_GOLD
+    proxy_index_code: MA.CZCE
+    proxy_index_name: CZCE Energy & Chemical Futures Index Proxy
+    duration_years: null
+    annual_drag_bps: 60
+  513520.SH:
+    macro_bucket: EX_US_CROSS_BORDER
+    proxy_index_code: N225.GI
+    proxy_index_name: Nikkei 225 Index
+    duration_years: null
+    annual_drag_bps: 65
+  159920.SZ:
+    macro_bucket: EX_US_CROSS_BORDER
+    proxy_index_code: HSI.HI
+    proxy_index_name: Hang Seng Index
+    duration_years: null
+    annual_drag_bps: 60
+  510170.SH:
+    macro_bucket: COMMODITY_NON_GOLD
+    proxy_index_code: 000066.SH
+    proxy_index_name: SSE Commodity Equity Index
+    duration_years: null
+    annual_drag_bps: 60
+  513050.SH:
+    macro_bucket: EX_US_CROSS_BORDER
+    proxy_index_code: H30533.CSI
+    proxy_index_name: CSI Overseas China Internet Index
+    duration_years: null
+    annual_drag_bps: 80
+  513180.SH:
+    macro_bucket: EX_US_CROSS_BORDER
+    proxy_index_code: HSTECH.HI
+    proxy_index_name: Hang Seng TECH Index
+    duration_years: null
+    annual_drag_bps: 60
+  513060.SH:
+    macro_bucket: EX_US_CROSS_BORDER
+    proxy_index_code: HSHCI.HI
+    proxy_index_name: Hang Seng Healthcare Index
+    duration_years: null
+    annual_drag_bps: 60
+  513300.SH:
+    macro_bucket: US_CROSS_BORDER
+    proxy_index_code: NDX.GI
+    proxy_index_name: NASDAQ-100 Index
+    duration_years: null
+    annual_drag_bps: 60
+  510050.SH:
+    macro_bucket: CN_EQUITY_BROAD
+    proxy_index_code: 000016.SH
+    proxy_index_name: SSE 50 Index
+    duration_years: null
+    annual_drag_bps: 60
+  512480.SH:
+    macro_bucket: CN_EQUITY_SECTOR
+    proxy_index_code: H30184.CSI
+    proxy_index_name: CSI All Share Semiconductor Products and Equipment Index
+    duration_years: null
+    annual_drag_bps: 60
+  512660.SH:
+    macro_bucket: CN_EQUITY_SECTOR
+    proxy_index_code: 399967.SZ
+    proxy_index_name: CSI National Defense Index
+    duration_years: null
+    annual_drag_bps: 60
+  588000.SH:
+    macro_bucket: CN_EQUITY_BROAD
+    proxy_index_code: 000688.SH
+    proxy_index_name: SSE STAR 50 Index
+    duration_years: null
+    annual_drag_bps: 60
+  512890.SH:
+    macro_bucket: CN_EQUITY_BROAD
+    proxy_index_code: H30269.CSI
+    proxy_index_name: CSI Dividend Low Volatility Index
+    duration_years: null
+    annual_drag_bps: 60
+  563300.SH:
+    macro_bucket: CN_EQUITY_SMALL
+    proxy_index_code: 932000.CSI
+    proxy_index_name: CSI 2000 Index
+    duration_years: null
+    annual_drag_bps: 60
+  159901.SZ:
+    macro_bucket: CN_EQUITY_BROAD
+    proxy_index_code: 399330.SZ
+    proxy_index_name: SZSE 100 Index
+    duration_years: null
+    annual_drag_bps: 60
+  516160.SH:
+    macro_bucket: CN_EQUITY_SECTOR
+    proxy_index_code: 399808.SZ
+    proxy_index_name: CSI New Energy Index
+    duration_years: null
+    annual_drag_bps: 60
+  515220.SH:
+    macro_bucket: CN_EQUITY_SECTOR
+    proxy_index_code: 399998.SZ
+    proxy_index_name: CSI Coal Index
+    duration_years: null
+    annual_drag_bps: 60
+  512400.SH:
+    macro_bucket: CN_EQUITY_SECTOR
+    proxy_index_code: 000819.SH
+    proxy_index_name: CSI Non-Ferrous Metal Index
+    duration_years: null
+    annual_drag_bps: 60
+  512800.SH:
+    macro_bucket: CN_EQUITY_SECTOR
+    proxy_index_code: 399986.SZ
+    proxy_index_name: CSI Banks Index
+    duration_years: null
+    annual_drag_bps: 60
+  512170.SH:
+    macro_bucket: CN_EQUITY_SECTOR
+    proxy_index_code: 399989.SZ
+    proxy_index_name: CSI Medical Care Index
+    duration_years: null
+    annual_drag_bps: 60
+  512690.SH:
+    macro_bucket: CN_EQUITY_SECTOR
+    proxy_index_code: 399987.SZ
+    proxy_index_name: CSI Liquor Index
+    duration_years: null
+    annual_drag_bps: 60
+  511090.SH:
+    macro_bucket: CN_LONG_BOND
+    proxy_index_code: 950175.CSI
+    proxy_index_name: ChinaBond 30-Year Treasury Bond Index
+    duration_years: 19.0
+    annual_drag_bps: 20
+  511380.SH:
+    macro_bucket: OTHER
+    proxy_index_code: 000832.SH
+    proxy_index_name: CSI Convertible Bond Index
+    duration_years: 2.5
+    annual_drag_bps: 20
+  511520.SH:
+    macro_bucket: CN_LONG_BOND
+    proxy_index_code: CBA02501.CS
+    proxy_index_name: ChinaBond 7-10Y Policy Bank Bond Index
+    duration_years: 7.5
+    annual_drag_bps: 20
+  511220.SH:
+    macro_bucket: CN_CASH_SHORT_BOND
+    proxy_index_code: H11015.CSI
+    proxy_index_name: CSI Urban Construction Investment Bond Index
+    duration_years: 3.2
+    annual_drag_bps: 20
+  513130.SH:
+    macro_bucket: EX_US_CROSS_BORDER
+    proxy_index_code: HSTECH.HI
+    proxy_index_name: Hang Seng TECH Index
+    duration_years: null
+    annual_drag_bps: 60
+  159941.SZ:
+    macro_bucket: US_CROSS_BORDER
+    proxy_index_code: NDX.GI
+    proxy_index_name: NASDAQ-100 Index
+    duration_years: null
+    annual_drag_bps: 60

@@ -1,5 +1,21 @@
 # 当前状态
 
+## 2026-12-22 · R8 补丁合入（准入 v3.0 四门禁 G1–G4 与全量加固修复）
+
+基于 `origin/main`（`c247b91`）合入 Drive R8 补丁 `etf_strategy_admission_v3_0_gates_on_c247b91.patch`（14 个新增文件），并完成全部 11 项阻断级审计修复（B1–B11）与治理文档补齐（未改动任何既有 `2.0` 规则、纸盘工作流或 `COMBO A–L` 钉住配置）：
+
+- **新增准入 v3.0 规则与四门禁引擎**：
+  - `config/etf_decision_rules/3.0/rules.yaml` 与 `config/instrument_macro_buckets.yaml`（50/50 对齐 `instrument_catalog.yaml`，为 `511880.SH` 的 `DR007` 标注 `proxy_series_type: annualized_rate_pct`）。
+  - `data/splice.py`（G1）：修复空/缺失压力窗口/归零破产（`-1.0`）/`±inf` 放行漏洞；补齐拼接行有效 `adj_factor`、OHLC、`known_at` 与合成流动性 `amount` 以兼容 `validate_price_panel` 与执行模拟器；新增 `max_anchor_gap_days=5`、锚点去重、`reference_start_date` 锚定与 `DR007` 年化利率日收益拼接。
+  - `review/lookthrough.py`（G2）：新增 `calendar_dates` 重索引保留全现金日；空核心持仓与零对齐日期 Fail-Closed 为 `WATCH`；清洗 `±inf`/负权重；空 `clone_group_map` 视为 `None` 且未映射标的回退自身 `security_code`。
+  - `review/residual.py`（G3）：修复 3 处 `mypy` 类型错误；强制 `annualization_days > 0`、索引去重排序、`n_obs > k + 1` 自由度保护、`min_full_obs = max(60, k + 2)` 及边际夏普年化天数缩放。
+  - `review/counterfactual.py`（G4）：修复 2 处 `mypy` 类型错误；复用时区感知 `_normalize_trade_date`；拦截 `±inf` 收益率（`BLOCKED`）；空持仓与缺失持仓资产收益 Fail-Closed 为 `WATCH`；传播 `annualization_days`、截断非负长债/短债权重并按实际冲击窗口长度分摊利率脉冲。
+  - `review/gates_v3.py`：引入 `BLOCKED > REJECT > WATCH > PROMOTE` 优先级；`_json_safe` 支持 `np.ndarray`/`pd.Series`/排序 `set`；透传 `calendar_dates` 至 G2 并复用 `_normalize_trade_date`。
+- **CLI、规则路由与治理闭环**：
+  - `tools/run_v3_gate_diagnostic.py`：新增留一法自排除（leave-one-out）、支持 `--rules` 传目录或文件、新增 `--etf-only-dir`/`--asset-returns`/`--proxy-receipt` 并对缺失 `core_ids` 发出告警。
+  - `rules.py`、`config.py`、`runner.py`：新增 `is_v2_or_newer_rules()`，替换全部 8 处硬编码 `etf_decision_rules/2.0` 判断，确保 `3.0` 完整继承 v2+ 情景校验与硬阻断。
+  - 治理与契约：在 `tools/release_integrity.py` 登记 `instrument_macro_buckets.yaml`；修正 `docs/operations/V3_ADMISSION_GATES_AUDIT_REPORT.md` 配置文件名；新增 [ADR-020](../decisions/ADR-020-admission-rules-v3.md)、`schema/instrument_macro_buckets.schema.md` 与 `schema/admission_v3_certificate.schema.md` 并更新 `schema/README.md`。
+
 ## 2026-12-21 · R7 补丁合入（看板/赛马工具、新配置与前瞻复评规范）
 
 基于 `origin/main`（`4699c18`，34 策略 / `COMBO A–L` 独立 `-r1` 钉住发布）选择性合入 Drive R7 补丁并完成逻辑修复（未覆盖任何 `4699c18` 钉住工作流、Node 24 Action pin 或 `PAPER_RELEASES.md`）：

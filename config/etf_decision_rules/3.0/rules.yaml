@@ -1,0 +1,168 @@
+rule_set_id: etf_decision_rules/3.0
+metrics_version: etf_metrics/2.0
+product_policies:
+  domestic_equity:
+    tracking_error_promote: 0.10
+    tracking_error_reject: 0.15
+    tracking_required: true
+  bond:
+    tracking_error_promote: 0.05
+    tracking_error_reject: 0.10
+    tracking_required: true
+  money:
+    tracking_error_promote: 0.02
+    tracking_error_reject: 0.05
+    tracking_required: true
+  commodity:
+    tracking_required: false
+  cross_border:
+    tracking_required: true
+    stale_underlying_required: true
+  reit:
+    tracking_required: true
+common_paper_gates:
+  validation_min_sessions: 126
+  lockbox_min_sessions: 63
+  fill_ratio_promote: 0.50
+  fill_ratio_watch: 0.30
+  drift_p95_promote: 0.25
+  drift_p95_reject: 0.40
+  max_drawdown_promote: -0.40
+  max_drawdown_reject: -0.50
+evaluation_profiles:
+  trend_rotation:
+    validation_excess_promote: -0.02
+    validation_excess_reject: -0.08
+    lockbox_excess_promote: 0.0
+    lockbox_excess_reject: -0.05
+    lockbox_sharpe_promote: 0.30
+    lockbox_sharpe_reject: 0.0
+    stress_return_promote: -0.05
+    stress_return_reject: -0.15
+  timing_overlay:
+    risk_off_days: 20
+    risk_off_episodes: 2
+    delta_sharpe_promote: -0.10
+    delta_sharpe_reject: -0.50
+    return_sacrifice_promote: 0.05
+    return_sacrifice_reject: 0.10
+    risk_off_multiplier: 0.50
+    switches_per_year_promote: 12
+    switches_per_year_reject: 24
+  diversifier:
+    delta_sharpe_promote: 0.0
+    delta_sharpe_reject: -0.10
+    delta_drawdown_promote: -0.01
+    delta_drawdown_reject: -0.05
+    same_crash_promote: 0.50
+    same_crash_reject: 0.70
+    index_overlap_promote: 0.70
+    index_overlap_reject: 0.85
+  relative_value:
+    coverage_promote: 0.99
+    coverage_block: 0.95
+    episodes_promote: 20
+    closure_d5_promote: 0.50
+    closure_d5_reject: 0.30
+    closure_days_promote: 3
+    closure_days_reject: 5
+    adverse_promote: -0.08
+    adverse_reject: -0.15
+    stress_return_promote: -0.005
+  intraday_execution:
+    timestamp_coverage: 0.999
+    trades: 50
+    stress_alpha: -0.005
+forward_gates:
+  notice_sessions: 20
+  review_sessions: 60
+  upgrade_sessions: 120
+  drawdown_degrade: -0.40
+  drawdown_kill: -0.50
+  data_validity_min: 0.98
+recommended_paper_allocations:
+  trend_rotation: 0.10
+  timing_overlay: 0.05
+  diversifier: 0.10
+  relative_value: 0.05
+  intraday_execution: 0.02
+
+admission_gates_v3:
+  core_engine_ids:
+    - etf_zero_eq_defensive_parity
+    - etf_cta_donchian
+    - etf_lowvol_max_quality
+    - etf_global_offensive_trend
+  g1_index_splice:
+    require_proxy_for_late_listing: true
+    max_splice_mdd_degradation: -0.08
+    annual_drag_bps:
+      domestic_equity: 60.0
+      bond: 30.0
+      money: 25.0
+      commodity: 80.0
+      cross_border: 100.0
+      reit: 70.0
+      default: 60.0
+    stress_windows:
+      - window_id: crash_2015
+        start: "2015-06-12"
+        end: "2016-01-29"
+        max_mdd_defensive: -0.15
+        max_mdd_offensive: -0.35
+      - window_id: bear_2018
+        start: "2018-01-26"
+        end: "2018-12-28"
+        max_mdd_defensive: -0.15
+        max_mdd_offensive: -0.30
+      - window_id: dual_2022
+        start: "2022-01-04"
+        end: "2022-10-31"
+        max_mdd_defensive: -0.15
+        max_mdd_offensive: -0.30
+      - window_id: micro_2024
+        start: "2024-01-02"
+        end: "2024-02-08"
+        max_mdd_defensive: -0.10
+        max_mdd_offensive: -0.25
+  g2_lookthrough_overlap:
+    time_avg_overlap_promote: 0.50
+    time_avg_overlap_reject: 0.65
+    stress_overlap_promote: 0.55
+    stress_overlap_reject: 0.70
+    crowded_tailwind_buckets:
+      - CN_LONG_BOND
+      - GOLD
+      - US_CROSS_BORDER
+    crowded_bucket_max_avg_weight: 0.65
+    core_stress_drawdown_threshold: -0.02
+  g3_residual_orthogonality:
+    residual_sharpe_promote: 0.40
+    residual_sharpe_reject: 0.25
+    max_r_squared: 0.45
+    r_squared_reject: 0.60
+    tail_quantile: 0.10
+    tail_corr_promote: 0.35
+    tail_corr_reject: 0.55
+    marginal_weight: 0.10
+    marginal_delta_sharpe_promote: 0.05
+    marginal_delta_mdd_promote: 0.008
+    annualization_days: 252
+    newey_west_lags: 5
+    oos_years: 5
+  g4_counterfactual_stress:
+    bond_drift_haircut_bps_base: -200.0
+    bond_drift_haircut_bps_severe: -300.0
+    cash_drift_haircut_bps: -100.0
+    rate_spike_bps: 80.0
+    rate_spike_duration_days: 60
+    default_long_bond_duration: 7.5
+    min_sharpe_after_base_haircut: 0.50
+    min_cagr_after_base_haircut: 0.015
+    loao_buckets:
+      - GOLD
+      - US_CROSS_BORDER
+      - CN_LONG_BOND
+    loao_max_sharpe_drop_ratio: 0.50
+    loao_min_oos_sharpe: 0.30
+    annualization_days: 252

@@ -1,0 +1,22 @@
+{
+  "account_isolation": "one_account_per_strategy",
+  "book_id": "combo_p_core_growth_pure3_paper_v1",
+  "initial_capital": 1000000.0,
+  "schema_version": "paper_book_config/2.0",
+  "session_schema_version": "paper_session/4.0",
+  "state_schema_version": "paper_book_state/3.0",
+  "strategies": [
+    {
+      "strategy_id": "etf_global_offensive_trend",
+      "strategy_version": "v1"
+    },
+    {
+      "strategy_id": "etf_cta_donchian",
+      "strategy_version": "v1"
+    },
+    {
+      "strategy_id": "etf_zero_eq_defensive_parity",
+      "strategy_version": "v1"
+    }
+  ]
+}

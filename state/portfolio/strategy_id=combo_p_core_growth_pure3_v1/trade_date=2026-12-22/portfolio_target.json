@@ -1,0 +1,73 @@
+{
+  "attribution_by_code": {
+    "159985.SZ": {
+      "etf_global_offensive_trend/v1": 0.2025,
+      "etf_zero_eq_defensive_parity/v1": 0.058255898479888164
+    },
+    "510880.SH": {
+      "etf_cta_donchian/v1": 0.03244148121826837
+    },
+    "511010.SH": {
+      "etf_cta_donchian/v1": 0.07499999999999998,
+      "etf_global_offensive_trend/v1": 0.24750000000000003,
+      "etf_zero_eq_defensive_parity/v1": 0.09587205076005592
+    },
+    "511260.SH": {
+      "etf_cta_donchian/v1": 0.07499999999999998,
+      "etf_zero_eq_defensive_parity/v1": 0.09587205076005592
+    },
+    "511880.SH": {
+      "etf_cta_donchian/v1": 0.045000000000000005
+    },
+    "513100.SH": {
+      "etf_cta_donchian/v1": 0.020262836185819075
+    }
+  },
+  "blocks": [],
+  "breaches": [],
+  "cash_weight": 0.05229568259591255,
+  "policy_sha256": "75fc3f4bbe5619c5734da4af701e76f6313cba2902ac572cb5f3427d77f5a796",
+  "portfolio_id": "combo_p_core_growth_pure3_v1",
+  "post_cap_attribution_by_code": {
+    "159985.SZ": {
+      "etf_global_offensive_trend/v1": 0.2025,
+      "etf_zero_eq_defensive_parity/v1": 0.058255898479888164
+    },
+    "510880.SH": {
+      "etf_cta_donchian/v1": 0.03244148121826837
+    },
+    "511010.SH": {
+      "etf_cta_donchian/v1": 0.07499999999999998,
+      "etf_global_offensive_trend/v1": 0.24750000000000003,
+      "etf_zero_eq_defensive_parity/v1": 0.09587205076005592
+    },
+    "511260.SH": {
+      "etf_cta_donchian/v1": 0.07499999999999998,
+      "etf_zero_eq_defensive_parity/v1": 0.09587205076005592
+    },
+    "511880.SH": {
+      "etf_cta_donchian/v1": 0.045000000000000005
+    },
+    "513100.SH": {
+      "etf_cta_donchian/v1": 0.020262836185819075
+    }
+  },
+  "raw_weights": {
+    "159985.SZ": 0.26075589847988817,
+    "510880.SH": 0.03244148121826837,
+    "511010.SH": 0.4183720507600559,
+    "511260.SH": 0.1708720507600559,
+    "511880.SH": 0.045000000000000005,
+    "513100.SH": 0.020262836185819075
+  },
+  "status": "READY",
+  "target_weights": {
+    "159985.SZ": 0.26075589847988817,
+    "510880.SH": 0.03244148121826837,
+    "511010.SH": 0.4183720507600559,
+    "511260.SH": 0.1708720507600559,
+    "511880.SH": 0.045000000000000005,
+    "513100.SH": 0.020262836185819075
+  },
+  "trade_date": "2026-12-22"
+}

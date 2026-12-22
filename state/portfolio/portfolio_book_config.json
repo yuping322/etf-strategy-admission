@@ -1,0 +1,7 @@
+{
+  "allocation_mode": "static_weight",
+  "breach_policy": "cap_and_park_cash",
+  "portfolio_id": "combo_p_core_growth_pure3_v1",
+  "portfolio_policy_sha256": "75fc3f4bbe5619c5734da4af701e76f6313cba2902ac572cb5f3427d77f5a796",
+  "schema_version": "portfolio_book_config/3.0"
+}

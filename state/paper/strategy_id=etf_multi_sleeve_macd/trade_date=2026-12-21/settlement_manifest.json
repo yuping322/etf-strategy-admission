@@ -1,0 +1,29 @@
+{
+  "accounting_status": "PASS",
+  "cash_sha256": "ea47941044d88a60bf3d6e2b051c234a92ad6125cb87a5923f5ec7ce9a0ca17d",
+  "corporate_actions": [
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 1.1084,
+      "ex_date": "2026-12-22",
+      "security_code": "511010.SH"
+    },
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 2.0381,
+      "ex_date": "2026-12-22",
+      "security_code": "511260.SH"
+    }
+  ],
+  "created_at": "2026-12-22T12:38:00.180313+00:00",
+  "daily_pnl_sha256": "61512e6fbf9abe39d68af51158b6ad6c5f8149a618c85d58723fddf0de8db766",
+  "execution_sha256": "2e1cfa82b035c26cbbbdae632cea070514eb8b773f616aaeaf668e2f0be8f10d",
+  "holdings_sha256": "1b595b9ad779927bfcae8e19e557d850d7f40f0c25d6ddb78860983a9f5199e2",
+  "operational_timeliness": "ON_TIME",
+  "plan_manifest_sha256": "1305d2c597f0607e267a3446dab37145ae1452bc9d262cdc1ef7575d82b4fa81",
+  "schema_version": "paper_session/4.0",
+  "session_id": "etf_multi_sleeve_macd_v1_2026-12-21",
+  "settlement_date": "2026-12-22",
+  "settlement_status": "T1_SETTLED",
+  "split_ratios": {}
+}

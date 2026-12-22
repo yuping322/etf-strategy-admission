@@ -1,4 +1,4 @@
-name: "paper-combo-f-all-weather-5-r1"
+name: "paper-combo-f-all-weather-5-r2"
 
 on:
   schedule:
@@ -13,7 +13,7 @@ on:
       code_ref:
         description: "Pinned git version tag or ref to execute"
         required: false
-        default: "paper-combo-f-all-weather-5-r1"
+        default: "paper-combo-f-all-weather-5-r2"
 
 permissions:
   contents: write
@@ -24,8 +24,8 @@ concurrency:
 
 env:
   # Code pin: checkout this tag for bugfix / replay. Update name, defaults and SHA together when releasing.
-  CODE_VERSION_TAG: paper-combo-f-all-weather-5-r1
-  CODE_VERSION_SHA: "5d8df45a1153f9963f33458f8e35ae958eeff1f0"
+  CODE_VERSION_TAG: paper-combo-f-all-weather-5-r2
+  CODE_VERSION_SHA: "a6e38c7bcaf5c5f3e835f927bf4aaf8c4f85cb2e"
   # Stable routine id (matches portfolio_id stem combo_f_all_weather_5_*).
   COMBO_NAME: combo_f_all_weather_5
   CONFIG_REL: config/daily_paper_combo_f.yaml

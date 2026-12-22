@@ -1,4 +1,4 @@
-name: "paper-combo-d-nextgen-6-r1"
+name: "paper-combo-d-nextgen-6-r2"
 
 on:
   schedule:
@@ -13,7 +13,7 @@ on:
       code_ref:
         description: "Pinned git version tag or ref to execute"
         required: false
-        default: "paper-combo-d-nextgen-6-r1"
+        default: "paper-combo-d-nextgen-6-r2"
 
 permissions:
   contents: write
@@ -24,8 +24,8 @@ concurrency:
 
 env:
   # Code pin: checkout this tag for bugfix / replay. Update name, defaults and SHA together when releasing.
-  CODE_VERSION_TAG: paper-combo-d-nextgen-6-r1
-  CODE_VERSION_SHA: "3e4649049bcdaf5ac34454ccd3aef93663b5fcff"
+  CODE_VERSION_TAG: paper-combo-d-nextgen-6-r2
+  CODE_VERSION_SHA: "07328474ffb619eb1cd968240bc99e900ca9ab30"
   # Stable routine id (matches portfolio_id stem combo_d_nextgen_6_*).
   COMBO_NAME: combo_d_nextgen_6
   CONFIG_REL: config/daily_paper_combo_d.yaml

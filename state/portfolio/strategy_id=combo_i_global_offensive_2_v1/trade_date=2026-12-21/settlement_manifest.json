@@ -1,0 +1,29 @@
+{
+  "accounting_status": "PASS",
+  "cash_sha256": "d910808e34fb1f04dd951c4aef8063d468288f22a3970b10db1ad87309dc3108",
+  "corporate_actions": [
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 1.1084,
+      "ex_date": "2026-12-22",
+      "security_code": "511010.SH"
+    },
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 2.0381,
+      "ex_date": "2026-12-22",
+      "security_code": "511260.SH"
+    }
+  ],
+  "created_at": "2026-12-22T12:35:24.103193+00:00",
+  "daily_pnl_sha256": "ac34b3f2b6257eebc78fbde50c4d0e07cd16c15436264222ad846582c64eece3",
+  "execution_sha256": "9b3a2b78ab634b43fd584331425fa2a070e027f32217b3a3720bbd272ae81539",
+  "holdings_sha256": "6cab4481f17c53ea0c36a16406948d7f241ca18e3a1235fb5443e51fa5461b2e",
+  "operational_timeliness": "ON_TIME",
+  "plan_manifest_sha256": "84b1e041f849b2e3e3924006449812c529f584abd712bb83dae477698f98abc3",
+  "schema_version": "paper_session/4.0",
+  "session_id": "combo_i_global_offensive_2_v1_portfolio_v1_2026-12-21",
+  "settlement_date": "2026-12-22",
+  "settlement_status": "T1_SETTLED",
+  "split_ratios": {}
+}

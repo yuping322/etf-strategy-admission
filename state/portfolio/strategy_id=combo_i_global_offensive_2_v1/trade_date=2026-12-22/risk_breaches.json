@@ -1,0 +1,8 @@
+{
+  "breach_policy": "cap_and_park_cash",
+  "breaches": [],
+  "portfolio_id": "combo_i_global_offensive_2_v1",
+  "schema_version": "portfolio_risk_breaches/1.0",
+  "status": "READY",
+  "trade_date": "2026-12-22"
+}

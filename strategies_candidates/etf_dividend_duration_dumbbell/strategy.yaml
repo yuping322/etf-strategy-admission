@@ -1,0 +1,85 @@
+schema_version: etf_strategy_card/1.0
+strategy_id: etf_dividend_duration_dumbbell
+version: v1
+display_name: ETF Zero-Gold A-Share Dividend + Rate Duration Dumbbell
+status: registered
+family: allocation
+hypothesis:
+  economic_logic: combine a 25% trend-gated domestic dividend sleeve with a 75% lagged
+    CN10Y bond duration sleeve (zero gold, zero US equity)
+  expected_edge: deliver high Sharpe low-drawdown defensive ballast resilient to both
+    low-rate and +250bps rate-shock regimes without gold crowding
+  falsification: simultaneous dividend-equity and long-bond selloff during domestic
+    credit/rate shocks
+universe:
+  sleeves:
+  - broad_style
+  - defensive
+  universe_policy: liquid_etf_v1
+  min_listing_days: 0
+  min_adv_20d_cny: 0
+  clone_policy: best_liquidity_tracking_cost
+signal_definition:
+  implementation: etf_dividend_duration_dumbbell_v1
+  score: pit_signal_weights
+  selection:
+    type: rule_based
+  allocation:
+    type: risk_managed
+  rebalance:
+    type: periodic
+execution:
+  decision_time: T_close
+  effective_from: T_plus_1_open
+  primary_model: next_open
+  alternatives: []
+  max_participation: 0.02
+  min_trade_notional_cny: 10000
+  allow_renormalize_after_reject: false
+data:
+  sources:
+  - logical_name: etf_market_daily
+    known_at: T_close
+  - logical_name: macro_bond_yield
+    known_at: T_minus_1_close
+  - logical_name: etf_instrument_master
+    known_at: effective_interval
+  point_in_time_risks:
+  - listing_date_availability
+  - macro_publication_lag
+evidence:
+  external_project: round1_4_40strategy_discovery_20261222
+  external_code_revision: pending
+  source_evidence_id: etf_dividend_duration_dumbbell_pass_20261222
+  equivalence_status: pending
+  experiment_family: etf_dividend_duration_dumbbell
+  final_experiment_id: pending
+  trial_census_status: missing
+  research_period:
+  - '2016-01-04'
+  - '2021-12-31'
+  validation_period:
+  - '2022-01-04'
+  - '2022-12-30'
+  lockbox_period:
+  - '2023-01-03'
+  - '2026-12-14'
+expected_defects:
+- regime_whipsaw
+risk_budget:
+  max_portfolio_weight: 1.0
+  max_single_etf_weight: 1.0
+  max_sleeve_weight: 1.0
+  max_underlying_index_weight: 1.0
+  max_monthly_turnover: 1.0
+admission:
+  requested_role: Diversifier
+  minimum_decision: Watch
+  hard_blocks:
+  - pit_failed
+  - accounting_unbalanced
+  - no_lockbox
+ownership:
+  owner: etf_research
+  created_at: '2026-12-22T13:00:00+08:00'
+  strategy_entrypoint: etf_dividend_duration_dumbbell:generate_intent

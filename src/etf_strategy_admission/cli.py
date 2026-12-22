@@ -12,6 +12,7 @@ from typing import Any
 
 import yaml
 
+from .admission.cli_handlers import handle_admission_command, register_admission_subparsers
 from .artifacts import sha256_json
 from .automated_governance import (
     build_ai_audit,
@@ -226,18 +227,25 @@ def build_parser() -> argparse.ArgumentParser:
     lock.add_argument("--package", default="analysis_v2")
     lock.add_argument("--api-contract", default="analysis_v2_public_api/1.0")
     lock.add_argument("--source-commit", default="")
+    register_admission_subparsers(sub)
     registry_lock = sub.add_parser("registry-lock")
     registry_lock.add_argument("--project-root", type=Path, default=Path.cwd())
     registry_lock.add_argument("--output", type=Path, required=True)
     registry_lock.add_argument("--parquet-root", type=Path, default=None)
     registry_lock.add_argument("--include-fixtures", action="store_true")
     registry_lock.add_argument("--installed", action="store_true")
+    registry_lock.add_argument("--require-passport", action="store_true")
+    registry_lock.add_argument("--passports-dir", type=Path, default=None)
     registry_verify = sub.add_parser("registry-verify")
     registry_verify.add_argument("--project-root", type=Path, default=Path.cwd())
     registry_verify.add_argument("--lock", type=Path, required=True)
     registry_verify.add_argument("--parquet-root", type=Path, default=None)
     registry_verify.add_argument("--include-fixtures", action="store_true")
     registry_verify.add_argument("--installed", action="store_true")
+    registry_verify.add_argument("--require-passport", action="store_true")
+    registry_verify.add_argument(
+        "--no-verify-weights", dest="verify_weights", action="store_false", default=True
+    )
     evidence = sub.add_parser("evidence-verify")
     evidence.add_argument("--manifest", type=Path, required=True)
     evidence.add_argument("--source-root", type=Path, required=True)
@@ -1213,6 +1221,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(bundle_manifest)
         return 0
+    admission_rc = handle_admission_command(args)
+    if admission_rc is not None:
+        return admission_rc
     if args.command in {"registry-lock", "registry-verify"}:
         project_root = args.project_root.resolve()
         if args.parquet_root is not None:
@@ -1231,6 +1242,8 @@ def main(argv: list[str] | None = None) -> int:
                     project_root=project_root,
                     output=args.output,
                     include_fixtures=args.include_fixtures,
+                    require_passport=args.require_passport,
+                    passports_dir=args.passports_dir,
                 )
             )
             return 0
@@ -1239,6 +1252,8 @@ def main(argv: list[str] | None = None) -> int:
             lock_registry,
             project_root=project_root,
             include_fixtures=args.include_fixtures,
+            require_passport=args.require_passport,
+            verify_weights=args.verify_weights,
         )
         print(json.dumps(receipt, indent=2, sort_keys=True))
         return 0 if receipt["status"] == "PASS" else 1

@@ -148,11 +148,13 @@ def test_synthetic_ca_fallback_when_existing_ca_empty() -> None:
 
 
 def test_combo_m_and_n_configs_and_profiles_valid() -> None:
-    """COMBO M and N must load cleanly, exclude fear_greed, sum to 1.0, and resolve profiles."""
+    """COMBO M/N/O/P must load cleanly, exclude fear_greed, sum to 1.0, and resolve profiles."""
     registry = discover_strategy_registry(REPO_ROOT, pd.DataFrame())
     specs = [
         ("m", "combo_m_core_steady_4_v1", "combo_m_core_steady_4_paper_v1"),
         ("n", "combo_n_core_growth_4_v1", "combo_n_core_growth_4_paper_v1"),
+        ("o", "combo_o_core_steady_macd_4_v1", "combo_o_core_steady_macd_4_paper_v1"),
+        ("p", "combo_p_core_growth_pure3_v1", "combo_p_core_growth_pure3_paper_v1"),
     ]
     for letter, expected_pid, expected_bid in specs:
         policy = load_portfolio_policy(REPO_ROOT / f"config/portfolio_policy_combo_{letter}.yaml")

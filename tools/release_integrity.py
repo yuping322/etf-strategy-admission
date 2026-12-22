@@ -32,6 +32,8 @@ CONFIG_SCHEMA_SPECS: tuple[tuple[str, str, str], ...] = (
     ("portfolio_policy_combo_l.yaml", "portfolio_policy/1.0", "portfolio_policy_combo_l"),
     ("portfolio_policy_combo_m.yaml", "portfolio_policy/1.0", "portfolio_policy_combo_m"),
     ("portfolio_policy_combo_n.yaml", "portfolio_policy/1.0", "portfolio_policy_combo_n"),
+    ("portfolio_policy_combo_o.yaml", "portfolio_policy/1.0", "portfolio_policy_combo_o"),
+    ("portfolio_policy_combo_p.yaml", "portfolio_policy/1.0", "portfolio_policy_combo_p"),
     ("data_sources.yaml", "etf_data_sources/1.0", "data_sources"),
     ("data_catalog.yaml", "etf_data_catalog/1.0", "data_catalog"),
     ("universe_memberships.yaml", "universe_registry/1.0", "universe_memberships"),

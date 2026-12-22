@@ -1,0 +1,126 @@
+schema_version: etf_data_bundle_manifest/1.0
+bundle_id: etf_daily_2026-12-22
+created_at: '2026-12-22T12:18:32.183615+00:00'
+source_provider: tencent_fqkline+eastmoney_kline+eastmoney_nav
+source_version: 2026-12-22/raw_with_adj_factor+csi300_close_vs_sma200_v1+eastmoney_fund_etf_fund_info_em_v2
+tables:
+- logical_name: instrument_master
+  relative_path: instrument_master.parquet
+  row_count: 50
+  columns:
+  - security_code
+  - listing_date
+  - delisting_date
+  - asset_type
+  - product_type
+  - currency
+  - sleeve
+  - sector
+  - underlying_market_id
+  - tracking_index_id
+  - tracking_index_code
+  - tracking_index_status
+  - clone_group_id
+  - settlement_cycle
+  - cross_border
+  - cash_equivalent
+  file_sha256: c51180fb78f4af98b61f7ec0072c7da92e8213679e31d9887c91c5c5183c5758
+  frame_sha256: c5068aee6b90c91fa6e85a1c84f821469d17d5df5dec014092d82f32a1d5be78
+  date_min: null
+  date_max: null
+- logical_name: etf_market_daily
+  relative_path: etf_market_daily.parquet
+  row_count: 25299
+  columns:
+  - trade_date
+  - security_code
+  - open
+  - close
+  - high
+  - low
+  - volume
+  - amount
+  - adj_factor
+  file_sha256: e60a49f004cdc6763752552f13015f123ed6717b8a87b8aa3c515bc004988965
+  frame_sha256: 8b76f765c412d05256fa17af3aea54a02e20f304af578e544875a0fc68e27008
+  date_min: '2024-11-22 00:00:00'
+  date_max: '2026-12-22 00:00:00'
+- logical_name: nav_iopv
+  relative_path: nav_iopv.parquet
+  row_count: 3033
+  columns:
+  - trade_date
+  - security_code
+  - nav
+  - iopv
+  - nav_source
+  file_sha256: 0adbdbdb91d2383faeff9a2dd93f30b6a6a7ccb33f1228fe2d439efdcea43f3f
+  frame_sha256: 114be0ff438afb915d0d1e3b751c4bb8f22b3be8090a27d055c46cdf084f8bad
+  date_min: '2024-11-22 00:00:00'
+  date_max: '2026-12-22 00:00:00'
+- logical_name: benchmark_returns
+  relative_path: benchmark_returns.parquet
+  row_count: 506
+  columns:
+  - trade_date
+  - benchmark_id
+  - benchmark_return
+  file_sha256: 497121f12e0ca88229c5202ff17e3f3250839eb7bf083ac207f7d32c5c401f31
+  frame_sha256: 6cf3d7ea36c7925fbdf0cbcea4e8c6bd7b091efe23685418644128658c88cce1
+  date_min: '2024-11-22 00:00:00'
+  date_max: '2026-12-22 00:00:00'
+- logical_name: tracking_benchmark_returns
+  relative_path: tracking_benchmark_returns.parquet
+  row_count: 6578
+  columns:
+  - trade_date
+  - security_code
+  - benchmark_id
+  - benchmark_return
+  - benchmark_source
+  - tracking_index_id
+  file_sha256: 6ef943ca492b8ba319628596d7e43ff1443823a80e7099aa22b63e4c7bd7501e
+  frame_sha256: ddde75172273e340bc66c20abe5a094cbbdabc615eccf7a4caabc32acab39f1b
+  date_min: '2024-11-22 00:00:00'
+  date_max: '2026-12-22 00:00:00'
+- logical_name: index_market_daily
+  relative_path: index_market_daily.parquet
+  row_count: 1012
+  columns:
+  - trade_date
+  - high
+  - low
+  - close
+  - security_code
+  file_sha256: ce76c813836310a69333e8086585b5e1a468b78e2914daff1d52b80b941197d9
+  frame_sha256: b45a4005b8777233248ad5e31a45609b5dbb89b15d2d1a926d5e035cf0bd7d5d
+  date_min: '2024-11-22 00:00:00'
+  date_max: '2026-12-22 00:00:00'
+- logical_name: regime_daily
+  relative_path: regime_daily.parquet
+  row_count: 506
+  columns:
+  - trade_date
+  - regime_id
+  file_sha256: e83ec40e3439969b906db0eaa30d555988460e5079192fed9e7629948e65fa2c
+  frame_sha256: a9a6b5a4b80857d0ed26c5becc0efa73c185ef8e97e5c5b93188cd98ec1e0516
+  date_min: '2024-11-22 00:00:00'
+  date_max: '2026-12-22 00:00:00'
+- logical_name: corporate_actions
+  relative_path: corporate_actions.parquet
+  row_count: 42
+  columns:
+  - ex_date
+  - security_code
+  - action_type
+  - cash_per_share
+  - split_ratio
+  - source
+  - known_at
+  file_sha256: bc713f5985a9313fa5bb12acf71708f0e0bf3a24008316668f8cf1841338e925
+  frame_sha256: ab1e16dc66272d16f5361c8085df6fa57e3961582db565b056aa15bf5b08ced4
+  date_min: null
+  date_max: null
+adjustment_policy: Raw OHLCV for execution/accounting + adj_factor for HFQ signals
+  + corporate_actions
+price_basis: raw_with_adj_factor

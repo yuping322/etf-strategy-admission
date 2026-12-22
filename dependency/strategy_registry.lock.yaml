@@ -111,6 +111,7 @@ strategies:
   card_sha256: 303bad9ecaa499b8772488839f842f983f41c024d03109498cd35f31bb993b35
   profile_sha256:
     dual_ma_bond_park_v1: bae8233e058a81974c95ae836fd35f4a7b54ed183ee926598ab9c9058577d0c9
+    dual_ma_mmf_park_v2: e36f2ddc9ccb166ca10d3eebf1d2642d5872f2a952b9e7e18a6e3ae5d28eb0b2
     fixture_v1: 0869789ba0cd3d7e0e83a5146deb228d07d04d975f535bf096b72e4146be28be
   data_requirements_sha256: 7a75a94b9e1e180703f2789829736ff6f9ebd6488ea1e18e7341e7efe99ae831
 - strategy_id: etf_epo_lowcorr
@@ -288,6 +289,7 @@ strategies:
   card_sha256: 8e79ec9c6c5a3dc99714a4969b3489477f6500d7e711cf2096092dd8e8d19763
   profile_sha256:
     dampened_rsrs_v2: b7826e6172aa0b4f073e83114b674bdaa91bbef554dae93d13c60ff5fe1fb4dc
+    dampened_rsrs_weekly_v3: 562aa7c65cf9cb78236a07c832f8238848f82e359beb5c2b94e23584b4bd7cb3
     fixture_v1: b5495f9eaac1aac922e8acbf51306035baf51fc564bf8df4b7b84132f5e95b97
     jk2bt_v1: baeba575b07203507523f70918cf32e91a02b0af3927830b1af6e5136d797f47
   data_requirements_sha256: 82cc5cd11917fd2664b2501242ce70890ce76a1ac11eb01bec06e1f53c453adf

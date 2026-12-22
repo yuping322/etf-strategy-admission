@@ -21,8 +21,9 @@
 - [README](../README.md)：项目定位、边界和原则。
 - [大白话说明](guides/PLAIN_LANGUAGE_OVERVIEW.md)：从研究候选到退出的完整过程。
 - [当前状态](operations/CURRENT_STATE.md)：今天实际完成了什么。
-- [Paper 例行发布对照表](operations/PAPER_RELEASES.md)：COMBO A–I 工作流、Cron 与状态分支总览。
-- [策略准入与 12 年压测台账](strategy_admission_ledger.md)：27 策略分层与三档组合（COMBO G/H/I）实证结果。
+- [Paper 例行发布对照表](operations/PAPER_RELEASES.md)：COMBO A–L 模拟盘发布清单、钉住版本、定时与验收回执。
+- [20/60/120 日例行前瞻与赛马淘汰计划](operations/ROUTINE_FORWARD_REVIEW_PLAN.md)：首日验收、20 日预警、60 日精简至 2–3 套主力及 120 日实盘门禁。
+- [策略准入与 12 年压测台账](strategy_admission_ledger.md)：注册策略分层与三档组合（COMBO G/H/I）实证结果（当前注册表共 34 策略）。
 
 ## 架构
 

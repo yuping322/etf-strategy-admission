@@ -538,3 +538,105 @@ def test_all_combo_configs_have_unique_staggered_gha_workflows_and_sync_flags() 
     assert "--sync-macro" in wf_k_txt
     sh_txt = (repo_root / "tools" / "run_gha_combo_paper.sh").read_text(encoding="utf-8")
     assert "macro_fx_usdcny.parquet" in sh_txt
+
+
+def test_summarize_combo_horse_race_cli_end_to_end(tmp_path: Path, monkeypatch: object) -> None:
+    """Horse-race CLI reads paper_session/4.0 layout and skips sub-strategies and late runs."""
+    import importlib.util
+    import json
+    import sys
+
+    import pandas as pd
+
+    repo_root = Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location(
+        "summarize_combo_horse_race",
+        repo_root / "tools" / "summarize_combo_horse_race.py",
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, mod)  # type: ignore[attr-defined]
+    spec.loader.exec_module(mod)
+
+    dates = pd.bdate_range("2026-09-01", periods=25)
+    for combo_id, daily_step in (("combo_g_state", 0.0005), ("combo_i_state", 0.0012)):
+        combo_dir = tmp_path / combo_id
+        jobs_dir = combo_dir / "state" / "jobs"
+        nav = 1_000_000.0
+        for idx, dt in enumerate(dates):
+            ds = dt.date().isoformat()
+            # Real daily_paper.py job manifest path.
+            jdir = jobs_dir / f"job_id=daily_paper_{ds}_001"
+            jdir.mkdir(parents=True, exist_ok=True)
+            (jdir / "manifest.json").write_text(
+                json.dumps({"status": "PASS"}),
+                encoding="utf-8",
+            )
+            # Real portfolio session layout.
+            sdir = (
+                combo_dir / "state" / "portfolio" / f"strategy_id={combo_id}" / f"trade_date={ds}"
+            )
+            sdir.mkdir(parents=True, exist_ok=True)
+            nav *= 1.0 + daily_step * (1.0 if idx % 3 != 0 else -0.2)
+            (sdir / "settlement_manifest.json").write_text(
+                json.dumps(
+                    {
+                        "settlement_date": ds,
+                        "settlement_status": "T1_SETTLED",
+                        "accounting_status": "PASS",
+                        "operational_timeliness": "ON_TIME",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            pd.DataFrame(
+                {
+                    "trade_date": [ds],
+                    "nav": [nav],
+                    "explicit_fees": [8.0],
+                    "filled_notional": [10_000.0],
+                }
+            ).to_parquet(sdir / "daily_portfolio_pnl.parquet", index=False)
+
+            # Decoy sub-strategy under state/paper/ (sorts before portfolio/!) must be ignored.
+            pdir = (
+                combo_dir / "state" / "paper" / "strategy_id=sub_strat" / f"trade_date={ds}"
+            )
+            pdir.mkdir(parents=True, exist_ok=True)
+            pd.DataFrame({"trade_date": [ds], "nav": [999.0]}).to_parquet(
+                pdir / "daily_portfolio_pnl.parquet",
+                index=False,
+            )
+
+        # Add 1 ADR-019 LATE_SETTLEMENT session; must NOT count toward valid_sessions.
+        late_ds = (dates[-1] + pd.offsets.BDay(1)).date().isoformat()
+        ldir = (
+            combo_dir / "state" / "portfolio" / f"strategy_id={combo_id}" / f"trade_date={late_ds}"
+        )
+        ldir.mkdir(parents=True, exist_ok=True)
+        (ldir / "settlement_manifest.json").write_text(
+            json.dumps(
+                {
+                    "settlement_date": late_ds,
+                    "settlement_status": "T1_SETTLED",
+                    "accounting_status": "PASS",
+                    "operational_timeliness": "LATE_SETTLEMENT",
+                }
+            ),
+            encoding="utf-8",
+        )
+        pd.DataFrame({"trade_date": [late_ds], "nav": [500_000.0]}).to_parquet(
+            ldir / "daily_portfolio_pnl.parquet",
+            index=False,
+        )
+
+    out_md = tmp_path / "horse_race.md"
+    assert mod.main(["--state-root", str(tmp_path), "--output", str(out_md)]) == 0
+    txt = out_md.read_text(encoding="utf-8")
+    assert "`combo_g_state`" in txt
+    assert "`combo_i_state`" in txt
+    assert "| 25 | WARN_20D |" in txt
+    assert "8.0 bps" in txt
+    assert "100.0%" in txt
+    assert "Pairwise Daily Return Correlations" in txt
+

@@ -1,5 +1,16 @@
 # 当前状态
 
+## 2026-12-21 · R7 补丁合入（看板/赛马工具、新配置与前瞻复评规范）
+
+基于 `origin/main`（`4699c18`，34 策略 / `COMBO A–L` 独立 `-r1` 钉住发布）选择性合入 Drive R7 补丁并完成逻辑修复（未覆盖任何 `4699c18` 钉住工作流、Node 24 Action pin 或 `PAPER_RELEASES.md`）：
+
+- **新增研究/前瞻看板工具（修复全部审计阻断项）**：
+  - `scripts/summarize_paper_combos.py`：原生回测组合看板（修复 `cross_border` QDII 被 `"fi"` 误判为债基、`< 2` 交易日崩溃、全现金日未计入 `cash_mmf`、非有限相关性及 `ruff` 格式）。
+  - `tools/summarize_combo_horse_race.py`：20/60/120 日前瞻纸盘赛马 CLI（适配真实 `paper_session/4.0` 目录 `state/portfolio/strategy_id=*/trade_date=*/daily_portfolio_pnl.parquet` 与 `state/jobs/job_id=*/manifest.json`，排除 `state/paper/` 子策略干扰，落实 ADR-019 `ON_TIME` 过滤与 `95%`/`15 bps` 门禁）。
+- **新增配置与锁文件同步**：合入 `dual_ma_mmf_park_v2.yaml` 与 `dampened_rsrs_weekly_v3.yaml` 并更新 `dependency/strategy_registry.lock.yaml`（34 策略 `registry-verify` PASS）。
+- **暂缓项**：`usd_trend_10y_park_v2.yaml`（`511260.SH` 不在 `analysis_v2_lowvol_beta_pool`，会静默退回现金）及 `COMBO J/K` 就地配置修改（违反已钉住 `r1` 不可就地变更与 `AGENTS.md` Rule #5）未合入。
+- **契约测试与文档**：新增 `tests/unit/test_optional_dataset_contract.py` 与真实 `paper_session/4.0` 端到端赛马单测；新增 `docs/operations/ROUTINE_FORWARD_REVIEW_PLAN.md`，更新 `docs/index.md` 与 `docs/strategy_admission_ledger.md`（§4.4）。
+
 ## 2026-12-21 · Batch Personal
 
 个人前瞻运行时单独回移交易日历修复，保留原有策略和账本。中断恢复按实际处理交易日标记延迟结算，缺失计划继续使用工程恢复分类。已补齐回归测试，见 [ADR-019](../decisions/ADR-019-forward-recovery-timeliness.md)。

@@ -1728,11 +1728,16 @@ def _synthesize_missing_corporate_actions_from_adj_factor(
     work["prev_adj"] = work.groupby("security_code")["adj_factor"].shift(1)
     work["prev_close"] = work.groupby("security_code")["close"].shift(1)
     work["ratio"] = work["adj_factor"] / work["prev_adj"]
+    has_existing_ca = existing_ca is not None and not existing_ca.empty
     jumps = work[
         work["prev_adj"].gt(0)
         & work["prev_close"].gt(0)
         & work["ratio"].notna()
-        & (work["ratio"] - 1.0).abs().gt(1e-4)
+        & (
+            (work["ratio"].ge(1.25) | work["ratio"].le(0.80))
+            if has_existing_ca
+            else (work["ratio"].ge(1.25) | work["ratio"].le(0.80) | work["ratio"].ge(1.015))
+        )
     ]
     if jumps.empty:
         return existing_ca
@@ -1755,7 +1760,7 @@ def _synthesize_missing_corporate_actions_from_adj_factor(
                     "split_ratio": ratio,
                 }
             )
-        elif ratio > 1.0001:
+        elif not has_existing_ca and ratio >= 1.015:
             div_ps = prev_close * (1.0 - 1.0 / ratio)
             if div_ps > 0.0:
                 synth_rows.append(
@@ -1767,16 +1772,6 @@ def _synthesize_missing_corporate_actions_from_adj_factor(
                         "split_ratio": 1.0,
                     }
                 )
-        elif ratio < 0.9999:
-            synth_rows.append(
-                {
-                    "ex_date": ex_dt,
-                    "security_code": code,
-                    "action_type": "reverse_split",
-                    "cash_per_share": 0.0,
-                    "split_ratio": ratio,
-                }
-            )
 
     if not synth_rows:
         return existing_ca

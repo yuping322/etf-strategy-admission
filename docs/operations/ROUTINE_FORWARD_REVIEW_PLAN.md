@@ -1,13 +1,13 @@
 # 例行前瞻纸盘运行与 20 / 60 / 120 日赛马淘汰计划
 
-更新时间：2026-12-22（覆盖 **34 个正式策略** / **`COMBO A–N` 14 套独立 `-r1` 钉住发布组合**，其中 `COMBO M / N` 为去 `fear_greed` 核心稳健/核心进取基本盘主线）。
+更新时间：2026-12-22（覆盖 **34 个正式策略** / **`COMBO A–P` 16 套独立 `-r1` 钉住发布组合**，其中 `COMBO M / O` 为去 `fear_greed` 核心稳健双决赛、`COMBO N / P` 为去 `fear_greed` 核心进取双决赛）。
 
 ## 1. 核心原则：从“加策略”切换到“攒证据 + 做减法”
 
-当前工程底座与 14 套例行纸盘（`COMBO A–N`）已全部就绪。在完成 60 个有效交易日前瞻观察前：
+当前工程底座与 16 套例行纸盘（`COMBO A–P`）已全部就绪。在完成 60 个有效交易日前瞻观察前：
 - **冻结参数与池子**：不对已上线 `r1` 组合做就地参数微调或临时换标的（例如 E1 中的 `usd_trend_10y_park_v2` 及 `COMBO J/K` 就地配置改动已暂缓，后续如需升级必须走独立 `v2` / `-r2` 版本）。
-- **赛马而非全买**：`COMBO A–L` 与新增去 `fear_greed` 双主线 **`COMBO M`（稳健基本盘）/ `COMBO N`（进取基本盘）** 同台前瞻赛马；60 日复评后只保留 **2–3 套**进入小资金实盘，其余停用或归档。
-- **全部组合独立钉住版本**：`COMBO A–N` 均已按独立 `paper-combo-*-r1` tag 与 commit SHA 钉住（详见 [PAPER_RELEASES.md](PAPER_RELEASES.md)），并由次日巡检工作流 `paper-health.yml` 校验回执。
+- **赛马而非全买**：`COMBO A–L` 与新增去 `fear_greed` 双主线四决赛（核心稳健 **`COMBO M` vs `COMBO O`** / 核心进取 **`COMBO N` vs `COMBO P`**）同台前瞻赛马；60 日复评后只保留 **2–3 套**进入小资金实盘，其余停用或归档。
+- **全部组合独立钉住版本**：`COMBO A–P` 均已按独立 `paper-combo-*-r1` tag 与 commit SHA 钉住（详见 [PAPER_RELEASES.md](PAPER_RELEASES.md)），并由次日巡检工作流 `paper-health.yml` 校验回执。
 
 ---
 

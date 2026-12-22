@@ -192,6 +192,20 @@ def test_combo_m_and_n_workflows_pinned_and_staggered() -> None:
             "paper-state/combo-n-core-growth-4",
             "49 10 * * 1-5",
         ),
+        (
+            "paper-combo-o-core-steady-macd-4.yml",
+            "paper-combo-o-core-steady-macd-4-r1",
+            "config/daily_paper_combo_o.yaml",
+            "paper-state/combo-o-core-steady-macd-4",
+            "54 10 * * 1-5",
+        ),
+        (
+            "paper-combo-p-core-growth-pure3.yml",
+            "paper-combo-p-core-growth-pure3-r1",
+            "config/daily_paper_combo_p.yaml",
+            "paper-state/combo-p-core-growth-pure3",
+            "59 10 * * 1-5",
+        ),
     ]
     for fname, tag, cfg_rel, branch, cron in wf_specs:
         path = REPO_ROOT / ".github" / "workflows" / fname

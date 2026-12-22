@@ -1,5 +1,13 @@
 # 当前状态
 
+## 2026-12-22 · 补齐核心基本盘双决赛对决 `COMBO O / P`
+
+在不改动任何既有 `COMBO A–N` 配置、工作流、钉住标签或历史账本的前提下，新增其余两套去 `fear_greed` 核心基本盘决赛组合，使稳健主线（`M` vs `O`）与进取主线（`N` vs `P`）在 GitHub Actions 独立同台运行：
+
+- `COMBO O`（`combo_o_core_steady_macd_4_v1`，`paper-combo-o-core-steady-macd-4-r1` @ `cca5679`，cron `54 10 * * 1-5` / 18:54 CST）：`0.40 zero_eq_def_growth_5etf_v2 + 0.25 cta_dual_speed_liquid_v2 + 0.20 global_off_4etf_ma200_v2 + 0.15 macd_monthly_v1`。12Y 干净 PIT 实测 `+8.58%` / SR `1.45` / MDD `-6.76%` / Calmar `1.27` / 5Y OOS `+10.99%` (SR `1.61`, MDD `-6.76%`) / 2022 熊市 `+7.20%` / Boot95 `-11.38%`。
+- `COMBO P`（`combo_p_core_growth_pure3_v1`，`paper-combo-p-core-growth-pure3-r1` @ `cca5679`，cron `59 10 * * 1-5` / 18:59 CST）：`0.45 global_off_4etf_ma200_v2 + 0.30 cta_dual_speed_liquid_v2 + 0.25 zero_eq_def_growth_5etf_v2`。12Y 干净 PIT 实测 `+9.99%` / SR `1.30` / MDD `-10.41%` / Calmar `0.96` / 5Y OOS `+12.61%` (SR `1.49`, MDD `-7.58%`) / 2022 熊市 `+5.24%` / Boot95 `-16.85%`。
+- 两者均开启 `exempt_defensive_from_concentration_caps: true`、`--sync-nav`（`global_offensive_4etf_pool`），并登记至 `tools/release_integrity.py`。全仓现共 **16 套独立组合（`COMBO A–P`）**，分钟槽位全局唯一。
+
 ## 2026-12-22 · 修复假除权合成 Bug 并新增去 `fear_greed` 核心基本盘 `COMBO M / N`
 
 在不改动任何既有 `COMBO A–L` 配置、工作流、钉住标签或历史账本的前提下，完成两项收口：

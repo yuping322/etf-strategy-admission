@@ -115,8 +115,9 @@ def membership_hash(frame: pd.DataFrame) -> str:
 
 
 def write_membership(frame: pd.DataFrame, path: str | Path) -> str:
+    from .export import atomic_write_parquet
+
     validate_membership(frame)
     target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    frame.to_parquet(target, index=False)
+    atomic_write_parquet(frame, target, index=False)
     return membership_hash(frame)

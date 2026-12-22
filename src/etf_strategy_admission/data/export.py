@@ -15,6 +15,7 @@ from typing import Any
 
 import pandas as pd
 
+from ..core.io import atomic_write_parquet as _core_atomic_write_parquet
 from .bundle import write_bundle_manifest
 from .contracts import (
     ETFDataProvider,
@@ -22,6 +23,12 @@ from .contracts import (
     validate_instrument_master,
     validate_price_panel,
 )
+
+
+def atomic_write_parquet(frame: pd.DataFrame, path: str | Path, *, index: bool = False) -> Path:
+    """Atomically write a DataFrame to parquet via a same-directory temp file and os.replace."""
+    return _core_atomic_write_parquet(path, frame, index=index)
+
 
 _DATASET_FILES = {
     "etf_nav_iopv": "nav_iopv.parquet",
@@ -82,8 +89,8 @@ def export_bundle(
         prices = provider.prices(start, end).copy()
         validate_instrument_master(instruments)
         validate_price_panel(prices)
-        instruments.to_parquet(staging / "instrument_master.parquet", index=False)
-        prices.to_parquet(staging / "etf_market_daily.parquet", index=False)
+        atomic_write_parquet(instruments, staging / "instrument_master.parquet", index=False)
+        atomic_write_parquet(prices, staging / "etf_market_daily.parquet", index=False)
 
         loader = getattr(provider, "dataset", None)
         for logical_name in requested:
@@ -97,7 +104,7 @@ def export_bundle(
                 raise ValueError(f"requested dataset {logical_name} is unavailable or empty")
             if logical_name == "corporate_actions":
                 validate_corporate_actions(frame)
-            frame.to_parquet(staging / _DATASET_FILES[logical_name], index=False)
+            atomic_write_parquet(frame, staging / _DATASET_FILES[logical_name], index=False)
 
         if benchmark_id is not None:
             benchmark_loader = getattr(provider, "benchmark_returns", None)
@@ -109,7 +116,7 @@ def export_bundle(
             benchmark = benchmark.copy()
             if "benchmark_id" not in benchmark.columns:
                 benchmark["benchmark_id"] = str(benchmark_id)
-            benchmark.to_parquet(staging / "benchmark_returns.parquet", index=False)
+            atomic_write_parquet(benchmark, staging / "benchmark_returns.parquet", index=False)
 
         snapshot = provider.snapshot()
         manifest = write_bundle_manifest(
@@ -136,4 +143,4 @@ def export_bundle(
         return destination / manifest.name
 
 
-__all__ = ["export_bundle"]
+__all__ = ["atomic_write_parquet", "export_bundle"]

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
+import warnings
 import zipfile
 from email.parser import Parser
 from pathlib import Path
@@ -10,12 +10,14 @@ from typing import Any
 
 import yaml
 
-from ..primitives import atomic_write_text
+from ..core.hashing import sha256_file
+from ..core.io import atomic_write_text
 
 SCHEMA_VERSION = "etf_strategy_wheel_lock/1.0"
 
 
-def write_wheel_lock(wheel_dir: Path, output: Path) -> Path:
+def write_strategy_wheels_lock(wheel_dir: Path, output: Path) -> Path:
+    """Create a content lock file for a directory of strategy wheels."""
     wheels = sorted(wheel_dir.glob("*.whl"))
     if not wheels:
         raise ValueError(f"no wheels found under {wheel_dir}")
@@ -25,6 +27,17 @@ def write_wheel_lock(wheel_dir: Path, output: Path) -> Path:
         yaml.safe_dump({"schema_version": SCHEMA_VERSION, "wheels": entries}, sort_keys=False),
     )
     return output
+
+
+def write_wheel_lock(wheel_dir: Path, output: Path) -> Path:
+    """Deprecated alias for :func:`write_strategy_wheels_lock`."""
+    warnings.warn(
+        "dependency.wheel_lock.write_wheel_lock is deprecated; "
+        "use write_strategy_wheels_lock instead",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return write_strategy_wheels_lock(wheel_dir, output)
 
 
 def verify_wheel_lock(path: Path, wheel_dir: Path) -> dict[str, Any]:
@@ -101,7 +114,7 @@ def _wheel_entry(path: Path) -> dict[str, str]:
         "distribution": distribution,
         "version": version,
         "strategy_id": strategy_id,
-        "sha256": _sha256_file(path),
+        "sha256": sha256_file(path),
     }
 
 
@@ -124,11 +137,3 @@ def _wheel_metadata(path: Path) -> tuple[str, str, str]:
         version,
         str(card.get("strategy_id", "")),
     )
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()

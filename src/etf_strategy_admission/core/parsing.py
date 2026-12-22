@@ -1,0 +1,140 @@
+"""Canonical strict parsing and trade-date normalization helpers."""
+
+from __future__ import annotations
+
+import math
+from typing import Any, overload
+
+import numpy as np
+import pandas as pd
+
+from .time import SHANGHAI_TZ
+
+_TRUE_STRINGS = frozenset({"true", "1", "yes", "y", "on"})
+_FALSE_STRINGS = frozenset({"false", "0", "no", "n", "off"})
+
+
+def parse_strict_bool(value: Any, field_name: str = "") -> bool:
+    """Strictly parse a boolean value, rejecting ``"false"``/``"0"``/``NaN`` misconversion."""
+    label = field_name or "value"
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+    if value is None:
+        raise ValueError(f"invalid boolean for {label}: {value!r}")
+    if isinstance(value, (int, np.integer)):
+        ival = int(value)
+        if ival == 1:
+            return True
+        if ival == 0:
+            return False
+        raise ValueError(f"invalid boolean for {label}: {value!r}")
+    if isinstance(value, (float, np.floating)):
+        fval = float(value)
+        if not math.isfinite(fval):
+            raise ValueError(f"invalid boolean for {label}: {value!r}")
+        if fval.is_integer():
+            ival = int(fval)
+            if ival == 1:
+                return True
+            if ival == 0:
+                return False
+        raise ValueError(f"invalid boolean for {label}: {value!r}")
+    if isinstance(value, str):
+        token = value.strip().lower()
+        if token in _TRUE_STRINGS:
+            return True
+        if token in _FALSE_STRINGS:
+            return False
+        raise ValueError(f"invalid boolean for {label}: {value!r}")
+    raise ValueError(f"invalid boolean for {label}: {value!r}")
+
+
+def parse_strict_bool_series(
+    series: pd.Series,
+    default: bool = False,
+    *,
+    field_name: str = "",
+) -> pd.Series:
+    """Strictly parse a boolean Series, mapping null/NaN entries to ``default``."""
+    default_bool = parse_strict_bool(default, field_name="default")
+    label = field_name or (str(series.name) if series.name is not None else "series")
+    parsed: list[bool] = []
+    for item in series:
+        if item is None:
+            parsed.append(default_bool)
+            continue
+        if isinstance(item, (float, np.floating)) and math.isnan(float(item)):
+            parsed.append(default_bool)
+            continue
+        if not isinstance(item, (str, bytes)):
+            try:
+                if pd.isna(item):
+                    parsed.append(default_bool)
+                    continue
+            except (TypeError, ValueError):
+                pass
+        parsed.append(parse_strict_bool(item, field_name=label))
+    return pd.Series(parsed, index=series.index, name=series.name, dtype=bool)
+
+
+def require_finite_float(value: Any, field_name: str = "") -> float:
+    """Convert ``value`` to a finite float, rejecting booleans, NaN, and ±Infinity."""
+    label = field_name or "value"
+    if isinstance(value, (bool, np.bool_)) or value is None:
+        raise ValueError(f"{label} must be a finite float, got {value!r}")
+    try:
+        result = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} must be a finite float, got {value!r}") from exc
+    if not math.isfinite(result):
+        raise ValueError(f"{label} must be a finite float, got {value!r}")
+    return result
+
+
+@overload
+def normalize_trade_date(values: pd.Series) -> pd.Series: ...
+
+
+@overload
+def normalize_trade_date(values: pd.Index) -> pd.DatetimeIndex: ...  # type: ignore[overload-cannot-match]
+
+
+@overload
+def normalize_trade_date(values: Any) -> pd.Timestamp: ...  # type: ignore[overload-cannot-match]
+
+
+def normalize_trade_date(values: Any) -> pd.Series | pd.DatetimeIndex | pd.Timestamp:
+    """Normalize trade-date scalars, Series, or Indexes to tz-naive Shanghai midnight.
+
+    Timezone-aware inputs are converted to ``Asia/Shanghai`` before dropping
+    timezone info and normalizing to midnight.  Unparseable values coerce to
+    ``NaT``.
+    """
+    if isinstance(values, pd.Series):
+        parsed = pd.to_datetime(values, errors="coerce")
+        if isinstance(parsed.dtype, pd.DatetimeTZDtype):
+            parsed = parsed.dt.tz_convert(SHANGHAI_TZ).dt.tz_localize(None)
+        return parsed.dt.normalize()
+    if isinstance(values, pd.Index):
+        parsed_idx = pd.to_datetime(values, errors="coerce")
+        if isinstance(parsed_idx, pd.DatetimeIndex):
+            if parsed_idx.tz is not None:
+                parsed_idx = parsed_idx.tz_convert(SHANGHAI_TZ).tz_localize(None)
+            return parsed_idx.normalize()
+        return pd.DatetimeIndex(parsed_idx).normalize()
+    ts = pd.to_datetime(values, errors="coerce")
+    if pd.isna(ts):
+        return pd.NaT
+    if not isinstance(ts, pd.Timestamp):
+        ts = pd.Timestamp(ts)
+    if ts.tzinfo is not None:
+        ts = ts.tz_convert(SHANGHAI_TZ).tz_localize(None)
+    return ts.normalize()
+
+
+__all__ = [
+    "normalize_trade_date",
+    "parse_strict_bool",
+    "parse_strict_bool_series",
+    "require_finite_float",
+]

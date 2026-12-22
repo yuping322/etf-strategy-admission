@@ -13,6 +13,8 @@ build/
 var/
 *.py[cod]
 *.log
+logs/
+*_log.txt
 .env
 .env.*
 cron.env

@@ -2,7 +2,8 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-RELEASE_ROOT="${ETF_ADMISSION_RELEASE_ROOT:-/Users/yuping/.etf-strategy-admission/releases}"
+ADMISSION_HOME="${ETF_ADMISSION_HOME:-$HOME/.etf-strategy-admission}"
+RELEASE_ROOT="${ETF_ADMISSION_RELEASE_ROOT:-${ADMISSION_HOME}/releases}"
 RELEASE_ID="${ETF_ADMISSION_RELEASE_ID:-$(date -u +%Y%m%dT%H%M%SZ)-workspace}"
 if [[ ! "$RELEASE_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || [[ "$RELEASE_ID" == *..* ]]; then
   echo "invalid ETF_ADMISSION_RELEASE_ID (allowed [A-Za-z0-9._-], no '..'): $RELEASE_ID" >&2

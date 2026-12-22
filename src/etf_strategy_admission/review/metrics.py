@@ -5,6 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from ..core.metrics import TRADING_DAYS_PER_YEAR
+
 
 def max_drawdown(nav: pd.Series) -> float:
     values = pd.to_numeric(nav, errors="coerce").dropna()
@@ -18,7 +20,7 @@ def max_drawdown(nav: pd.Series) -> float:
 
 def metrics(
     daily: pd.DataFrame,
-    periods_per_year: int = 252,
+    periods_per_year: int = TRADING_DAYS_PER_YEAR,
     *,
     risk_free_rate: float = 0.0,
 ) -> dict[str, float]:

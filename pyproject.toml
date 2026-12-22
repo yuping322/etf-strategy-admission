@@ -55,3 +55,90 @@ select = ["E", "F", "I", "UP"]
 [tool.mypy]
 ignore_missing_imports = true
 explicit_package_bases = true
+
+[tool.importlinter]
+root_package = "etf_strategy_admission"
+include_external_packages = false
+
+[[tool.importlinter.contracts]]
+name = "L0 shared kernel must not depend on L1/L2/L3 or cli"
+type = "forbidden"
+source_modules = [
+  "etf_strategy_admission.core",
+  "etf_strategy_admission.data",
+  "etf_strategy_admission.intent",
+  "etf_strategy_admission.execution",
+  "etf_strategy_admission.accounting",
+  "etf_strategy_admission.dependency",
+  "etf_strategy_admission.registry_capabilities",
+]
+forbidden_modules = [
+  "etf_strategy_admission.admission",
+  "etf_strategy_admission.governance",
+  "etf_strategy_admission.rules",
+  "etf_strategy_admission.decision",
+  "etf_strategy_admission.runner",
+  "etf_strategy_admission.periodic",
+  "etf_strategy_admission.automated_governance",
+  "etf_strategy_admission.research",
+  "etf_strategy_admission.runtime",
+  "etf_strategy_admission.daily_paper",
+  "etf_strategy_admission.forward",
+  "etf_strategy_admission.paper",
+  "etf_strategy_admission.paper_book",
+  "etf_strategy_admission.daily_report",
+  "etf_strategy_admission.cli",
+]
+
+[[tool.importlinter.contracts]]
+name = "L1 admission and governance must not depend on L2/L3 or cli"
+type = "forbidden"
+source_modules = [
+  "etf_strategy_admission.admission",
+  "etf_strategy_admission.governance",
+  "etf_strategy_admission.rules",
+]
+forbidden_modules = [
+  "etf_strategy_admission.research",
+  "etf_strategy_admission.runtime",
+  "etf_strategy_admission.daily_paper",
+  "etf_strategy_admission.forward",
+  "etf_strategy_admission.paper",
+  "etf_strategy_admission.paper_book",
+  "etf_strategy_admission.daily_report",
+  "etf_strategy_admission.cli",
+]
+
+[[tool.importlinter.contracts]]
+name = "L2 research must not depend on L3 runtime or cli"
+type = "forbidden"
+source_modules = [
+  "etf_strategy_admission.research",
+]
+forbidden_modules = [
+  "etf_strategy_admission.runtime",
+  "etf_strategy_admission.daily_paper",
+  "etf_strategy_admission.forward",
+  "etf_strategy_admission.paper",
+  "etf_strategy_admission.paper_book",
+  "etf_strategy_admission.daily_report",
+  "etf_strategy_admission.cli",
+]
+
+[[tool.importlinter.contracts]]
+name = "L3 runtime must not depend on L1/L2 or cli"
+type = "forbidden"
+source_modules = [
+  "etf_strategy_admission.runtime",
+]
+forbidden_modules = [
+  "etf_strategy_admission.admission",
+  "etf_strategy_admission.governance",
+  "etf_strategy_admission.rules",
+  "etf_strategy_admission.decision",
+  "etf_strategy_admission.runner",
+  "etf_strategy_admission.periodic",
+  "etf_strategy_admission.automated_governance",
+  "etf_strategy_admission.research",
+  "etf_strategy_admission.cli",
+]

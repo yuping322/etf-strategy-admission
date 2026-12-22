@@ -15,6 +15,7 @@ from .artifacts import (
     sha256_json,
     write_json,
 )
+from .core.io import atomic_write_csv
 from .review.overfitting import trial_census
 
 
@@ -50,7 +51,7 @@ def build_trial_census_artifact(
         "observations": observations,
     }
     try:
-        trials.to_csv(staging / "trial_matrix.csv", index=False)
+        atomic_write_csv(staging / "trial_matrix.csv", trials, index=False)
         summary: dict[str, Any] = trial_census(
             trials,
             observed_sharpe=observed_sharpe,

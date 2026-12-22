@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import importlib.metadata
 from pathlib import Path
 from typing import Any
@@ -10,6 +9,7 @@ from typing import Any
 import tomllib
 import yaml
 
+from ..core.hashing import sha256_file as _sha256_file
 from ..primitives import atomic_write_text
 from ..registry import RegisteredStrategy, StrategyRegistry
 
@@ -175,9 +175,4 @@ def _strategy_module_hash(bundle: Path, entrypoint: str) -> str:
     return ""
 
 
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+

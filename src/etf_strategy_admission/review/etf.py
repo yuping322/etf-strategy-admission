@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from ..core.metrics import TRADING_DAYS_PER_YEAR
 from .metrics import max_drawdown
 from .overfitting import trial_census
 
@@ -50,7 +51,7 @@ def tracking_error_board(
     date_column: str = "trade_date",
     return_column: str = "return",
     benchmark_column: str = "benchmark_return",
-    periods_per_year: int = 252,
+    periods_per_year: int = TRADING_DAYS_PER_YEAR,
     not_applicable_codes: set[str] | None = None,
 ) -> pd.DataFrame:
     """Calculate ETF-vs-index tracking error with explicit evidence status."""
@@ -467,12 +468,12 @@ def gate_counterfactual_board(
     always_ann = (
         -1.0
         if always_terminal <= 0.0
-        else float(always_terminal ** (252 / max(len(joined), 1)) - 1.0)
+        else float(always_terminal ** (TRADING_DAYS_PER_YEAR / max(len(joined), 1)) - 1.0)
     )
     gated_ann = (
         -1.0
         if gated_terminal <= 0.0
-        else float(gated_terminal ** (252 / max(len(joined), 1)) - 1.0)
+        else float(gated_terminal ** (TRADING_DAYS_PER_YEAR / max(len(joined), 1)) - 1.0)
     )
     return pd.DataFrame(
         [
@@ -485,7 +486,7 @@ def gate_counterfactual_board(
                 "risk_off_days": risk_off,
                 "risk_off_episodes": episodes,
                 "risk_off_mean_exposure_multiplier": multiplier,
-                "switches_per_year": switches * 252 / max(len(joined), 1),
+                "switches_per_year": switches * TRADING_DAYS_PER_YEAR / max(len(joined), 1),
                 "evidence_status": "ok",
             }
         ]
@@ -495,7 +496,7 @@ def gate_counterfactual_board(
 def _annualized_sharpe(returns: pd.Series) -> float:
     values = pd.to_numeric(returns, errors="coerce").dropna()
     std = float(values.std(ddof=1)) if len(values) > 1 else 0.0
-    return float(values.mean() / std * np.sqrt(252)) if std > 0 else 0.0
+    return float(values.mean() / std * np.sqrt(TRADING_DAYS_PER_YEAR)) if std > 0 else 0.0
 
 
 def relative_value_episode_board(

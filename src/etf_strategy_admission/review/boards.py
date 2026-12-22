@@ -6,6 +6,7 @@ from typing import Any
 
 import pandas as pd
 
+from ..core.metrics import TRADING_DAYS_PER_YEAR
 from .metrics import metrics
 
 
@@ -167,7 +168,7 @@ def period_board(daily: pd.DataFrame, periods: dict[str, tuple[str, str]]) -> pd
                 period_metrics["annual_excess_return"] = (
                     -1.0
                     if terminal <= 0.0
-                    else float(terminal ** (252 / max(len(excess), 1)) - 1.0)
+                    else float(terminal ** (TRADING_DAYS_PER_YEAR / max(len(excess), 1)) - 1.0)
                 )
         rows.append(
             {

@@ -31,6 +31,7 @@ _ALLOWED_CARD_KEYS = frozenset(
         "admission",
         "ownership",
         "expected_defects",
+        "capabilities",
     }
 )
 

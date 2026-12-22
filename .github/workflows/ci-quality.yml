@@ -1,0 +1,45 @@
+name: CI Quality Gate
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Set up uv and Python environment
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install frozen dependencies (including dev group)
+        run: uv sync --frozen --group dev --python 3.12
+
+      - name: Run pytest
+        run: .venv/bin/pytest -q
+
+      - name: Run ruff check
+        run: .venv/bin/ruff check src tests scripts tools
+
+      - name: Run mypy
+        run: .venv/bin/mypy src
+
+      - name: Verify release config digests
+        run: PYTHONPATH=src .venv/bin/python tools/release_integrity.py digests .

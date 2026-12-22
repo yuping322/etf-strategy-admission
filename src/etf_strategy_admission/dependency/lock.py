@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
 import importlib.metadata
+import warnings
 import zipfile
 from dataclasses import dataclass
 from email.parser import Parser
@@ -12,7 +12,8 @@ from typing import Any
 
 import yaml
 
-from ..primitives import atomic_write_text
+from ..core.hashing import sha256_file
+from ..core.io import atomic_write_text
 
 
 @dataclass(frozen=True)
@@ -74,7 +75,7 @@ def verify_installed_release(
         issues.append(f"version_mismatch:{installed_version}!={lock.version}")
     artifact_sha = None
     if artifact_path is not None:
-        artifact_sha = _sha256_file(Path(artifact_path))
+        artifact_sha = sha256_file(Path(artifact_path))
         if lock.artifact_sha256 != "pending" and artifact_sha != lock.artifact_sha256:
             issues.append("artifact_hash_mismatch")
     return {
@@ -89,15 +90,7 @@ def verify_installed_release(
     }
 
 
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def write_wheel_lock(
+def write_analysis_v2_wheel_lock(
     artifact_path: str | Path,
     output_path: str | Path,
     *,
@@ -105,7 +98,7 @@ def write_wheel_lock(
     api_contract: str = "analysis_v2_public_api/1.0",
     source_commit: str = "",
 ) -> Path:
-    """Create a reviewed lock file from a wheel without installing it."""
+    """Create a reviewed lock file from an analysis_v2 wheel without installing it."""
     artifact = Path(artifact_path)
     if artifact.suffix != ".whl":
         raise ValueError("artifact must be a .whl file")
@@ -115,7 +108,7 @@ def write_wheel_lock(
         "package": package,
         "distribution": "wheel",
         "version": version,
-        "artifact_sha256": _sha256_file(artifact),
+        "artifact_sha256": sha256_file(artifact),
         "api_contract": api_contract,
         "source_commit": source_commit,
         "status": "locked",
@@ -126,6 +119,30 @@ def write_wheel_lock(
     destination = Path(output_path)
     atomic_write_text(destination, yaml.safe_dump(payload, sort_keys=False))
     return destination
+
+
+def write_wheel_lock(
+    artifact_path: str | Path,
+    output_path: str | Path,
+    *,
+    package: str = "analysis_v2",
+    api_contract: str = "analysis_v2_public_api/1.0",
+    source_commit: str = "",
+) -> Path:
+    """Deprecated alias for :func:`write_analysis_v2_wheel_lock`."""
+    warnings.warn(
+        "dependency.lock.write_wheel_lock is deprecated; "
+        "use write_analysis_v2_wheel_lock instead",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return write_analysis_v2_wheel_lock(
+        artifact_path,
+        output_path,
+        package=package,
+        api_contract=api_contract,
+        source_commit=source_commit,
+    )
 
 
 def _wheel_version(path: Path, package: str) -> str:

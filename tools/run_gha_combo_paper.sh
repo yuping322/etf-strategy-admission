@@ -78,11 +78,44 @@ BUNDLE_POINTER="$WORK_ROOT/current_bundle.txt"
 mkdir -p "$STATE_ROOT" "$REPORT_ROOT" "$BUNDLE_ROOT"
 
 RUNTIME_DIR="$(mktemp -d)"
+RUNTIME_DIR_PARENT="$(dirname "$RUNTIME_DIR")"
 STAGE="init"
 NOTIFIED=0
 LAST_ERR_LINE=""
 LAST_ERR_CMD=""
 RESOLVED_TARGET_DATE="$TARGET_DATE"
+
+safe_rm_rf() {
+  local target="${1:-}"
+  local allowed_prefix="${2:-}"
+  if [ -z "$target" ] || [ "$target" = "/" ] || [ "$target" = "." ] || [ "$target" = ".." ]; then
+    echo "[${COMBO_NAME}] REFUSING unsafe rm -rf target: '${target}'" >&2
+    return 1
+  fi
+  case "$target" in
+    */../*|*/..|../*)
+      echo "[${COMBO_NAME}] REFUSING rm -rf target containing '..': '${target}'" >&2
+      return 1
+      ;;
+  esac
+  if [ -n "$allowed_prefix" ]; then
+    local norm_prefix="${allowed_prefix%/}"
+    if [ -z "$norm_prefix" ] || [ "$norm_prefix" = "/" ]; then
+      echo "[${COMBO_NAME}] REFUSING rm -rf with unsafe prefix: '${allowed_prefix}'" >&2
+      return 1
+    fi
+    case "$target" in
+      "${norm_prefix}/"*) ;;
+      *)
+        echo "[${COMBO_NAME}] REFUSING rm -rf target outside '${norm_prefix}': '${target}'" >&2
+        return 1
+        ;;
+    esac
+  fi
+  if [ -d "$target" ]; then
+    rm -rf -- "$target"
+  fi
+}
 
 send_webhook_notification() {
   local level="$1"
@@ -124,7 +157,7 @@ cleanup_and_alert() {
     NOTIFIED=1
   fi
   if [ -n "${RUNTIME_DIR:-}" ] && [ -d "$RUNTIME_DIR" ]; then
-    rm -rf "$RUNTIME_DIR"
+    safe_rm_rf "$RUNTIME_DIR" "${RUNTIME_DIR_PARENT:-}" || true
   fi
 }
 trap 'on_err "$LINENO" "$BASH_COMMAND"' ERR
@@ -234,7 +267,7 @@ else
   if [ "${ETF_ADMISSION_BOOTSTRAP_WITH_NAV:-0}" != "1" ]; then
     BOOTSTRAP_NAV_ARGS+=(--skip-nav)
   fi
-  rm -rf "$NEW_BUNDLE"
+  safe_rm_rf "$NEW_BUNDLE" "$BUNDLE_ROOT"
   fetch_ok=0
   for attempt in 1 2 3; do
     if "$PYTHON_BIN" "$REPO_ROOT/scripts/fetch_tencent_etf_bundle.py" \
@@ -250,7 +283,7 @@ else
       break
     fi
     echo "[${COMBO_NAME}] Bootstrap fetch attempt ${attempt} failed; retrying..." >&2
-    rm -rf "$NEW_BUNDLE"
+    safe_rm_rf "$NEW_BUNDLE" "$BUNDLE_ROOT"
     sleep $((attempt * 10))
   done
   if [ "$fetch_ok" -ne 1 ]; then
@@ -322,7 +355,7 @@ printf 'bundles/%s\n' "$ACTIVE_NAME" > "$BUNDLE_POINTER"
 for d in "$BUNDLE_ROOT"/*; do
   [ -d "$d" ] || continue
   if [ "$(basename "$d")" != "$ACTIVE_NAME" ]; then
-    rm -rf "$d"
+    safe_rm_rf "$d" "$BUNDLE_ROOT"
   fi
 done
 

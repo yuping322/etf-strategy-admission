@@ -12,6 +12,8 @@ from typing import Literal, Protocol
 import pandas as pd
 import yaml
 
+from ...core.parsing import parse_strict_bool as _core_parse_strict_bool
+
 AdjustMode = Literal["none", "qfq", "hfq"]
 INSTRUMENT_CATALOG_SCHEMA = "instrument_catalog/1.0"
 VALID_PRODUCT_TYPES = frozenset(
@@ -31,25 +33,13 @@ def parse_strict_bool(
     """Strictly parse boolean flags, rejecting truthy strings like 'false'."""
     if value is None:
         return default
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, (int, float)):
-        if isinstance(value, float) and not math.isfinite(value):
-            raise ValueError(f"invalid boolean value for {field_name}: {value!r}")
-        if value == 1:
-            return True
-        if value == 0:
-            return False
-        raise ValueError(f"invalid boolean value for {field_name}: {value!r}")
     if isinstance(value, str):
         normalized = value.strip().lower()
         if normalized in _TRUE_STRINGS:
             return True
         if normalized in _FALSE_STRINGS:
             return False
-        raise ValueError(f"invalid boolean value for {field_name}: {value!r}")
-    raise ValueError(f"invalid boolean value for {field_name}: {value!r}")
-
+    return _core_parse_strict_bool(value, field_name=field_name)
 
 def _clean_optional_str(value: object, *, default: str = "") -> str:
     """Convert optional YAML scalar to stripped string without turning None into 'None'."""

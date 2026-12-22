@@ -38,8 +38,26 @@ CONFIG_SCHEMA_SPECS: tuple[tuple[str, str, str], ...] = (
     ("data_catalog.yaml", "etf_data_catalog/1.0", "data_catalog"),
     ("universe_memberships.yaml", "universe_registry/1.0", "universe_memberships"),
     ("daily_paper.yaml", "etf_daily_paper/1.0", "daily_paper"),
+    ("daily_paper_combo_a.yaml", "etf_daily_paper/1.0", "daily_paper_combo_a"),
+    ("daily_paper_combo_b.yaml", "etf_daily_paper/1.0", "daily_paper_combo_b"),
+    ("daily_paper_combo_c.yaml", "etf_daily_paper/1.0", "daily_paper_combo_c"),
+    ("daily_paper_combo_d.yaml", "etf_daily_paper/1.0", "daily_paper_combo_d"),
+    ("daily_paper_combo_e.yaml", "etf_daily_paper/1.0", "daily_paper_combo_e"),
+    ("daily_paper_combo_f.yaml", "etf_daily_paper/1.0", "daily_paper_combo_f"),
+    ("daily_paper_combo_g.yaml", "etf_daily_paper/1.0", "daily_paper_combo_g"),
+    ("daily_paper_combo_h.yaml", "etf_daily_paper/1.0", "daily_paper_combo_h"),
+    ("daily_paper_combo_i.yaml", "etf_daily_paper/1.0", "daily_paper_combo_i"),
+    ("daily_paper_combo_j.yaml", "etf_daily_paper/1.0", "daily_paper_combo_j"),
+    ("daily_paper_combo_k.yaml", "etf_daily_paper/1.0", "daily_paper_combo_k"),
+    ("daily_paper_combo_l.yaml", "etf_daily_paper/1.0", "daily_paper_combo_l"),
+    ("daily_paper_combo_m.yaml", "etf_daily_paper/1.0", "daily_paper_combo_m"),
+    ("daily_paper_combo_n.yaml", "etf_daily_paper/1.0", "daily_paper_combo_n"),
+    ("daily_paper_combo_o.yaml", "etf_daily_paper/1.0", "daily_paper_combo_o"),
+    ("daily_paper_combo_p.yaml", "etf_daily_paper/1.0", "daily_paper_combo_p"),
     ("personal_forward.yaml", "etf_daily_paper/1.0", "personal_forward"),
 )
+
+COMBO_LETTERS: tuple[str, ...] = tuple("abcdefghijklmnop")
 
 
 def _reject_json_constant(token: str) -> Any:
@@ -111,6 +129,93 @@ def config_digests(root: Path) -> dict[str, str]:
     return out
 
 
+def check_combo_policy_consistency(root: Path) -> list[str]:
+    """Verify each daily_paper_combo_<x>.yaml matches portfolio_policy_combo_<x>.yaml."""
+    cfg_dir = _config_dir(root)
+    issues: list[str] = []
+    for letter in COMBO_LETTERS:
+        daily_path = cfg_dir / f"daily_paper_combo_{letter}.yaml"
+        policy_path = cfg_dir / f"portfolio_policy_combo_{letter}.yaml"
+        daily_exists = daily_path.is_file()
+        policy_exists = policy_path.is_file()
+        if not daily_exists and not policy_exists:
+            continue
+        if daily_exists != policy_exists:
+            issues.append(f"combo_{letter}_policy_pair_missing")
+            continue
+        try:
+            daily_raw = yaml.safe_load(daily_path.read_text(encoding="utf-8")) or {}
+            policy_raw = yaml.safe_load(policy_path.read_text(encoding="utf-8")) or {}
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
+            issues.append(f"combo_{letter}_policy_invalid_yaml")
+            continue
+        if not isinstance(daily_raw, dict) or not isinstance(policy_raw, dict):
+            issues.append(f"combo_{letter}_policy_invalid_yaml")
+            continue
+        if daily_raw.get("portfolio_policy") != policy_path.name:
+            issues.append(f"combo_{letter}_policy_ref_mismatch")
+        daily_entries = daily_raw.get("strategies")
+        policy_entries = policy_raw.get("strategy_weights")
+        if not isinstance(daily_entries, list) or not isinstance(policy_entries, list):
+            issues.append(f"combo_{letter}_policy_entries_invalid")
+            continue
+        daily_map: dict[tuple[str, str], float] = {}
+        policy_map: dict[tuple[str, str], float] = {}
+        invalid = False
+        for item in daily_entries:
+            if not isinstance(item, dict):
+                invalid = True
+                break
+            sid = item.get("strategy_id")
+            ver = item.get("version")
+            alloc = item.get("allocation")
+            if (
+                not isinstance(sid, str)
+                or not isinstance(ver, str)
+                or isinstance(alloc, bool)
+                or not isinstance(alloc, (int, float))
+            ):
+                invalid = True
+                break
+            key = (sid, ver)
+            if key in daily_map:
+                invalid = True
+                break
+            daily_map[key] = float(alloc)
+        if not invalid:
+            for item in policy_entries:
+                if not isinstance(item, dict):
+                    invalid = True
+                    break
+                sid = item.get("strategy_id")
+                ver = item.get("version")
+                weight = item.get("weight")
+                if (
+                    not isinstance(sid, str)
+                    or not isinstance(ver, str)
+                    or isinstance(weight, bool)
+                    or not isinstance(weight, (int, float))
+                ):
+                    invalid = True
+                    break
+                key = (sid, ver)
+                if key in policy_map:
+                    invalid = True
+                    break
+                policy_map[key] = float(weight)
+        if invalid:
+            issues.append(f"combo_{letter}_policy_entries_invalid")
+            continue
+        if set(daily_map.keys()) != set(policy_map.keys()):
+            issues.append(f"combo_{letter}_policy_strategies_mismatch")
+            continue
+        for key, alloc_val in daily_map.items():
+            if abs(alloc_val - policy_map[key]) > 1e-9:
+                issues.append(f"combo_{letter}_policy_weights_mismatch")
+                break
+    return issues
+
+
 def verify(root: Path) -> dict[str, object]:
     manifest_path = root / "release_manifest.json"
     if not manifest_path.exists():
@@ -148,6 +253,7 @@ def verify(root: Path) -> dict[str, object]:
                 or digest != expected_digest
             ):
                 issues.append(f"{key_prefix}_sha256_mismatch")
+    issues.extend(check_combo_policy_consistency(root))
     result["status"] = "PASS" if not issues else "BLOCK"
     return result
 

@@ -12,6 +12,8 @@ from collections.abc import Mapping, Sequence
 import numpy as np
 import pandas as pd
 
+from ..core.metrics import ASHARE_TRADING_DAYS_PER_YEAR
+
 
 def apply_rank_hysteresis(
     scores: Mapping[str, float] | pd.Series,
@@ -272,7 +274,7 @@ def compute_meta_strategy_weights(
         if len(clean_tail) < 5:
             w = _inv_vol_weights(tail)
         else:
-            cov = clean_tail.cov() * 243.0
+            cov = clean_tail.cov() * float(ASHARE_TRADING_DAYS_PER_YEAR)
             w = compute_hrp_weights(cov)
     else:
         raise ValueError(f"Unsupported meta-allocation method: {method!r}")

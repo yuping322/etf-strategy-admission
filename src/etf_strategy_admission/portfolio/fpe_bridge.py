@@ -27,6 +27,7 @@ import numpy as np
 import pandas as pd
 
 from ..cards import load_card
+from ..core.metrics import TRADING_DAYS_PER_YEAR
 from ..portfolio.enhancements import compute_absorption_ratio_zscore
 from ..registry import StrategyRegistry
 from ..taxonomy import classify_card
@@ -139,7 +140,7 @@ def _default_fpe_solver() -> str:
     try:
         import clarabel  # noqa: F401
         import cvxpy  # noqa: F401
-    except Exception:
+    except ImportError:
         return "SLSQP"
     return "CLARABEL"
 
@@ -164,7 +165,7 @@ def build_fpe_strategy_budget_policy_dict(
         "decision_level": "STRATEGY_BUDGET",
         "return_column": "net_return",
         "scenario_id": "etf_admission_fpe_bridge_v1",
-        "annualization": 252,
+        "annualization": TRADING_DAYS_PER_YEAR,
         "objective": {
             "risk_aversion": float(risk_aversion),
             "tail_aversion": float(tail_aversion),

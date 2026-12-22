@@ -1,5 +1,14 @@
 # 当前状态
 
+## 2026-12-22 · R9（1/2）：L0–L3 模块化单体架构重构合入（保留 v3.0 门禁与 COMBO M–P）
+
+基于 `origin/main`（`fcc7492`，含 R8 准入 v3.0 四门禁、`658f36f` 假除权合成修复与 `COMBO M–P` 组合）变基合入 Drive R9 重构补丁 `30_l0_l3_modular_monolith_refactor_on_c247b91.patch`（M1–M4）：
+
+- 拆分原大文件为清晰分层包：`core/`（L0 原子 I/O、哈希、严格解析、调仓日历、A 股年化常量）、`registry_capabilities.py`（L0 声明式策略能力注册表）、`admission/`（L1 准入引擎与周期复核）、`governance/`（L1 自动化/人工治理与共享不可变存储）、`research/`（L2 组合回测与审阅）、`runtime/`（L3 模拟盘调度/结算/组合层/前瞻状态机/日报）与 `cli/`（按域拆分 CLI 子命令）。
+- 完整保留 R8 的 `V2_OR_NEWER_RULE_SETS` / `is_v2_or_newer_rules()`（迁入 `rules/definitions.py` 并由 `rules/__init__.py` 重导出）与 `admission/engine/{evaluator,scenario}.py` 全部 6 处 v2+ 规则校验；保留 `658f36f` 假除权合成修复并迁入 `data/corporate_actions.py`（同步更新 `tests/unit/test_l0_corporate_actions_and_failover.py`）；在 `tools/release_integrity.py` 中完整登记 `instrument_macro_buckets.yaml` 及 `COMBO A–P` 全部 16 套日频/政策配置一致性检查。
+- 修复独立回归：补齐 `cli/__main__.py` 以恢复 `python -m etf_strategy_admission.cli` 入口，并修正 `docs/architecture/PROJECT_STRUCTURE.md` 中 `research_cmd.py`、`governance/` 与 30 个 Schema 索引描述。
+- 所有既有公开导入与测试路径均通过薄门面（Facade）100% 向后兼容；`strategies/*`、`config/daily_paper_combo_{a..p}.yaml`、`config/portfolio_policy_combo_{a..p}.yaml` 与 `paper-state/*` 契约保持完全冻结未改动。
+
 ## 2026-12-22 · Batch Paper D–L r2（已验收）
 
 两个运行版本各通过 37 项回归测试，主分支通过 68 项相关测试，16 个远端标签与预期提交一致。沿用 658f36f 的除权处理规则。从 D/E/H/I/K 的 3e46490 和 F/G/J/L 的 5d8df45 分别回移，仅修改缺失公司行动的合成逻辑。策略、交易规则、账本分支和历史记录保持不变。[12 月 22 日巡检](https://github.com/yuping322/etf-strategy-admission/actions/runs/51059608310)通过 16 套组合，71 项策略配置全部通过。A–L 已完成 T+1 结算，M–P 首日建档。见 [ADR-021](../decisions/ADR-021-paper-ca-backport.md)。

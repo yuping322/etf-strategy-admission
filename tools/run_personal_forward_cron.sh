@@ -9,7 +9,8 @@ export TZ=Asia/Shanghai
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PYTHONDONTWRITEBYTECODE=1
 
-ENV_FILE="${ETF_ADMISSION_ENV:-/Users/yuping/.etf-strategy-admission/cron.env}"
+ADMISSION_HOME="${ETF_ADMISSION_HOME:-$HOME/.etf-strategy-admission}"
+ENV_FILE="${ETF_ADMISSION_ENV:-${ADMISSION_HOME}/cron.env}"
 if [ ! -f "$ENV_FILE" ]; then
   echo "missing cron environment: $ENV_FILE" >&2
   exit 2
@@ -29,15 +30,15 @@ export ETF_XSHG_CALENDAR_OVERRIDES="${ETF_XSHG_CALENDAR_OVERRIDES:-$RELEASE_ROOT
 SOURCE_CONFIG="$RELEASE_ROOT/source/config/data_sources.yaml"
 UNIVERSE_CONFIG="$RELEASE_ROOT/source/config/universe_memberships.yaml"
 CATALOG_CONFIG="$RELEASE_ROOT/source/config/instrument_catalog.yaml"
-STATE_ROOT="${ETF_ADMISSION_PERSONAL_STATE_ROOT:-/Users/yuping/.etf-strategy-admission/personal-state-v4}"
-REPORT_ROOT="${ETF_ADMISSION_PERSONAL_REPORT_ROOT:-/Users/yuping/.etf-strategy-admission/personal-reports-v4}"
+STATE_ROOT="${ETF_ADMISSION_PERSONAL_STATE_ROOT:-${ADMISSION_HOME}/personal-state-v4}"
+REPORT_ROOT="${ETF_ADMISSION_PERSONAL_REPORT_ROOT:-${ADMISSION_HOME}/personal-reports-v4}"
 CRON_LOG="${ETF_ADMISSION_CRON_LOG:-$STATE_ROOT/logs/cron.log}"
 ALERT_DIR="$STATE_ROOT/alerts"
 LOCK_FILE="$STATE_ROOT/personal-forward.flock"
 LOCK_DIR="$STATE_ROOT/personal-forward.lock"
-TECHNICAL_ROOT="${ETF_ADMISSION_TECHNICAL_EVIDENCE_ROOT:-/Users/yuping/.etf-strategy-admission/personal-evidence}"
-BUNDLE_POINTER="${ETF_ADMISSION_BUNDLE_POINTER:-/Users/yuping/.etf-strategy-admission/data/current_bundle}"
-BUNDLE_ROOT="${ETF_ADMISSION_BUNDLE_ROOT:-/Users/yuping/.etf-strategy-admission/data/bundles}"
+TECHNICAL_ROOT="${ETF_ADMISSION_TECHNICAL_EVIDENCE_ROOT:-${ADMISSION_HOME}/personal-evidence}"
+BUNDLE_POINTER="${ETF_ADMISSION_BUNDLE_POINTER:-${ADMISSION_HOME}/data/current_bundle}"
+BUNDLE_ROOT="${ETF_ADMISSION_BUNDLE_ROOT:-${ADMISSION_HOME}/data/bundles}"
 PREVIOUS_BUNDLE="${ETF_ADMISSION_PREVIOUS_BUNDLE:-}"
 CANDIDATE_REPORT="${ETF_ADMISSION_CANDIDATE_REPORT:-}"
 TRIAL_CENSUS="${ETF_ADMISSION_TRIAL_CENSUS:-}"

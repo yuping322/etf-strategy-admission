@@ -1,13 +1,7 @@
-"""Hash-bound governance evidence for official forward paper runs.
-
-The artifacts in this module are deliberately separate from Strategy Cards.
-Cards and wheels remain immutable strategy definitions; approvals are appended
-as evidence records and selected explicitly by a run configuration.
-"""
+"""Manual human-approval governance workflow for official forward paper runs."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -15,27 +9,10 @@ from datetime import timezone as dt_timezone
 from pathlib import Path
 from typing import Any
 
-from .artifacts import sha256_json, write_json
-from .data.bundle import verify_bundle_manifest
-from .primitives import load_strict_json
-
-
-def _file_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _persist(payload: dict[str, Any], root: Path, prefix: str, identity: dict[str, Any]) -> Path:
-    artifact_id = sha256_json(identity)[:20]
-    path = root / f"{prefix}_id={artifact_id}" / f"{prefix}.json"
-    if path.exists():
-        existing = load_strict_json(path)
-        if sha256_json(
-            {key: value for key, value in existing.items() if key != "created_at"}
-        ) != sha256_json({key: value for key, value in payload.items() if key != "created_at"}):
-            raise FileExistsError(f"immutable governance artifact conflict: {path}")
-        return path
-    write_json(path, payload)
-    return path
+from ..artifacts import sha256_json, write_json
+from ..data.bundle import verify_bundle_manifest
+from ..primitives import load_strict_json
+from .store import _file_sha256, _persist
 
 
 @dataclass(frozen=True)
@@ -606,26 +583,3 @@ def persist_forward_eligibility(eligibility: ForwardEligibility, root: Path) -> 
             if key not in {"eligibility_id", "created_at"}
         },
     )
-
-
-def load_json_artifact(path: Path) -> dict[str, Any]:
-    return load_strict_json(path)
-
-
-__all__ = [
-    "DataGovernancePolicy",
-    "EquivalenceApproval",
-    "ForwardEligibility",
-    "StrategyFreezeRecord",
-    "build_data_governance_policy",
-    "build_equivalence_approval",
-    "build_forward_eligibility",
-    "build_strategy_freeze",
-    "load_json_artifact",
-    "persist_data_governance_policy",
-    "persist_data_policy_receipt",
-    "persist_equivalence_approval",
-    "persist_forward_eligibility",
-    "persist_strategy_freeze",
-    "verify_data_policy",
-]

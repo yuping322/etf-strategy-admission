@@ -4,7 +4,8 @@ set -euo pipefail
 export TZ=Asia/Shanghai
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PYTHONDONTWRITEBYTECODE=1
-ENV_FILE="${ETF_ADMISSION_ENV:-/Users/yuping/.etf-strategy-admission/cron.env}"
+ADMISSION_HOME="${ETF_ADMISSION_HOME:-$HOME/.etf-strategy-admission}"
+ENV_FILE="${ETF_ADMISSION_ENV:-${ADMISSION_HOME}/cron.env}"
 if [ ! -f "$ENV_FILE" ]; then
   echo "missing cron environment: $ENV_FILE" >&2
   exit 2
@@ -19,8 +20,8 @@ CONFIG="$RELEASE_ROOT/source/config/daily_paper.yaml"
 export ETF_XSHG_CALENDAR_OVERRIDES="${ETF_XSHG_CALENDAR_OVERRIDES:-$RELEASE_ROOT/source/config/xshg_calendar_overrides.yaml}"
 UNIVERSE_CONFIG="${ETF_ADMISSION_UNIVERSE_CONFIG:-$RELEASE_ROOT/source/config/universe_memberships.yaml}"
 INSTRUMENT_CATALOG="${ETF_ADMISSION_INSTRUMENT_CATALOG:-$RELEASE_ROOT/source/config/instrument_catalog.yaml}"
-STATE_ROOT="${ETF_ADMISSION_STATE_ROOT:-/Users/yuping/.etf-strategy-admission/state-v4}"
-REPORT_ROOT="${ETF_ADMISSION_REPORT_ROOT:-/Users/yuping/.etf-strategy-admission/reports}"
+STATE_ROOT="${ETF_ADMISSION_STATE_ROOT:-${ADMISSION_HOME}/state-v4}"
+REPORT_ROOT="${ETF_ADMISSION_REPORT_ROOT:-${ADMISSION_HOME}/reports}"
 ALERT_DIR="$STATE_ROOT/alerts"
 LOCK_FILE="$STATE_ROOT/daily-paper.flock"
 LOCK_DIR="$STATE_ROOT/daily-paper.lock"
@@ -96,8 +97,8 @@ if ! "$CLI" dependency-verify \
   exit 2
 fi
 
-BUNDLE_POINTER="${ETF_ADMISSION_BUNDLE_POINTER:-/Users/yuping/.etf-strategy-admission/data/current_bundle}"
-BUNDLE_ROOT="${ETF_ADMISSION_BUNDLE_ROOT:-/Users/yuping/.etf-strategy-admission/data/bundles}"
+BUNDLE_POINTER="${ETF_ADMISSION_BUNDLE_POINTER:-${ADMISSION_HOME}/data/current_bundle}"
+BUNDLE_ROOT="${ETF_ADMISSION_BUNDLE_ROOT:-${ADMISSION_HOME}/data/bundles}"
 BOOTSTRAP_BUNDLE="${ETF_ADMISSION_BOOTSTRAP_BUNDLE:-${ETF_ADMISSION_PARQUET_ROOT:-}}"
 if [ -f "$BUNDLE_POINTER" ]; then
   ACTIVE_BUNDLE="$(sed -n '1p' "$BUNDLE_POINTER")"

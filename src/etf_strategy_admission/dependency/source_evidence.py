@@ -9,11 +9,12 @@ fail-closed, while remaining portable across machines through ``--source-root``.
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+from ..core.hashing import sha256_file as _sha256_file
 
 SCHEMA_VERSION = "jk2bt_strategy_source_evidence/1.0"
 
@@ -103,9 +104,4 @@ def verify_source_evidence(
     }
 
 
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+

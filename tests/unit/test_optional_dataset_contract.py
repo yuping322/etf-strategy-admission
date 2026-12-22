@@ -28,8 +28,14 @@ def test_tier2_macro_datasets_wired_end_to_end() -> None:
 
     src_root = REPO_ROOT / "src" / "etf_strategy_admission"
     provider_src = (src_root / "data" / "parquet_provider.py").read_text(encoding="utf-8")
-    backtest_src = (src_root / "portfolio" / "backtest.py").read_text(encoding="utf-8")
-    daily_paper_src = (src_root / "daily_paper.py").read_text(encoding="utf-8")
+    backtest_src = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((src_root / "research" / "backtest").rglob("*.py"))
+    )
+    daily_paper_src = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((src_root / "runtime" / "paper").rglob("*.py"))
+    )
     updater_src = (REPO_ROOT / "scripts" / "update_tencent_etf_bundle.py").read_text(
         encoding="utf-8"
     )

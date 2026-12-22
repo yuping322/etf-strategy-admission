@@ -169,3 +169,53 @@ def test_combo_m_and_n_configs_and_profiles_valid() -> None:
             assert s.enabled and s.required
             entry = registry.resolve(s.strategy_id, s.version)
             assert s.profile_id in (entry.profile_paths or {})
+
+
+def test_combo_m_and_n_workflows_pinned_and_staggered() -> None:
+    """COMBO M and N workflows must pin release tags/SHAs, sync NAV, and keep unique crons."""
+    import yaml
+
+    wf_specs = [
+        (
+            "paper-combo-m-core-steady-4.yml",
+            "paper-combo-m-core-steady-4-r1",
+            "config/daily_paper_combo_m.yaml",
+            "paper-state/combo-m-core-steady-4",
+            "44 10 * * 1-5",
+        ),
+        (
+            "paper-combo-n-core-growth-4.yml",
+            "paper-combo-n-core-growth-4-r1",
+            "config/daily_paper_combo_n.yaml",
+            "paper-state/combo-n-core-growth-4",
+            "49 10 * * 1-5",
+        ),
+    ]
+    for fname, tag, cfg_rel, branch, cron in wf_specs:
+        path = REPO_ROOT / ".github" / "workflows" / fname
+        assert path.exists(), f"missing workflow {fname}"
+        text = path.read_text(encoding="utf-8")
+        doc = yaml.safe_load(text)
+        on_block = doc.get("on") or doc.get(True)
+        assert on_block["schedule"][0]["cron"] == cron
+        assert doc["env"]["CODE_VERSION_TAG"] == tag
+        assert len(doc["env"]["CODE_VERSION_SHA"]) == 40
+        assert doc["env"]["CONFIG_REL"] == cfg_rel
+        assert doc["env"]["STATE_BRANCH"] == branch
+        assert "--sync-nav" in text
+        assert "ETF_ADMISSION_NAV_UNIVERSE: global_offensive_4etf_pool" in text
+
+    all_wfs = sorted((REPO_ROOT / ".github" / "workflows").glob("paper-combo-*.yml"))
+    all_cfgs = {f"config/{p.name}" for p in (REPO_ROOT / "config").glob("daily_paper_combo_*.yaml")}
+    wf_cfgs = {yaml.safe_load(p.read_text(encoding="utf-8"))["env"]["CONFIG_REL"] for p in all_wfs}
+    assert wf_cfgs == all_cfgs
+    minutes = [
+        int(
+            (
+                yaml.safe_load(p.read_text(encoding="utf-8")).get("on")
+                or yaml.safe_load(p.read_text(encoding="utf-8"))[True]
+            )["schedule"][0]["cron"].split()[0]
+        )
+        for p in all_wfs
+    ]
+    assert len(set(minutes)) == len(minutes)

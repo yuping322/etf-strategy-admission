@@ -1,5 +1,15 @@
 # 当前状态
 
+## 2026-12-22 · 修复假除权合成 Bug 并新增去 `fear_greed` 核心基本盘 `COMBO M / N`
+
+在不改动任何既有 `COMBO A–L` 配置、工作流、钉住标签或历史账本的前提下，完成两项收口：
+
+- **修复 [`src/etf_strategy_admission/runner.py`](../../src/etf_strategy_admission/runner.py) 假除权合成 Bug**：`_synthesize_missing_corporate_actions_from_adj_factor` 原以 `1e-4` 阈值触发，会把腾讯加法后复权小数抖动误判为日频假分红/假缩股（12 年 23 ETF 实测误生 17,822 条假事件）。现已收紧：当存在权威 `corporate_actions` 表时仅补齐缺失重大拆股（`ratio >= 1.25` 或 `<= 0.80`）；仅在缺表回退时以 `ratio >= 1.015` 合成现金分红并移除 `0.80 < ratio < 1.0` 假缩股分支。补齐回归单测 `tests/unit/test_combo_m_n_and_ca_fix.py`。
+- **新增 2 套独立核心基本盘例行纸盘（均剔除 `etf_contrarian_fear_greed`）**：
+  - `COMBO M`（`combo_m_core_steady_4_v1`，`paper-combo-m-core-steady-4-r1` @ `658f36f`，cron `44 10 * * 1-5` / 18:44 CST）：`0.45 zero_eq_def_5etf_v2 + 0.25 cta_dual_speed_liquid_v2 + 0.15 global_off_4etf_ma200_v2 + 0.15 lowvol_max_k4_monthly_v1`。12Y 干净 PIT 实测 `+7.67%` / SR `1.50` / MDD `-5.44%` / Calmar `1.41` / Boot95 `-9.36%`。
+  - `COMBO N`（`combo_n_core_growth_4_v1`，`paper-combo-n-core-growth-4-r1` @ `658f36f`，cron `49 10 * * 1-5` / 18:49 CST）：`0.35 global_off_4etf_ma200_v2 + 0.30 cta_dual_speed_liquid_v2 + 0.25 zero_eq_def_growth_5etf_v2 + 0.10 lowvol_max_k4_monthly_v1`。12Y 干净 PIT 实测 `+9.50%` / SR `1.33` / MDD `-9.15%` / 5Y OOS `+11.44%` (SR `1.46`)。
+  - 两者均开启 `exempt_defensive_from_concentration_caps: true`、`--sync-nav`（`global_offensive_4etf_pool`），并登记至 `tools/release_integrity.py`。
+
 ## 2026-12-22 · R8 补丁合入（准入 v3.0 四门禁 G1–G4 与全量加固修复）
 
 基于 `origin/main`（`c247b91`）合入 Drive R8 补丁 `etf_strategy_admission_v3_0_gates_on_c247b91.patch`（14 个新增文件），并完成全部 11 项阻断级审计修复（B1–B11）与治理文档补齐（未改动任何既有 `2.0` 规则、纸盘工作流或 `COMBO A–L` 钉住配置）：

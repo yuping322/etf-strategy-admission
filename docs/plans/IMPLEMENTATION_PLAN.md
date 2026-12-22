@@ -1,5 +1,9 @@
 # 实施计划
 
+## 2026-12-22 · Batch Paper D–L r2（版本验证通过）
+
+除权、执行记账和模拟盘回归测试通过 37 项。沿用 658f36f 的除权处理规则。从 D/E/H/I/K 的 3e46490 和 F/G/J/L 的 5d8df45 分别回移，仅修改缺失公司行动的合成逻辑。策略、交易规则、账本分支和历史记录保持不变。见 [ADR-021](../decisions/ADR-021-paper-ca-backport.md)。
+
 > Batch 0-5 已有可运行实现；Batch 6-8 已完成可运行的 fail-closed/fixture 版本；Batch 9 已完成七个 JK2BT 代表策略加一个 analysis_v2 基线 bundle、数据需求声明和 PIT DataView 迁移；Batch 10 已完成 fixture/contract 范围内的平台 Core 数据与策略数据解耦；Batch 11 已完成单文件函数入口迁移。analysis_v2 wheel lock、formal registry lock、真实 ETF 技术验证 bundle 和 JK2BT 源文件 hash manifest 已完成；个人自动 forward 不再等待人工治理签字，其他策略的完整盘中数据仍属于研究范围。
 
 > Batch 19 已完成每日 Forward 4.0 状态机基线；Batch 21 将个人入口固定到自动 release、自动 EvidenceSet 和 personal cron。Batch 22 完成 forward 运行时硬化并生成 `personal-auto-v16`；Batch 24 修复增量 bundle PIT 类型并生成 `personal-auto-v17`；首日 engineering smoke 保持只读，不迁入新账户。

@@ -65,7 +65,7 @@ from .review import (
     weight_overlap,
     yearly_board,
 )
-from .rules import compile_evaluation_rule_board, load_rules
+from .rules import compile_evaluation_rule_board, is_v2_or_newer_rules, load_rules
 from .runtime_spec import RuntimeSpec, build_runtime_spec
 from .strategy_api import StrategyRequest
 from .taxonomy import classify_card, contract_to_row
@@ -109,7 +109,7 @@ def evaluate_config(
                 DatasetSpec("etf_market_daily", "etf_market_daily/1.0", "T_close"),
             )
         )
-        if config.decision_rule_set == "etf_decision_rules/2.0":
+        if is_v2_or_newer_rules(config.decision_rule_set):
             datasets = tuple(
                 DatasetSpec(
                     dataset.logical_name,
@@ -129,7 +129,7 @@ def evaluate_config(
         instruments = data_frames["etf_instrument_master"]
         rules = (
             load_rules(project_root, config.decision_rule_set)
-            if config.decision_rule_set == "etf_decision_rules/2.0"
+            if is_v2_or_newer_rules(config.decision_rule_set)
             else None
         )
         if rules is not None:
@@ -979,7 +979,7 @@ def _run_strategy_scenario(
                     context=context,
                     instruments=data_view.instrument_master(),
                     previous_intents=previous_intents,
-                    hard_risk_blocks=config.decision_rule_set == "etf_decision_rules/2.0",
+                    hard_risk_blocks=is_v2_or_newer_rules(config.decision_rule_set),
                 )
             else:
                 validation = validate_intents(
@@ -993,7 +993,7 @@ def _run_strategy_scenario(
                         if result.status == "READY" and result.snapshot is not None
                         else None
                     ),
-                    hard_risk_blocks=config.decision_rule_set == "etf_decision_rules/2.0",
+                    hard_risk_blocks=is_v2_or_newer_rules(config.decision_rule_set),
                 )
             if validation.risk_board is not None and not validation.risk_board.empty:
                 risk_boards.append(validation.risk_board)
@@ -1007,7 +1007,7 @@ def _run_strategy_scenario(
                 context=context,
                 instruments=instruments,
                 previous_intents=previous_intents,
-                hard_risk_blocks=config.decision_rule_set == "etf_decision_rules/2.0",
+                hard_risk_blocks=is_v2_or_newer_rules(config.decision_rule_set),
             )
         intent_rejected_today = not validation.rejected.empty
         if intent_rejected_today:
@@ -1017,7 +1017,7 @@ def _run_strategy_scenario(
                 pd.concat(rejected_frames, ignore_index=True).to_parquet(
                     rejection_path, index=False
                 )
-            if config.decision_rule_set != "etf_decision_rules/2.0":
+            if not is_v2_or_newer_rules(config.decision_rule_set):
                 raise ValueError(
                     "intent validation rejected rows for "
                     f"{allocation.strategy_id}/{scenario.scenario_id}"

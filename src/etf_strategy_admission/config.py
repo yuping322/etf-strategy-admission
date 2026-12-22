@@ -11,6 +11,7 @@ import yaml
 
 from .models import ExecutionScenario
 from .primitives import parse_strict_bool
+from .rules import is_v2_or_newer_rules
 
 
 @dataclass(frozen=True)
@@ -51,18 +52,18 @@ class AdmissionConfig:
     universe_memberships_path: Path | None = None
 
     def __post_init__(self) -> None:
-        if self.decision_rule_set != "etf_decision_rules/2.0":
+        if not is_v2_or_newer_rules(self.decision_rule_set):
             return
         primary_count = sum(item.scenario_role == "primary" for item in self.scenarios)
         if primary_count != 1:
-            raise ValueError("Rules v2 requires exactly one primary scenario")
+            raise ValueError("Rules v2+ requires exactly one primary scenario")
         if not any(
             item.scenario_id == self.primary_scenario and item.scenario_role == "primary"
             for item in self.scenarios
         ):
             raise ValueError("primary_scenario must identify the primary scenario")
         if not any(item.scenario_role == "stress" for item in self.scenarios):
-            raise ValueError("Rules v2 requires at least one stress scenario")
+            raise ValueError("Rules v2+ requires at least one stress scenario")
 
 
 def resolve_config_relative_path(raw_path: str | Path, config_path: str | Path) -> Path:
@@ -111,24 +112,24 @@ def load_config(path: str | Path) -> AdmissionConfig:
     if primary not in {item.scenario_id for item in scenarios}:
         raise ValueError(f"primary scenario not found: {primary}")
     # Older v1 files did not carry a role.  Infer the configured primary so
-    # their replay remains compatible; v2 applies the stricter stress check.
+    # their replay remains compatible; v2+ applies the stricter stress check.
     scenarios = tuple(
         item
         if item.scenario_id != primary or item.scenario_role == "primary"
         else _with_role(item, "primary")
         for item in scenarios
     )
-    if str(decision.get("rule_set", "etf_admission_rules_v1")) == "etf_decision_rules/2.0":
+    if is_v2_or_newer_rules(str(decision.get("rule_set", "etf_admission_rules_v1"))):
         primary_count = sum(item.scenario_role == "primary" for item in scenarios)
         if primary_count != 1:
-            raise ValueError("Rules v2 requires exactly one primary scenario")
+            raise ValueError("Rules v2+ requires exactly one primary scenario")
         if (
             next(item for item in scenarios if item.scenario_id == primary).scenario_role
             != "primary"
         ):
             raise ValueError("evaluation.primary_scenario must have scenario_role=primary")
         if not any(item.scenario_role == "stress" for item in scenarios):
-            raise ValueError("Rules v2 requires at least one stress scenario")
+            raise ValueError("Rules v2+ requires at least one stress scenario")
     as_of_raw = run.get("as_of")
     if as_of_raw is None:
         raise ValueError("run.as_of is required")

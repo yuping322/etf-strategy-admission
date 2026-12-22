@@ -15,6 +15,19 @@ from typing import Any
 import pandas as pd
 import yaml
 
+V2_OR_NEWER_RULE_SETS: frozenset[str] = frozenset(
+    {
+        "etf_decision_rules/2.0",
+        "etf_decision_rules/3.0",
+    }
+)
+
+
+def is_v2_or_newer_rules(rule_set_id: str) -> bool:
+    """Return True when rule_set_id uses the v2+ decision-rule contract."""
+    return str(rule_set_id) in V2_OR_NEWER_RULE_SETS
+
+
 DEFAULT_RULES: dict[str, Any] = {
     "rule_set_id": "etf_decision_rules/2.0",
     "metrics_version": "etf_metrics/2.0",

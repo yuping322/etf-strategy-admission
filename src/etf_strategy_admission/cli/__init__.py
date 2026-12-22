@@ -81,7 +81,7 @@ from ..registry import (
 from ..runner import evaluate_config
 from ..runner_support import fixture_provider, fixture_registry
 from ..trial_artifacts import build_trial_census_artifact
-from . import eval_cmd, gov_cmd, paper_cmd, research_cmd
+from . import admission_cmd, eval_cmd, gov_cmd, paper_cmd, research_cmd
 from .common import (
     bind_calendar_overrides as _bind_calendar_overrides,
 )
@@ -101,9 +101,10 @@ from .paper_cmd import (
 
 CommandHandler = Callable[[argparse.Namespace], int]
 
-_COMMAND_MODULES = (eval_cmd, gov_cmd, research_cmd, paper_cmd)
+_COMMAND_MODULES = (admission_cmd, eval_cmd, gov_cmd, research_cmd, paper_cmd)
 
 HANDLERS: dict[str, CommandHandler] = {
+    **admission_cmd.HANDLERS,
     **eval_cmd.HANDLERS,
     **gov_cmd.HANDLERS,
     **research_cmd.HANDLERS,

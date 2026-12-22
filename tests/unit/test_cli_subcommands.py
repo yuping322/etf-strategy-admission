@@ -9,11 +9,20 @@ from pathlib import Path
 import pytest
 
 from etf_strategy_admission import cli
-from etf_strategy_admission.cli import common, eval_cmd, gov_cmd, paper_cmd, research_cmd
+from etf_strategy_admission.cli import (
+    admission_cmd,
+    common,
+    eval_cmd,
+    gov_cmd,
+    paper_cmd,
+    research_cmd,
+)
 
 EXPECTED_SUBCOMMANDS = frozenset(
     {
         # L1 evaluation / admission / periodic
+        "admit-check",
+        "passport-verify",
         "validate-card",
         "evaluate",
         "evaluation-freeze",
@@ -65,6 +74,7 @@ def _parser_choices(parser: argparse.ArgumentParser) -> set[str]:
 
 def test_cli_package_registers_all_subcommands_without_overlap() -> None:
     module_sets = [
+        set(admission_cmd.HANDLERS),
         set(eval_cmd.HANDLERS),
         set(gov_cmd.HANDLERS),
         set(research_cmd.HANDLERS),
@@ -87,6 +97,7 @@ def test_cli_package_contains_no_bare_print_calls() -> None:
     assert {p.name for p in py_files} == {
         "__init__.py",
         "__main__.py",
+        "admission_cmd.py",
         "common.py",
         "eval_cmd.py",
         "gov_cmd.py",

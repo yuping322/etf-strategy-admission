@@ -133,6 +133,8 @@ def register_parsers(sub: Any) -> None:
     registry_lock.add_argument("--parquet-root", type=Path, default=None)
     registry_lock.add_argument("--include-fixtures", action="store_true")
     registry_lock.add_argument("--installed", action="store_true")
+    registry_lock.add_argument("--require-passport", action="store_true")
+    registry_lock.add_argument("--passports-dir", type=Path, default=None)
 
     registry_verify = sub.add_parser("registry-verify")
     registry_verify.add_argument("--project-root", type=Path, default=Path.cwd())
@@ -140,6 +142,10 @@ def register_parsers(sub: Any) -> None:
     registry_verify.add_argument("--parquet-root", type=Path, default=None)
     registry_verify.add_argument("--include-fixtures", action="store_true")
     registry_verify.add_argument("--installed", action="store_true")
+    registry_verify.add_argument("--require-passport", action="store_true")
+    registry_verify.add_argument(
+        "--no-verify-weights", dest="verify_weights", action="store_false", default=True
+    )
 
     evidence = sub.add_parser("evidence-verify")
     evidence.add_argument("--manifest", type=Path, required=True)
@@ -629,6 +635,8 @@ def handle_registry_lock_or_verify(args: argparse.Namespace) -> int:
                 project_root=project_root,
                 output=args.output,
                 include_fixtures=args.include_fixtures,
+                require_passport=args.require_passport,
+                passports_dir=args.passports_dir,
             )
         )
         return 0
@@ -637,6 +645,8 @@ def handle_registry_lock_or_verify(args: argparse.Namespace) -> int:
         lock_registry,
         project_root=project_root,
         include_fixtures=args.include_fixtures,
+        require_passport=args.require_passport,
+        verify_weights=args.verify_weights,
     )
     emit_json(receipt, indent=2, sort_keys=True)
     return 0 if receipt["status"] == "PASS" else 1

@@ -1,5 +1,17 @@
 # 当前状态
 
+## 2026-12-22 · R9（2/2）：仓内准入闭环（Gate 1–4、TrialLedger 与 v1.1 护照锁）合入
+
+基于 `d4a2a23`（L0–L3 模块化单体架构重构 + v3.0 门禁 + `COMBO M–P` / 假除权修复）合入并全面加固 `etf_in_repo_admission_loop_on_c247b91.patch`，完成全部 11 项审计阻断项修复（B-01–B-11）：
+
+- **L0/L1 分层落地（消除跨层违规）**：将纯护照模式、AST/权重哈希与校验器落入 L0 `dependency/{passport,passport_hashing,passport_verify}.py`（复用 `core.hashing.sha256_file`、`core.io.{atomic_write_text,ensure_relative_path,load_strict_json}`），`admission/{hashing,passport,passport_verify}.py` 保留薄兼容门面，`dependency/registry_lock.py` 保持纯 L0 导入；合并 `admission/__init__.py` 全部导出并接入 `cli/admission_cmd.py`（使用 `emit_json`，无裸 `print(`）与 `cli/gov_cmd.py`。
+- **核心逻辑与安全加固**：
+  - **B-01**：修复 `simulate_etf_weights_replay` 的 `open_to_open` 前视偏差（主成交 `shift(2)`、T+2 延迟 `shift(3)`）；`close_to_close` 对应 `shift(1)`/`shift(2)`。
+  - **B-02**：显式全现金清仓发出 `__CASH__` 标记行，`.pivot(...).fillna(0.0)` 在 `reindex/ffill` 之前执行，消除退出标的复活与幽灵杠杆。
+  - **B-03/B-04**：`verify_etf_passport` 与 `passport-verify` 在 `registered is None` 时 Fail-Closed；`compute_logic_sha256` 缺失模块抛 `FileNotFoundError` 并覆盖 bundle 内全部非测试/fixture `.py` 文件 AST。
+  - **B-05/B-06/B-07**：加固 `verify_combo_admission_whitelist`（强制 v1.1 schema、非空 entries、非空 `profile_id` 与祖父列表校验）；`compute_cscv_pbo`/短历史/`NaN`/`±inf`/缺失 `amount`/零方差相关性全面 Fail-Closed；引入 `ensure_relative_path` 防路径穿越与 `strategy_id`/`profile_id` 安全校验。
+  - **B-08/B-09/B-10**：`admit-check` 修复 `data_snapshot_sha256` 计算、取消静默 fixture 回退并按 `data_requirements.yaml` 加载可选数据集；时区感知日期统一归一化并过滤 `known_at`/`ex_date` 与 `exposure_multiplier`；产物文件名带版本号、原子写 parquet、`TrialLedger` 加 `fcntl.flock` 锁并在写 `PASS` 护照前落盘，非 `PASS` 运行不覆盖既有有效 `PASS` 护照。
+
 ## 2026-12-22 · R9（1/2）：L0–L3 模块化单体架构重构合入（保留 v3.0 门禁与 COMBO M–P）
 
 基于 `origin/main`（`fcc7492`，含 R8 准入 v3.0 四门禁、`658f36f` 假除权合成修复与 `COMBO M–P` 组合）变基合入 Drive R9 重构补丁 `30_l0_l3_modular_monolith_refactor_on_c247b91.patch`（M1–M4）：

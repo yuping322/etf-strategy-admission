@@ -178,10 +178,18 @@ def run_portfolio_backtest(
     account = new_target_weight_account(initial_capital)
 
     overlay_cfg = policy.vol_target_overlay or {}
+    crash_cap_cfg = policy.offensive_sleeve_crash_vol_cap or {}
     use_vol_overlay = _coerce_bool(overlay_cfg.get("enabled", False))
+    use_crash_vol_cap = _coerce_bool(crash_cap_cfg.get("enabled", False))
     use_meta_weights = policy.allocation_mode in {"hrp", "inv_vol"}
     vol_lookback = _parse_lookback(overlay_cfg, ("vol_lookback", "lookback"), 20, 2)
     meta_lookback = _parse_lookback(policy.meta_weighting or {}, ("lookback",), 60, 5)
+    crash_cap_lookback = max(
+        _parse_lookback(crash_cap_cfg, ("vol_lookback",), 30, 5),
+        _parse_lookback(crash_cap_cfg, ("ma_lookback",), 30, 5),
+        _parse_lookback(crash_cap_cfg, ("short_return_lookback",), 10, 2) + 2,
+    )
+    returns_pit_lookback = max(meta_lookback, crash_cap_lookback)
 
     target_records: list[dict[str, Any]] = []
     breach_records: list[dict[str, Any]] = []
@@ -229,7 +237,9 @@ def run_portfolio_backtest(
             else None
         )
         strategy_returns_pit = (
-            build_strategy_returns_pit(sub_states, dt, meta_lookback) if use_meta_weights else None
+            build_strategy_returns_pit(sub_states, dt, returns_pit_lookback)
+            if (use_meta_weights or use_crash_vol_cap)
+            else None
         )
         pending_rebalance, pending_target = aggregate_day_weights(
             allocator=allocator,
@@ -242,7 +252,7 @@ def run_portfolio_backtest(
             breach_records=breach_records,
             prev_target_df=pending_target,
             any_sub_rebalanced=any_sub_rebalanced,
-            dynamic_weighting=use_vol_overlay or use_meta_weights,
+            dynamic_weighting=use_vol_overlay or use_meta_weights or use_crash_vol_cap,
         )
 
         port_nav = _extract_positive_nav(day_nav_row)

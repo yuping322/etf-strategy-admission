@@ -1,0 +1,52 @@
+schema_version: etf_daily_paper/1.0
+timezone: Asia/Shanghai
+mode: experimental_paper
+evidence_mode: engineering
+decision_timing_version: post_bundle_known_at/v1
+book_id: combo_r_ortho_def30_vcap_5_paper_v1
+initial_capital: 1000000
+portfolio_policy: portfolio_policy_combo_r.yaml
+paths:
+  state: ../var/forward/combo_r_state
+  reports: ../var/forward/combo_r_reports
+  universe_memberships: universe_memberships.yaml
+execution:
+  scenario_id: paper_next_open_v2
+  commission_rate: 0.0003
+  exchange_fee_rate: 0.0001
+  slippage_bps: 1.0
+  participation_rate: 0.02
+  min_trade_notional: 10000
+  lot_size: 100
+  auto_size_down_for_fees: true
+strategies:
+  - strategy_id: etf_zero_eq_defensive_parity
+    version: v1
+    profile_id: zero_eq_def_5etf_v2
+    allocation: 0.300
+    required: true
+    enabled: true
+  - strategy_id: etf_all_weather_trend
+    version: v1
+    profile_id: aw_trend_6etf_v41
+    allocation: 0.175
+    required: true
+    enabled: true
+  - strategy_id: etf_epo_lowcorr
+    version: v1
+    profile_id: epo_250d_pure
+    allocation: 0.175
+    required: true
+    enabled: true
+  - strategy_id: etf_contrarian_fear_greed
+    version: v1
+    profile_id: fear_greed_daily_v1
+    allocation: 0.175
+    required: true
+    enabled: true
+  - strategy_id: etf_global_offensive_trend
+    version: v1
+    profile_id: global_off_4etf_ma200_v2
+    allocation: 0.175
+    required: true
+    enabled: true

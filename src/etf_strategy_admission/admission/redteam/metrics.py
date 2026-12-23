@@ -14,12 +14,19 @@ from ..hashing import CASH_SENTINEL_SYMBOL, normalize_weights_frame
 from .models import CrisisWindow, TradeRecord
 
 
+def _has_nonfinite(rets: pd.Series) -> bool:
+    arr = pd.to_numeric(rets, errors="coerce").to_numpy(dtype=np.float64)
+    return bool(np.isinf(arr).any())
+
+
 def _clean_returns(rets: pd.Series) -> npt.NDArray[np.float64]:
     arr = pd.to_numeric(rets, errors="coerce").to_numpy(dtype=np.float64)
     return arr[np.isfinite(arr)]
 
 
 def annualized_return(rets: pd.Series, ann_days: int = TRADING_DAYS_PER_YEAR) -> float:
+    if _has_nonfinite(rets):
+        return float("nan")
     clean = _clean_returns(rets)
     if len(clean) < 2:
         return 0.0
@@ -33,6 +40,8 @@ def annualized_return(rets: pd.Series, ann_days: int = TRADING_DAYS_PER_YEAR) ->
 
 
 def annualized_sharpe(rets: pd.Series, ann_days: int = TRADING_DAYS_PER_YEAR) -> float:
+    if _has_nonfinite(rets):
+        return float("nan")
     clean = _clean_returns(rets)
     if len(clean) < 2:
         return 0.0
@@ -44,6 +53,8 @@ def annualized_sharpe(rets: pd.Series, ann_days: int = TRADING_DAYS_PER_YEAR) ->
 
 def max_drawdown(rets: pd.Series) -> float:
     """Return positive magnitude of max drawdown (e.g., 0.12 for -12%)."""
+    if _has_nonfinite(rets):
+        return 1.0
     clean = _clean_returns(rets)
     if len(clean) == 0:
         return 0.0
@@ -71,6 +82,8 @@ def block_bootstrap_mdd(
     quantiles: Sequence[float] = (0.95, 0.99),
 ) -> dict[float, float]:
     """Circular moving-block bootstrap for tail MDD quantiles (positive magnitudes)."""
+    if _has_nonfinite(daily_returns):
+        return {float(q): 1.0 for q in quantiles}
     clean = _clean_returns(daily_returns)
     n = len(clean)
     if n < 2:

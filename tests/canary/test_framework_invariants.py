@@ -548,3 +548,47 @@ def test_c11_strict_full_replay_rejects_missing_run_weights_fn(
     )
     assert verdict.final_status == "FAIL_CLOSED"
     assert "MISSING_RUN_WEIGHTS_FN_FOR_STRICT_AUDIT" in verdict.reasons
+
+
+@pytest.mark.canary
+def test_c12_adversarial_nan_inf_never_passes_or_breaks_strict_json(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-12: Adversarial NaN/Inf inputs must fail closed and emit strict JSON."""
+    import json
+
+    prices, instruments, baselines, market = market_fixture
+    w_df = _healthy_orthogonal_weights(prices, instruments, {"lookback": 20}).copy()
+
+    # Case A: NaN/Inf in weights
+    bad_w = w_df.copy()
+    bad_w.iloc[10, bad_w.columns.get_loc("weight")] = float("nan")
+    v_w = run_redteam_audit(
+        strategy_id="canary_c12_nan_weight",
+        weights_df=bad_w,
+        prices=prices,
+        instruments=instruments,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+    )
+    assert v_w.final_status == "FAIL_CLOSED"
+    assert "NON_FINITE_WEIGHTS" in v_w.reasons
+    json.dumps(v_w.to_passport_block(), allow_nan=False)
+
+    # Case B: Inf in baseline returns (triggers NaN Calmar / delta_calmar in RT-5)
+    bad_baselines = {k: v.copy() for k, v in baselines.items()}
+    bad_baselines["STEADY_2"].iloc[100] = float("inf")
+    v_b = run_redteam_audit(
+        strategy_id="canary_c12_inf_baseline",
+        weights_df=w_df,
+        prices=prices,
+        instruments=instruments,
+        baseline_returns=bad_baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+    )
+    assert not v_b.passed
+    json.dumps(v_b.to_passport_block(), allow_nan=False)

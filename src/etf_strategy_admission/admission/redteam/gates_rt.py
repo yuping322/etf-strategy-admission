@@ -678,6 +678,12 @@ def run_rt5_marginal_contribution(
                 status="FAIL_CLOSED",
                 reasons=("INSUFFICIENT_OVERLAP_WITH_CORE_BASELINE",),
             )
+        if not np.isfinite(aligned.to_numpy(dtype=np.float64)).all():
+            return CheckResult(
+                gate_id="RT-5",
+                status="FAIL_CLOSED",
+                reasons=("NON_FINITE_RETURNS_IN_RT5",),
+            )
 
         base_calmar = calmar_ratio(aligned["base"])
         base_corr = crisis_correlation(aligned["base"], aligned["mkt"], policy.crisis_windows)

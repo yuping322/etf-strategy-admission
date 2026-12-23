@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -127,19 +128,24 @@ class RedTeamVerdict:
 
     def to_passport_block(self) -> dict[str, Any]:
         """Serialize red-team verdict for embedding in `etf_strategy_passport/1.0`."""
+
+        def _safe_float(val: float) -> float | None:
+            fv = float(val)
+            return round(fv, 6) if math.isfinite(fv) else None
+
         return {
             "policy_version": self.policy_version,
             "final_status": self.final_status,
             "reasons": list(self.reasons),
             "runtime_guardrails": {
-                k: round(float(v), 6) for k, v in sorted(self.runtime_guardrails.items())
+                k: _safe_float(v) for k, v in sorted(self.runtime_guardrails.items())
             },
             "checks": {
                 gate_id: {
                     "status": res.status,
                     "reasons": list(res.reasons),
                     "metrics": {
-                        mk: round(float(mv), 6)
+                        mk: _safe_float(mv)
                         for mk, mv in sorted(res.metrics.items())
                     },
                 }

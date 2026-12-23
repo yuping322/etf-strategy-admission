@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -35,6 +35,7 @@ from .hashing import (
 from .passport import ETF_PASSPORT_SCHEMA, ETFStrategyPassport
 from .passport_verify import verify_etf_passport
 from .redteam import (
+    ParamSpec,
     RedTeamVerdict,
     build_core_baseline_returns,
     load_macro_bucket_map,
@@ -94,6 +95,12 @@ def run_admission_check(
     require_redteam: bool = False,
     redteam_policy_path: Path | None = None,
     redteam_macro_buckets_path: Path | None = None,
+    redteam_spliced_prices: pd.DataFrame | None = None,
+    redteam_proxy_index_prices: pd.DataFrame | None = None,
+    redteam_instrument_meta: Mapping[str, dict[str, Any]] | None = None,
+    redteam_expanded_prices: pd.DataFrame | None = None,
+    redteam_tunable_params: Sequence[ParamSpec] = (),
+    redteam_base_params: Mapping[str, int | float] | None = None,
     forbid_pass_reason: str | None = None,
 ) -> AdmissionCheckOutcome:
     """Run Gate 1-4 on an ETF profile, append TrialLedger, and emit dual-SHA256 passport."""
@@ -246,7 +253,13 @@ def run_admission_check(
                 baseline_returns=rt_baselines,
                 market_returns=mkt_series,
                 policy=rt_pol,
+                tunable_params=redteam_tunable_params,
+                base_params=redteam_base_params,
                 run_weights_fn=_rt_replay_fn,
+                expanded_prices=redteam_expanded_prices,
+                spliced_prices=redteam_spliced_prices,
+                proxy_index_prices=redteam_proxy_index_prices,
+                instrument_meta=redteam_instrument_meta,
                 macro_bucket_map=rt_bmap,
                 require_full_replay=True,
             )
@@ -313,35 +326,39 @@ def run_admission_check(
             "cutoffs_checked": list(gate1.cutoffs_checked),
         }
     }
+    def _safe_round(val: float, ndigits: int = 6) -> float | None:
+        fv = float(val)
+        return round(fv, ndigits) if math.isfinite(fv) else None
+
     if gate2 is not None:
         gate_summary["gate2"] = {
             "passed": gate2.passed,
-            "cagr_1x": round(gate2.cagr_1x, 6),
-            "excess_cagr_2x": round(gate2.excess_cagr_2x, 6),
-            "avg_monthly_turnover": round(gate2.avg_monthly_turnover, 6),
-            "t2_lag_decay_ratio": round(gate2.t2_lag_decay_ratio, 6),
-            "trade_rejection_rate": round(gate2.trade_rejection_rate, 6),
+            "cagr_1x": _safe_round(gate2.cagr_1x, 6),
+            "excess_cagr_2x": _safe_round(gate2.excess_cagr_2x, 6),
+            "avg_monthly_turnover": _safe_round(gate2.avg_monthly_turnover, 6),
+            "t2_lag_decay_ratio": _safe_round(gate2.t2_lag_decay_ratio, 6),
+            "trade_rejection_rate": _safe_round(gate2.trade_rejection_rate, 6),
         }
     if gate3 is not None:
         gate_summary["gate3"] = {
             "passed": gate3.passed,
             "verdict_tier": gate3.verdict_tier,
-            "nw_alpha_ann": round(gate3.nw_alpha_ann, 6),
-            "nw_tstat": round(gate3.nw_tstat, 4),
-            "pbo_cscv": round(gate3.pbo_cscv, 6),
-            "dsr": round(gate3.dsr, 6),
-            "placebo_pvalue": round(gate3.placebo_pvalue, 6),
+            "nw_alpha_ann": _safe_round(gate3.nw_alpha_ann, 6),
+            "nw_tstat": _safe_round(gate3.nw_tstat, 4),
+            "pbo_cscv": _safe_round(gate3.pbo_cscv, 6),
+            "dsr": _safe_round(gate3.dsr, 6),
+            "placebo_pvalue": _safe_round(gate3.placebo_pvalue, 6),
             "n_trials_used": gate3.n_trials_used,
-            "crisis_mdds": gate3.crisis_mdds,
-            "crisis_w1ds": gate3.crisis_w1ds,
+            "crisis_mdds": {k: _safe_round(v, 6) for k, v in gate3.crisis_mdds.items()},
+            "crisis_w1ds": {k: _safe_round(v, 6) for k, v in gate3.crisis_w1ds.items()},
         }
     if gate4 is not None:
         gate_summary["gate4"] = {
             "passed": gate4.passed,
             "orthogonality_scope": gate4.orthogonality_scope,
-            "max_corr": round(gate4.max_corr, 6),
-            "delta_sharpe": round(gate4.delta_sharpe, 6),
-            "delta_mdd": round(gate4.delta_mdd, 6),
+            "max_corr": _safe_round(gate4.max_corr, 6),
+            "delta_sharpe": _safe_round(gate4.delta_sharpe, 6),
+            "delta_mdd": _safe_round(gate4.delta_mdd, 6),
         }
     if redteam is not None:
         gate_summary["redteam"] = redteam.to_passport_block()

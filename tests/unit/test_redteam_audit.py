@@ -117,3 +117,28 @@ def test_no_futurewarning_on_prelisting_nans_and_same_avg_benchmark() -> None:
     assert len(eq_b) == len(dates)
     assert len(same_b) == len(dates)
     assert float(same_b.sum()) > 0.0
+
+
+def test_same_avg_benchmark_credits_511880_cash_return() -> None:
+    dates = pd.bdate_range("2020-01-02", periods=60)
+    rows = []
+    for i, d in enumerate(dates):
+        p_eq = 1.0 * (1.0005**i)
+        p_mmf = 1.0 * (1.0002**i)
+        rows.append({"trade_date": d, "security_code": "510300.SH", "open": p_eq, "close": p_eq})
+        rows.append({"trade_date": d, "security_code": "511880.SH", "open": p_mmf, "close": p_mmf})
+    prices = pd.DataFrame(rows)
+    # 20% equity + 80% unallocated cash
+    w_df = pd.DataFrame(
+        [
+            {"date": d, "symbol": "510300.SH", "target_weight": 0.20, "cash_target_weight": 0.80}
+            for d in dates
+        ]
+    )
+    b_with_mmf = build_same_avg_weight_static_benchmark(
+        w_df, prices, cost_bps_per_side=0.0, cash_symbol="511880.SH"
+    )
+    b_zero_cash = build_same_avg_weight_static_benchmark(
+        w_df, prices, cost_bps_per_side=0.0, cash_symbol="NON_EXISTENT"
+    )
+    assert float(b_with_mmf.sum()) > float(b_zero_cash.sum()) + 0.005

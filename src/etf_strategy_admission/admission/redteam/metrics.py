@@ -169,8 +169,9 @@ def build_same_avg_weight_static_benchmark(
     prices: pd.DataFrame,
     *,
     cost_bps_per_side: float = 5.0,
+    cash_symbol: str = "511880.SH",
 ) -> pd.Series:
-    """Zero-code monthly static benchmark using the strategy's own average asset weights."""
+    """Zero-code monthly static benchmark using the strategy's average weights + cash_symbol."""
     norm_w = normalize_weights_frame(_ensure_canonical_weight_col(weights_df))
     if norm_w.empty or prices.empty:
         return pd.Series(dtype=np.float64)
@@ -184,6 +185,12 @@ def build_same_avg_weight_static_benchmark(
     )
     ret_mat = close_mat.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan)
 
+    cash_rets = (
+        np.nan_to_num(ret_mat[cash_symbol].to_numpy(dtype=np.float64), nan=0.0)
+        if cash_symbol in ret_mat.columns
+        else np.zeros(len(close_mat), dtype=np.float64)
+    )
+
     w_df = norm_w.copy()
     w_df["date"] = pd.to_datetime(w_df["date"]).dt.normalize()
     w_mat = (
@@ -196,11 +203,11 @@ def build_same_avg_weight_static_benchmark(
     )
     risky_cols = [c for c in w_mat.columns if c in close_mat.columns and c != CASH_SENTINEL_SYMBOL]
     if not risky_cols:
-        return pd.Series(0.0, index=close_mat.index, name="static_same_avg_bench")
+        return pd.Series(cash_rets, index=close_mat.index, name="static_same_avg_bench")
 
     avg_w = w_mat[risky_cols].mean(axis=0).clip(lower=0.0)
     if float(avg_w.sum()) <= 1e-12:
-        return pd.Series(0.0, index=close_mat.index, name="static_same_avg_bench")
+        return pd.Series(cash_rets, index=close_mat.index, name="static_same_avg_bench")
 
     target_vec = avg_w.to_numpy(dtype=np.float64)
     sub_close = close_mat[risky_cols]
@@ -217,10 +224,11 @@ def build_same_avg_weight_static_benchmark(
     for i in range(len(sub_close)):
         avail_row = available.iloc[i].to_numpy(dtype=bool)
         day_rets = np.nan_to_num(sub_ret.iloc[i].to_numpy(dtype=np.float64), nan=0.0)
-        gross = float(np.dot(prev_w, day_rets))
+        cash_w = max(0.0, 1.0 - float(prev_w.sum()))
+        gross = float(np.dot(prev_w, day_rets)) + cash_w * float(cash_rets[i])
         drifted = prev_w * (1.0 + day_rets)
-        cash_part = max(0.0, 1.0 - float(prev_w.sum()))
-        denom = float(drifted.sum()) + cash_part
+        drifted_cash = cash_w * (1.0 + float(cash_rets[i]))
+        denom = float(drifted.sum()) + drifted_cash
         if denom > 1e-12:
             drifted = drifted / denom
 

@@ -1,0 +1,27 @@
+schema_version: portfolio_policy/1.0
+portfolio_id: combo_q_ortho_def30_5_v1
+allocation_mode: static_weight
+strategy_weights:
+  - strategy_id: etf_zero_eq_defensive_parity
+    version: v1
+    weight: 0.300
+  - strategy_id: etf_all_weather_trend
+    version: v1
+    weight: 0.175
+  - strategy_id: etf_epo_lowcorr
+    version: v1
+    weight: 0.175
+  - strategy_id: etf_contrarian_fear_greed
+    version: v1
+    weight: 0.175
+  - strategy_id: etf_global_offensive_trend
+    version: v1
+    weight: 0.175
+risk_limits:
+  max_gross_exposure: 1.00
+  max_single_instrument_weight: 0.45
+  max_sector_weight: 0.65
+  max_clone_group_weight: 0.50
+  min_cash_buffer: 0.00
+  exempt_defensive_from_concentration_caps: true
+breach_policy: cap_and_park_cash

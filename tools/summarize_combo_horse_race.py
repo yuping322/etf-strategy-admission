@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summarize 20/60/120-day forward paper horse-race metrics across COMBO A-L.
+"""Summarize 20/60/120-day forward paper horse-race metrics across all configured COMBO portfolios.
 
 Reads local forward state roots (``--state-root`` containing per-combo
 ``paper_session/4.0`` directories with ``state/portfolio/strategy_id=*/trade_date=*``

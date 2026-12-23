@@ -51,6 +51,16 @@ def load_macro_bucket_map(path: str | Path) -> dict[str, str]:
     }
 
 
+def _breaches_min(value: float, threshold: float) -> bool:
+    """Fail-closed lower-bound breach check: non-finite values always breach."""
+    return (not math.isfinite(value)) or value < threshold
+
+
+def _breaches_max(value: float, threshold: float) -> bool:
+    """Fail-closed upper-bound breach check: non-finite values always breach."""
+    return (not math.isfinite(value)) or value > threshold
+
+
 def _to_canonical_weights_input(weights_df: pd.DataFrame) -> pd.DataFrame:
     if "target_weight" not in weights_df.columns and "weight" in weights_df.columns:
         out = weights_df.copy()
@@ -191,7 +201,7 @@ def run_rt1_pool_bias(
     metrics["alpha_vs_equal_weight_ann"] = strat_cagr - eq_cagr
     metrics["base_sharpe"] = base_sharpe
 
-    if alpha_vs_static < policy.min_alpha_vs_static_ann:
+    if _breaches_min(alpha_vs_static, policy.min_alpha_vs_static_ann):
         reasons.append("ALPHA_BELOW_STATIC_BENCH")
 
     # Single-asset substitution audit
@@ -221,7 +231,7 @@ def run_rt1_pool_bias(
             metrics[f"sub_drop_{core_sym}_decay"] = decay
             max_sharpe_decay = max(max_sharpe_decay, decay)
 
-        if max_sharpe_decay > policy.max_single_drop_sharpe_decay:
+        if _breaches_max(max_sharpe_decay, policy.max_single_drop_sharpe_decay):
             reasons.append("POOL_BIAS_SINGLE_ASSET_DEPENDENCY")
 
     metrics["max_single_drop_sharpe_decay"] = max_sharpe_decay
@@ -243,7 +253,7 @@ def run_rt1_pool_bias(
             else -1.0
         )
         metrics["expanded_pool_excess_ann"] = exp_excess
-        if exp_excess < policy.min_expanded_pool_excess_ann:
+        if _breaches_min(exp_excess, policy.min_expanded_pool_excess_ann):
             reasons.append("EXPANDED_POOL_EXCESS_FAILED")
 
     status: GateStatus = "REJECT" if reasons else "PASS"
@@ -351,7 +361,7 @@ def run_rt2_listing_audit(
             metrics["base_mdd"] = base_mdd
             metrics["spliced_mdd"] = spliced_mdd
             metrics["post_splice_mdd_worsen"] = worsen
-            if worsen > policy.max_post_splice_mdd_worsen:
+            if _breaches_max(worsen, policy.max_post_splice_mdd_worsen):
                 reasons.append("POST_SPLICE_MDD_WORSENED")
 
     if fail_closed:
@@ -434,8 +444,8 @@ def run_rt3_param_and_concentration(
         artifacts["perturbation_grid"] = grid_details
 
         if (
-            pass_rate < policy.min_perturbation_pass_rate
-            or max_neighbor_cliff > policy.max_neighbor_sharpe_cliff
+            _breaches_min(pass_rate, policy.min_perturbation_pass_rate)
+            or _breaches_max(max_neighbor_cliff, policy.max_neighbor_sharpe_cliff)
         ):
             reasons.append("PARAM_CLIFF_DETECTED")
 
@@ -472,8 +482,8 @@ def run_rt3_param_and_concentration(
     metrics["ex_top2_tstat"] = ex_stats["ex_top_k_tstat"]
 
     if (
-        ex_stats["ex_top_k_ann_return"] < policy.min_ex_top2_ann_return
-        or ex_stats["ex_top_k_tstat"] < policy.min_ex_top2_tstat
+        _breaches_min(ex_stats["ex_top_k_ann_return"], policy.min_ex_top2_ann_return)
+        or _breaches_min(ex_stats["ex_top_k_tstat"], policy.min_ex_top2_tstat)
     ):
         reasons.append("EX_TOP2_TSTAT_FAILED")
 
@@ -538,7 +548,7 @@ def run_rt4_macro_friction_bootstrap(
         s_cagr = annualized_return(s_rets)
         metrics[f"shock_{shock_name}_sharpe"] = s_sharpe
         metrics[f"shock_{shock_name}_cagr"] = s_cagr
-        if s_sharpe < policy.min_macro_shock_sharpe:
+        if _breaches_min(s_sharpe, policy.min_macro_shock_sharpe):
             if "MACRO_SHOCK_BREACH" not in reasons:
                 reasons.append("MACRO_SHOCK_BREACH")
 
@@ -550,7 +560,7 @@ def run_rt4_macro_friction_bootstrap(
     hf_cagr = annualized_return(hf_rets)
     metrics["high_friction_sharpe"] = hf_sharpe
     metrics["high_friction_cagr"] = hf_cagr
-    if hf_sharpe < policy.min_high_friction_sharpe:
+    if _breaches_min(hf_sharpe, policy.min_high_friction_sharpe):
         reasons.append("HIGH_FRICTION_BREACH")
 
     # 3) 1000x 20-day circular block bootstrap tail MDD
@@ -568,7 +578,7 @@ def run_rt4_macro_friction_bootstrap(
         pct = int(round(q * 100))
         metrics[f"boot{pct}_mdd"] = val
     boot95 = boot.get(0.95, 0.0)
-    if boot95 > policy.max_boot95_mdd:
+    if _breaches_max(boot95, policy.max_boot95_mdd):
         reasons.append("BOOTSTRAP_TAIL_MDD_BREACH")
 
     status: GateStatus = "REJECT" if reasons else "PASS"

@@ -9,10 +9,9 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
+from ...core.metrics import TRADING_DAYS_PER_YEAR
 from ..hashing import CASH_SENTINEL_SYMBOL, normalize_weights_frame
 from .models import CrisisWindow, TradeRecord
-
-TRADING_DAYS_PER_YEAR = 252
 
 
 def _clean_returns(rets: pd.Series) -> npt.NDArray[np.float64]:

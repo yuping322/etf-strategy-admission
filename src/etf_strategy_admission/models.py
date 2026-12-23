@@ -179,3 +179,16 @@ class ReviewResult:
     engineering_status: str
     reasons: tuple[str, ...]
     artifacts: Mapping[str, str] = field(default_factory=dict)
+
+
+V2_OR_NEWER_RULE_SETS: frozenset[str] = frozenset(
+    {
+        "etf_decision_rules/2.0",
+        "etf_decision_rules/3.0",
+    }
+)
+
+
+def is_v2_or_newer_rules(rule_set_id: str) -> bool:
+    """Return True when rule_set_id uses the v2+ decision-rule contract."""
+    return str(rule_set_id) in V2_OR_NEWER_RULE_SETS

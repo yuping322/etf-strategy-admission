@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from ..core.metrics import TRADING_DAYS_PER_YEAR
 from ..data.splice import (
     DEFAULT_ANNUAL_DRAG_BPS,
     DEFAULT_STRESS_WINDOWS,
@@ -191,7 +192,7 @@ def load_v3_rules(path: str | Path) -> dict[str, Any]:
         marginal_weight=float(g3_raw.get("marginal_weight", 0.10)),
         marginal_delta_sharpe_promote=float(g3_raw.get("marginal_delta_sharpe_promote", 0.05)),
         marginal_delta_mdd_promote=float(g3_raw.get("marginal_delta_mdd_promote", 0.008)),
-        annualization_days=int(g3_raw.get("annualization_days", 252)),
+        annualization_days=int(g3_raw.get("annualization_days", TRADING_DAYS_PER_YEAR)),
         newey_west_lags=int(g3_raw.get("newey_west_lags", 5)),
         oos_years=int(g3_raw.get("oos_years", 5)),
     )
@@ -216,7 +217,7 @@ def load_v3_rules(path: str | Path) -> dict[str, Any]:
         ),
         loao_max_sharpe_drop_ratio=float(g4_raw.get("loao_max_sharpe_drop_ratio", 0.50)),
         loao_min_oos_sharpe=float(g4_raw.get("loao_min_oos_sharpe", 0.30)),
-        annualization_days=int(g4_raw.get("annualization_days", 252)),
+        annualization_days=int(g4_raw.get("annualization_days", TRADING_DAYS_PER_YEAR)),
     )
 
     core_engine_ids = [str(s) for s in (gates.get("core_engine_ids") or ())]

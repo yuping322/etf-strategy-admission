@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -55,9 +56,43 @@ CONFIG_SCHEMA_SPECS: tuple[tuple[str, str, str], ...] = (
     ("daily_paper_combo_o.yaml", "etf_daily_paper/1.0", "daily_paper_combo_o"),
     ("daily_paper_combo_p.yaml", "etf_daily_paper/1.0", "daily_paper_combo_p"),
     ("personal_forward.yaml", "etf_daily_paper/1.0", "personal_forward"),
+    ("redteam_policy.yaml", "etf_redteam_policy/1.0", "redteam_policy"),
 )
 
 COMBO_LETTERS: tuple[str, ...] = tuple("abcdefghijklmnop")
+_DAILY_COMBO_RE = re.compile(r"^daily_paper_combo_([a-z0-9_]+)\.yaml$")
+_POLICY_COMBO_RE = re.compile(r"^portfolio_policy_combo_([a-z0-9_]+)\.yaml$")
+
+
+def _discover_combo_ids(cfg_dir: Path) -> tuple[str, ...]:
+    """Return sorted combo suffixes present in cfg_dir unioned with COMBO_LETTERS."""
+    found: set[str] = set(COMBO_LETTERS)
+    if cfg_dir.is_dir():
+        for path in cfg_dir.iterdir():
+            if not path.is_file():
+                continue
+            m = _DAILY_COMBO_RE.match(path.name) or _POLICY_COMBO_RE.match(path.name)
+            if m:
+                found.add(m.group(1))
+    return tuple(sorted(found))
+
+
+def _iter_config_schema_specs(cfg_dir: Path) -> tuple[tuple[str, str, str], ...]:
+    """Return static CONFIG_SCHEMA_SPECS plus any dynamically discovered combo configs."""
+    specs = list(CONFIG_SCHEMA_SPECS)
+    seen = {filename for filename, _, _ in specs}
+    for combo_id in _discover_combo_ids(cfg_dir):
+        policy_name = f"portfolio_policy_combo_{combo_id}.yaml"
+        if policy_name not in seen:
+            specs.append(
+                (policy_name, "portfolio_policy/1.0", f"portfolio_policy_combo_{combo_id}")
+            )
+            seen.add(policy_name)
+        daily_name = f"daily_paper_combo_{combo_id}.yaml"
+        if daily_name not in seen:
+            specs.append((daily_name, "etf_daily_paper/1.0", f"daily_paper_combo_{combo_id}"))
+            seen.add(daily_name)
+    return tuple(specs)
 
 
 def _reject_json_constant(token: str) -> Any:
@@ -122,7 +157,7 @@ def config_digests(root: Path) -> dict[str, str]:
     """Return valid SHA-256 digests for all recognized config files present under root."""
     cfg_dir = _config_dir(root)
     out: dict[str, str] = {}
-    for filename, expected_schema, key_prefix in CONFIG_SCHEMA_SPECS:
+    for filename, expected_schema, key_prefix in _iter_config_schema_specs(cfg_dir):
         digest = _config_file_digest(cfg_dir, filename, expected_schema)
         if digest is not None and digest != "INVALID_SCHEMA":
             out[f"{key_prefix}_sha256"] = digest
@@ -133,7 +168,7 @@ def check_combo_policy_consistency(root: Path) -> list[str]:
     """Verify each daily_paper_combo_<x>.yaml matches portfolio_policy_combo_<x>.yaml."""
     cfg_dir = _config_dir(root)
     issues: list[str] = []
-    for letter in COMBO_LETTERS:
+    for letter in _discover_combo_ids(cfg_dir):
         daily_path = cfg_dir / f"daily_paper_combo_{letter}.yaml"
         policy_path = cfg_dir / f"portfolio_policy_combo_{letter}.yaml"
         daily_exists = daily_path.is_file()
@@ -238,7 +273,7 @@ def verify(root: Path) -> dict[str, object]:
         "config_dir": cfg_dir.relative_to(root).as_posix() if cfg_dir.is_dir() else "config",
         "issues": issues,
     }
-    for filename, expected_schema, key_prefix in CONFIG_SCHEMA_SPECS:
+    for filename, expected_schema, key_prefix in _iter_config_schema_specs(cfg_dir):
         digest = _config_file_digest(cfg_dir, filename, expected_schema)
         digest_key = f"{key_prefix}_sha256"
         if digest == "INVALID_SCHEMA":

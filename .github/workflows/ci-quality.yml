@@ -43,3 +43,6 @@ jobs:
 
       - name: Verify release config digests
         run: PYTHONPATH=src .venv/bin/python tools/release_integrity.py digests .
+
+      - name: Check shell scripts syntax
+        run: bash -n tools/*.sh

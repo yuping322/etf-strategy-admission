@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from ..core.metrics import TRADING_DAYS_PER_YEAR
 from .metrics import metrics
 from .portfolio import _normalize_trade_date
 
@@ -30,7 +31,7 @@ class CounterfactualConfig:
     loao_buckets: tuple[str, ...] = ("GOLD", "US_CROSS_BORDER", "CN_LONG_BOND")
     loao_max_sharpe_drop_ratio: float = 0.50
     loao_min_oos_sharpe: float = 0.30
-    annualization_days: int = 252
+    annualization_days: int = TRADING_DAYS_PER_YEAR
 
 
 def _to_float(value: object) -> float:
@@ -221,7 +222,7 @@ def apply_low_rate_haircut(
     rate_spike_bps: float = 80.0,
     rate_spike_days: int = 60,
     bond_duration: float = 7.5,
-    annualization_days: int = 252,
+    annualization_days: int = TRADING_DAYS_PER_YEAR,
 ) -> pd.DataFrame:
     """Apply low-rate carry haircut and optional synthetic rate-spike shock."""
     frame = _normalize_daily_returns(daily_returns)
@@ -281,10 +282,10 @@ def compute_loao_attribution(
     asset_returns: pd.DataFrame,
     bucket_map: dict[str, str],
     *,
-    cash_return_daily: float = 0.015 / 252,
+    cash_return_daily: float = 0.015 / TRADING_DAYS_PER_YEAR,
     buckets: tuple[str, ...] = ("GOLD", "US_CROSS_BORDER", "CN_LONG_BOND"),
     oos_years: int = 5,
-    annualization_days: int = 252,
+    annualization_days: int = TRADING_DAYS_PER_YEAR,
 ) -> dict[str, dict[str, object]]:
     """Replace each target bucket's return contribution with cash return (LOAO)."""
     if annualization_days <= 0:

@@ -11,7 +11,7 @@ import pandas as pd
 from ...artifacts import sha256_file, write_json
 from ...config import StrategyAllocation
 from ...core.metrics import ASHARE_TRADING_DAYS_PER_YEAR
-from ...portfolio import PortfolioAllocator, load_portfolio_policy
+from ...portfolio.aggregator import PortfolioAllocator, load_portfolio_policy
 from ..state.forward import (
     ForwardStateCorruptionError,
     load_forward_daily_pnl,

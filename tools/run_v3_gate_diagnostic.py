@@ -30,6 +30,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+from etf_strategy_admission.core.io import load_strict_json, read_table  # noqa: E402
 from etf_strategy_admission.review.gates_v3 import (  # noqa: E402
     AdmissionV3Certificate,
     evaluate_admission_v3,
@@ -63,10 +64,8 @@ def _atomic_write_text(path: Path, text: str) -> None:
 
 
 def _read_frame(path: Path) -> pd.DataFrame:
-    if path.suffix.lower() == ".parquet":
-        return pd.read_parquet(path)
-    if path.suffix.lower() == ".csv":
-        return pd.read_csv(path)
+    if path.suffix.lower() in {".parquet", ".csv"}:
+        return read_table(path)
     raise ValueError(f"Unsupported file format: {path}")
 
 
@@ -341,7 +340,7 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 2
-            loaded_receipt = json.loads(args.proxy_receipt.read_text(encoding="utf-8"))
+            loaded_receipt = load_strict_json(args.proxy_receipt)
             if isinstance(loaded_receipt, dict):
                 proxy_receipt_data = loaded_receipt
 

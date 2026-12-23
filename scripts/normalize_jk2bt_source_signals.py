@@ -17,6 +17,10 @@ from pathlib import Path
 import pandas as pd
 
 
+def _reject_json_constant(token: str) -> object:
+    raise ValueError(f"non-standard JSON constant is not allowed: {token}")
+
+
 def _normalize_code(value: object) -> str:
     code = str(value).strip()
     return code.replace(".XSHG", ".SH").replace(".XSHE", ".SZ")
@@ -25,7 +29,7 @@ def _normalize_code(value: object) -> str:
 def normalize_export(source: Path, *, initial_capital: float) -> pd.DataFrame:
     if initial_capital <= 0:
         raise ValueError("initial_capital must be positive")
-    payload = json.loads(source.read_text(encoding="utf-8"))
+    payload = json.loads(source.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
     status = payload.get("execution_status")
     if status != "PASS":
         raise ValueError(f"source export is not usable: execution_status={status!r}")

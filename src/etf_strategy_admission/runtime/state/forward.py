@@ -23,6 +23,7 @@ import pandas as pd
 from ...accounting import assert_accounting_invariants
 from ...artifacts import sha256_json, write_json
 from ...core.hashing import sha256_file as _file_sha256
+from ...core.io import load_strict_json
 from .legacy_replay import _hash_frame
 
 SCHEMA_VERSION = "paper_session/4.0"
@@ -84,8 +85,8 @@ def _atomic_frame(frame: pd.DataFrame, path: Path) -> None:
 
 def _read_json(path: Path) -> dict[str, Any]:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        return load_strict_json(path)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
         raise ForwardStateCorruptionError(f"corrupt forward json artifact: {path}: {exc}") from exc
 
 

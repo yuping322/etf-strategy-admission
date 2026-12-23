@@ -21,6 +21,10 @@ import numpy as np
 import pandas as pd
 
 
+def _reject_json_constant(token: str) -> object:
+    raise ValueError(f"non-standard JSON constant is not allowed: {token}")
+
+
 @dataclass(frozen=True)
 class ComboHorseRaceRow:
     combo_id: str
@@ -94,10 +98,13 @@ def _load_nav_series_from_state(combo_dir: Path) -> tuple[pd.Series, float | Non
             passed = 0
             for mf in manifests:
                 try:
-                    raw = json.loads(mf.read_text(encoding="utf-8"))
+                    raw = json.loads(
+                        mf.read_text(encoding="utf-8"),
+                        parse_constant=_reject_json_constant,
+                    )
                     if str(raw.get("status", "")).upper() in {"PASS", "NO_NEW_SESSION"}:
                         passed += 1
-                except (OSError, json.JSONDecodeError):
+                except (OSError, ValueError, json.JSONDecodeError):
                     pass
             job_pass_rate = passed / len(manifests)
             break
@@ -118,8 +125,11 @@ def _load_nav_series_from_state(combo_dir: Path) -> tuple[pd.Series, float | Non
         found_portfolio_manifests = True
         for settle_file in settle_files:
             try:
-                raw = json.loads(settle_file.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+                raw = json.loads(
+                    settle_file.read_text(encoding="utf-8"),
+                    parse_constant=_reject_json_constant,
+                )
+            except (OSError, ValueError, json.JSONDecodeError):
                 continue
             settle_status = str(raw.get("settlement_status") or "").upper()
             acct_status = str(raw.get("accounting_status") or "").upper()
@@ -238,7 +248,7 @@ def evaluate_combo_states(
         arr = nav.to_numpy(dtype=float)
         rets = arr[1:] / arr[:-1] - 1.0 if n > 1 else np.array([], dtype=float)
         if n > 1:
-            returns_map[combo_id] = nav.pct_change().dropna()
+            returns_map[combo_id] = nav.pct_change(fill_method=None).dropna()
         tot_ret = float(arr[-1] / arr[0] - 1.0) if arr[0] > 0 else 0.0
         peak = np.maximum.accumulate(arr)
         mdd = float(np.min(arr / peak - 1.0)) if n > 0 else 0.0

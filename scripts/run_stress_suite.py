@@ -46,7 +46,7 @@ def compute_window_metrics(nav_series: pd.Series, start: str, end: str) -> dict[
     tot = float(vals[-1] / vals[0] - 1.0)
     years = max((sub.index[-1] - sub.index[0]).days / 365.25, 1e-6)
     cagr = float((1.0 + tot) ** (1.0 / years) - 1.0) if (1.0 + tot) > 0 else -1.0
-    rets = sub.pct_change().dropna()
+    rets = sub.pct_change(fill_method=None).dropna()
     vol = float(rets.std(ddof=1) * np.sqrt(252.0)) if len(rets) > 2 else 0.0
     sr = float((rets.mean() * 252.0) / vol) if vol > 1e-9 else 0.0
     peak = np.maximum.accumulate(vals)
@@ -125,7 +125,7 @@ def combine_strategy_navs(
 ) -> dict[str, Any]:
     """Combine aligned daily NAV curves with periodic rebalancing and crisis diagnostics."""
     df_nav = pd.DataFrame(nav_map).sort_index().ffill().dropna()
-    rets = df_nav.pct_change().dropna()
+    rets = df_nav.pct_change(fill_method=None).dropna()
     cols = [c for c in weights if c in rets.columns and weights[c] > 0]
     w_vec = np.array([weights[c] for c in cols], dtype=float)
     w_vec = w_vec / w_vec.sum()

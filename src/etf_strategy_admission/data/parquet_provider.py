@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from ..core.io import read_table
 from .bundle import verify_bundle_manifest
 from .contracts import validate_instrument_master, validate_price_panel
 
@@ -158,16 +159,12 @@ def _exists(path: Path) -> bool:
 
 
 def _read_table(path: Path) -> pd.DataFrame:
-    if path.exists() and path.is_dir():
-        return pd.read_parquet(path)
-    if path.exists() and path.suffix == ".parquet":
-        return pd.read_parquet(path)
-    if path.exists() and path.suffix == ".csv":
-        return pd.read_csv(path)
-    for suffix, reader in ((".parquet", pd.read_parquet), (".csv", pd.read_csv)):
+    if path.exists() and (path.is_dir() or path.suffix in {".parquet", ".csv"}):
+        return read_table(path)
+    for suffix in (".parquet", ".csv"):
         candidate = path.with_suffix(suffix)
         if candidate.exists():
-            return reader(candidate)
+            return read_table(candidate)
     raise FileNotFoundError(f"ETF data bundle table not found: {path}")
 
 

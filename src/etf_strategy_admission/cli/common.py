@@ -64,12 +64,14 @@ def bind_calendar_overrides(project_root: Path | None) -> None:
 
 
 def read_frame(path: Path) -> Any:
-    """Read a CSV or Parquet table into a pandas DataFrame."""
+    """Read a CSV or Parquet table into a pandas DataFrame preserving code strings."""
     import pandas as pd
 
-    if path.suffix == ".parquet":
-        return pd.read_parquet(path)
-    return pd.read_csv(path)
+    from ..core.io import CODE_COLUMN_DTYPES, read_table
+
+    if path.suffix.lower() in {".parquet", ".pq", ".csv", ".tsv"}:
+        return read_table(path)
+    return pd.read_csv(path, dtype=CODE_COLUMN_DTYPES)
 
 
 def parse_dataset_schemas(items: list[str]) -> dict[str, str]:

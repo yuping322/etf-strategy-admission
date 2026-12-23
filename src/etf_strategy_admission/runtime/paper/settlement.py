@@ -12,6 +12,7 @@ import pandas as pd
 from ...accounting import TargetWeightAccount
 from ...artifacts import sha256_json
 from ...config import StrategyAllocation
+from ...core.io import load_strict_json
 from ...data.corporate_actions import (
     synthesize_missing_corporate_actions_from_adj_factor,
 )
@@ -153,7 +154,7 @@ def _settle_pending_and_recover_gaps(
                 f"state references missing forward plan: {plan_session}"
             )
         try:
-            plan = json.loads(plan_path.read_text(encoding="utf-8"))
+            plan = load_strict_json(plan_path)
         except (OSError, json.JSONDecodeError) as exc:
             raise ForwardStateCorruptionError(
                 f"corrupt forward plan manifest: {plan_path}: {exc}"
@@ -238,7 +239,7 @@ def _settle_one_v4(
     instruments: pd.DataFrame,
     corporate_actions: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
-    plan = json.loads((plan_session / "plan_manifest.json").read_text(encoding="utf-8"))
+    plan = load_strict_json(plan_session / "plan_manifest.json")
     planned_date = pd.Timestamp(plan["plan_date"])
     target_frame = read_forward_target(plan_session)
     target = {

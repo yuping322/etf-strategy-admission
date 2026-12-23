@@ -11,6 +11,7 @@ from typing import Any
 import pandas as pd
 
 from ...artifacts import sha256_file, write_json
+from ...core.io import load_strict_json
 from ...primitives import atomic_write_text
 
 _SAFE_IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
@@ -471,7 +472,7 @@ def _escape_json(value: Any) -> str:
 
 
 def _read_json(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    return load_strict_json(path)
 
 
 def _page(title: str, body: str) -> str:

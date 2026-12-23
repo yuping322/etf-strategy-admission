@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from ..core.io import read_table
 from ..primitives import atomic_write_text, canonical_frame_sha256, ensure_relative_path
 from .contracts import (
     validate_corporate_actions,
@@ -479,12 +480,8 @@ def _assert_no_symlink_escape(path: Path, *, root: Path | None = None) -> None:
 def _read_table(path: Path, *, root: Path | None = None) -> pd.DataFrame:
     if path.is_dir() or root is not None:
         _assert_no_symlink_escape(path, root=root)
-    if path.is_dir():
-        return pd.read_parquet(path)
-    if path.suffix == ".parquet":
-        return pd.read_parquet(path)
-    if path.suffix == ".csv":
-        return pd.read_csv(path)
+    if path.is_dir() or path.suffix in {".parquet", ".csv"}:
+        return read_table(path)
     raise ValueError(f"unsupported ETF bundle table format: {path}")
 
 

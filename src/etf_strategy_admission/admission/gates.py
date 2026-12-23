@@ -233,10 +233,14 @@ def simulate_etf_weights_replay(
             .where(lambda f: f > 0.0)
             .fillna(close_mat)
         )
-        ret_mat = open_mat.pct_change().replace([np.inf, -np.inf], np.nan).fillna(0.0)
+        ret_mat = (
+            open_mat.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+        )
         primary_lag, delay_lag = 2, 3
     else:
-        ret_mat = close_mat.pct_change().replace([np.inf, -np.inf], np.nan).fillna(0.0)
+        ret_mat = (
+            close_mat.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+        )
         primary_lag, delay_lag = 1, 2
 
     amt_mat = (

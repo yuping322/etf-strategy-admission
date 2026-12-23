@@ -238,6 +238,61 @@ def test_transitive_layer_isolation_holds() -> None:
     )
     assert not l1_leaks, f"L1 packages transitively import forbidden modules: {l1_leaks}"
 
+    l0_starts = [
+        m
+        for m in graph
+        if any(
+            m == f"{BASE_PKG}.{p.replace('/', '.')}"
+            or m.startswith(f"{BASE_PKG}.{p.replace('/', '.')}.")
+            for p in L0_PACKAGES
+        )
+    ]
+    l0_reached = _reachable(graph, l0_starts)
+    l0_forbidden = (*L1_PACKAGES, *L1_FACADES, *L2_PACKAGES, *L3_PACKAGES, *L3_FACADES, "cli")
+    l0_leaks = sorted(
+        m for m in l0_reached if any(_matches_forbidden(m, f) for f in l0_forbidden)
+    )
+    assert not l0_leaks, f"L0 packages transitively import forbidden modules: {l0_leaks}"
+
+    l2_starts = [
+        m
+        for m in graph
+        if any(
+            m == f"{BASE_PKG}.{p.replace('/', '.')}"
+            or m.startswith(f"{BASE_PKG}.{p.replace('/', '.')}.")
+            for p in L2_PACKAGES
+        )
+    ]
+    l2_reached = _reachable(graph, l2_starts)
+    l2_forbidden = (*L3_PACKAGES, *L3_FACADES, "cli")
+    l2_leaks = sorted(
+        m for m in l2_reached if any(_matches_forbidden(m, f) for f in l2_forbidden)
+    )
+    assert not l2_leaks, f"L2 packages transitively import forbidden modules: {l2_leaks}"
+
+    # Verify zero eager module cycles across the entire package
+    state: dict[str, int] = {}
+    stack: list[str] = []
+    cycles: list[str] = []
+
+    def _dfs(node: str) -> None:
+        state[node] = 1
+        stack.append(node)
+        for nxt in sorted(graph.get(node, ())):
+            st = state.get(nxt, 0)
+            if st == 1:
+                idx = stack.index(nxt)
+                cycles.append(" -> ".join([*stack[idx:], nxt]))
+            elif st == 0:
+                _dfs(nxt)
+        stack.pop()
+        state[node] = 2
+
+    for mod in sorted(graph):
+        if state.get(mod, 0) == 0:
+            _dfs(mod)
+    assert not cycles, "Eager module import cycles detected:\n" + "\n".join(cycles)
+
 
 def test_architecture_layer_boundary_verifier_detects_violations(tmp_path: Path) -> None:
     pkg = tmp_path / BASE_PKG
@@ -270,3 +325,85 @@ def test_architecture_layer_boundary_verifier_detects_violations(tmp_path: Path)
     assert any("runtime/bad.py:2:" in v and "research.backtest" in v for v in violations)
     assert any("admission/bad.py:1:" in v and "paper" in v for v in violations)
     assert any("research/bad.py:1:" in v and "runtime.paper.scheduler" in v for v in violations)
+
+
+def test_no_raw_json_loads_in_production_modules() -> None:
+    """Prevent silent NaN/Infinity JSON ingestion across src/, tools/, and scripts/."""
+    repo_root = Path(__file__).resolve().parents[2]
+    scan_roots = (PACKAGE_ROOT, repo_root / "tools", repo_root / "scripts")
+    violations: list[str] = []
+    for root in scan_roots:
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            rel = path.relative_to(repo_root).as_posix()
+            if rel == "src/etf_strategy_admission/core/io.py":
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr in {"loads", "load"}
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "json"
+                ):
+                    kw_names = {kw.arg for kw in node.keywords if kw.arg is not None}
+                    if "parse_constant" not in kw_names:
+                        violations.append(f"{rel}:{node.lineno}")
+    assert violations == [], (
+        "Production/tooling modules must use core.io.load_strict_json or pass parse_constant= "
+        "to reject non-standard NaN/Infinity tokens:\n" + "\n".join(violations)
+    )
+
+
+def test_csv_readers_preserve_leading_zero_security_codes(tmp_path: Path) -> None:
+    """Canonical CSV readers must preserve A-share leading-zero codes like 000300."""
+    from etf_strategy_admission.cli.common import read_frame
+    from etf_strategy_admission.core.io import read_table
+    from etf_strategy_admission.data.bundle import _read_table as bundle_read_table
+    from etf_strategy_admission.data.parquet_provider import _read_table as provider_read_table
+
+    csv_path = tmp_path / "prices.csv"
+    csv_path.write_text(
+        "security_code,symbol,benchmark_code,index_code,close\n"
+        "000300,000905,000852,000001,3800.5\n"
+        "510300,159915,000300,000300,3.85\n",
+        encoding="utf-8",
+    )
+    for reader in (read_table, bundle_read_table, provider_read_table, read_frame):
+        frame = reader(csv_path)
+        assert frame["security_code"].tolist() == ["000300", "510300"]
+        assert frame["symbol"].tolist() == ["000905", "159915"]
+        assert frame["benchmark_code"].tolist() == ["000852", "000300"]
+        assert frame["index_code"].tolist() == ["000001", "000300"]
+
+
+def test_no_deprecated_pct_change_default_fill_method() -> None:
+    """Forbid bare .pct_change() without fill_method=None across src/, tools/, and scripts/."""
+    repo_root = Path(__file__).resolve().parents[2]
+    scan_roots = (PACKAGE_ROOT, repo_root / "tools", repo_root / "scripts")
+    violations: list[str] = []
+    for root in scan_roots:
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            rel = path.relative_to(repo_root).as_posix()
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "pct_change"
+                ):
+                    kw_map = {kw.arg: ast.unparse(kw.value) for kw in node.keywords if kw.arg}
+                    if kw_map.get("fill_method") != "None":
+                        violations.append(f"{rel}:{node.lineno}")
+    assert violations == [], (
+        "All .pct_change() calls must pass fill_method=None to prevent silent NaN forward-fill "
+        "and pandas 2.x/3.x deprecation breakage:\n" + "\n".join(violations)
+    )

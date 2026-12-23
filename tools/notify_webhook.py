@@ -24,6 +24,10 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"non-standard JSON constant is not allowed: {token}")
+
 SUPPORTED_WEBHOOK_TYPES = frozenset({"dingding", "feishu", "wecom", "telegram", "generic_json"})
 _SECRET_URL_RE = re.compile(
     r"https?://[^\s\"'<>]*(?:token|key|hook|bot|secret|sign|webhook|passwd|password|auth)[^\s\"'<>]*",
@@ -247,9 +251,9 @@ def send_webhook(
             if retry_backoff > 0:
                 time.sleep(retry_backoff * (attempt + 1))
     try:
-        parsed = json.loads(raw)
+        parsed = json.loads(raw, parse_constant=_reject_json_constant)
         return parsed if isinstance(parsed, dict) else {"raw": raw}
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, ValueError):
         return {"raw": raw}
 
 
@@ -320,7 +324,10 @@ def main(argv: list[str] | None = None) -> int:
     text = args.message
     if args.job_manifest is not None and args.job_manifest.is_file():
         try:
-            manifest = json.loads(args.job_manifest.read_text(encoding="utf-8"))
+            manifest = json.loads(
+                args.job_manifest.read_text(encoding="utf-8"),
+                parse_constant=_reject_json_constant,
+            )
             if not isinstance(manifest, dict):
                 raise ValueError("job_manifest root is not a JSON object")
             m_title, m_text = format_job_summary_markdown(

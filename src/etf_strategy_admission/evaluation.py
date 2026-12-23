@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .artifacts import sha256_json, write_json
+from .core.io import _reject_json_constant
 from .lifecycle import ApprovalRecord
 
 
@@ -85,7 +86,7 @@ def persist_evaluation_freeze(record: EvaluationFreezeRecord, root: Path) -> Pat
     path = root / f"freeze_id={record.freeze_id}" / "evaluation_freeze_record.json"
     if path.exists():
         existing = path.read_text(encoding="utf-8")
-        existing_payload = json.loads(existing)
+        existing_payload = json.loads(existing, parse_constant=_reject_json_constant)
         comparable_existing = {
             key: value for key, value in existing_payload.items() if key != "created_at"
         }

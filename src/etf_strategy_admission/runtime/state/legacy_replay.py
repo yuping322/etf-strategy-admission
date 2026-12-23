@@ -16,6 +16,7 @@ import pandas as pd
 
 from ...artifacts import sha256_json, write_json
 from ...core.hashing import hash_frame_canonical as _hash_frame
+from ...core.io import load_strict_json
 
 
 def write_paper_session(
@@ -46,7 +47,7 @@ def write_paper_session(
     if session.exists():
         existing_path = session / "manifest.json"
         existing = (
-            json.loads(existing_path.read_text(encoding="utf-8")) if existing_path.exists() else {}
+            load_strict_json(existing_path) if existing_path.exists() else {}
         )
         if existing.get("session_sha256") == manifest_hash:
             return session
@@ -114,7 +115,7 @@ def init_paper_book(root: Path, config: PaperBookConfig) -> Path:
         "config_sha256": config.config_sha256,
     }
     if path.exists():
-        existing = json.loads(path.read_text(encoding="utf-8"))
+        existing = load_strict_json(path)
         if existing.get("config_sha256") != config.config_sha256:
             raise FileExistsError(f"paper book contract conflict: {root}")
         return path
@@ -149,7 +150,7 @@ def write_t_session(
         "phase": "T_PLANNED",
     }
     if manifest_path.exists():
-        existing = json.loads(manifest_path.read_text(encoding="utf-8"))
+        existing = load_strict_json(manifest_path)
         for key in (
             "strategy_id",
             "strategy_version",
@@ -181,7 +182,7 @@ def settle_t1_session(
     manifest_path = session / "manifest.json"
     if not manifest_path.exists():
         raise FileNotFoundError(f"T session is missing: {session}")
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = load_strict_json(manifest_path)
     if manifest.get("phase") == "T1_SETTLED":
         expected = manifest.get("execution_sha256")
         actual = execution_sha256 or _hash_frame(execution)
@@ -211,8 +212,8 @@ def _verify_book_config(root: Path, issues: list[str]) -> None:
     if not config_path.exists():
         return
     try:
-        raw = json.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        raw = load_strict_json(config_path)
+    except (OSError, ValueError, json.JSONDecodeError):
         issues.append(f"corrupt_book_config:{config_path}")
         return
     expected = sha256_json(
@@ -244,8 +245,8 @@ def replay_paper_book(root: Path) -> dict[str, Any]:
 
     for manifest_path in sessions:
         try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            manifest = load_strict_json(manifest_path)
+        except (OSError, ValueError, json.JSONDecodeError):
             issues.append(f"corrupt_manifest:{manifest_path.parent}")
             continue
         sid = str(
@@ -457,7 +458,7 @@ def forward_state(root: Path, strategy_id: str) -> dict[str, Any]:
             "last_settled_date": None,
             "last_session_hash": None,
         }
-    return json.loads(path.read_text(encoding="utf-8"))
+    return load_strict_json(path)
 
 
 def write_forward_state(root: Path, strategy_id: str, state: dict[str, Any]) -> None:
@@ -506,7 +507,7 @@ def write_forward_plan(
         "blocks": list(blocks or []),
     }
     if manifest_path.exists():
-        existing = json.loads(manifest_path.read_text(encoding="utf-8"))
+        existing = load_strict_json(manifest_path)
         keys = tuple(key for key in payload if key not in {"previous_session_sha256"})
         if any(existing.get(key) != payload[key] for key in keys):
             raise FileExistsError(f"forward paper session hash conflict: {session}")
@@ -537,7 +538,7 @@ def settle_forward_plan(
     manifest_path = session / "manifest.json"
     if not manifest_path.exists():
         raise FileNotFoundError(f"forward T session is missing: {session}")
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = load_strict_json(manifest_path)
     execution_hash = _hash_frame(execution)
     if manifest.get("phase") == "T1_SETTLED":
         if manifest.get("execution_sha256") == execution_hash:

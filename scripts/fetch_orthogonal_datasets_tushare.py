@@ -27,6 +27,10 @@ import numpy as np
 import pandas as pd
 import yaml
 
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"non-standard JSON constant is not allowed: {token}")
+
 TUSHARE_URL = "https://api.tushare.pro"
 USER_AGENT = "Mozilla/5.0 (compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)"
 
@@ -73,7 +77,9 @@ class TushareHTTPClient:
             )
             try:
                 with urllib.request.urlopen(req, timeout=25) as resp:
-                    body = json.loads(resp.read().decode("utf-8"))
+                    body = json.loads(
+                        resp.read().decode("utf-8"), parse_constant=_reject_json_constant
+                    )
                 code = body.get("code")
                 if code != 0:
                     raise RuntimeError(
@@ -159,7 +165,7 @@ def fetch_etf_share_flow(
         df = df.drop_duplicates(subset=["trade_date"], keep="last")
         df["security_code"] = str(code)
         df["net_share_change"] = df["fd_share"].diff()
-        df["net_share_chg_pct"] = df["fd_share"].pct_change()
+        df["net_share_chg_pct"] = df["fd_share"].pct_change(fill_method=None)
         df["known_at"] = pd.to_datetime(
             df["trade_date"].dt.strftime("%Y-%m-%d") + " 19:00:00+08:00"
         )
@@ -692,7 +698,12 @@ def main() -> int:
 
         manifest_path = out_dir / "bundle_manifest.json"
         prev = (
-            json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
+            json.loads(
+                manifest_path.read_text(encoding="utf-8"),
+                parse_constant=_reject_json_constant,
+            )
+            if manifest_path.exists()
+            else {}
         )
         write_bundle_manifest(
             out_dir,

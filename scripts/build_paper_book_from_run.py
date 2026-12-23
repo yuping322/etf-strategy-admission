@@ -16,6 +16,7 @@ from typing import Any
 import pandas as pd
 
 from etf_strategy_admission.artifacts import sha256_json
+from etf_strategy_admission.core.io import load_strict_json
 from etf_strategy_admission.paper_book import (
     PaperBookConfig,
     init_paper_book,
@@ -120,8 +121,8 @@ def build_paper_book(
     if len(daily_dates) < 2:
         raise ValueError("at least two DailyPnL dates are required for T/T+1 replay")
 
-    profile = json.loads((strategy_root / "profile_snapshot.json").read_text(encoding="utf-8"))
-    runtime = json.loads((strategy_root / "runtime_spec.json").read_text(encoding="utf-8"))
+    profile = load_strict_json(strategy_root / "profile_snapshot.json")
+    runtime = load_strict_json(strategy_root / "runtime_spec.json")
     config = PaperBookConfig(
         book_id=output_root.name,
         strategy_ids=(strategy_id,),
@@ -201,7 +202,7 @@ def build_paper_book(
         cash_val = nav_val
     last_session_hash: str | None = None
     if last_session_dir is not None and (last_session_dir / "manifest.json").exists():
-        last_manifest = json.loads((last_session_dir / "manifest.json").read_text(encoding="utf-8"))
+        last_manifest = load_strict_json(last_session_dir / "manifest.json")
         last_session_hash = sha256_json(last_manifest)
     state: dict[str, Any] = {
         "schema_version": "paper_book_state/2.0",

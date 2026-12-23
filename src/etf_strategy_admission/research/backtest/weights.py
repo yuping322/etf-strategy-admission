@@ -289,7 +289,12 @@ def compute_realized_ann_vol(
     prior_navs = [nav for d, nav in portfolio_nav_history if d < dt]
     if len(prior_navs) < 3:
         return None
-    rets = pd.Series(prior_navs, dtype=float).pct_change().dropna().tail(vol_lookback)
+    rets = (
+        pd.Series(prior_navs, dtype=float)
+        .pct_change(fill_method=None)
+        .dropna()
+        .tail(vol_lookback)
+    )
     if len(rets) < 2:
         return None
     vol_val = float(rets.std(ddof=1) * math.sqrt(float(ASHARE_TRADING_DAYS_PER_YEAR)))
@@ -308,7 +313,7 @@ def build_strategy_returns_pit(
         if len(prior_sub) >= 3:
             idx_dates = pd.DatetimeIndex([d for d, _ in prior_sub])
             sub_s = pd.Series([nav for _, nav in prior_sub], index=idx_dates, dtype=float)
-            sub_r = sub_s.pct_change().dropna().tail(meta_lookback)
+            sub_r = sub_s.pct_change(fill_method=None).dropna().tail(meta_lookback)
             if not sub_r.empty:
                 ret_cols[state.key] = sub_r
     return pd.DataFrame(ret_cols).sort_index() if ret_cols else None

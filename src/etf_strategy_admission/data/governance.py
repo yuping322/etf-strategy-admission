@@ -7,7 +7,6 @@ or authorization from the data itself.
 
 from __future__ import annotations
 
-import json
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,6 +15,7 @@ from typing import Any
 import yaml
 
 from ..artifacts import sha256_file, sha256_json, write_json
+from ..core.io import load_strict_json
 from .bundle import verify_bundle_manifest
 
 
@@ -102,7 +102,7 @@ def persist_data_governance_signoff(record: DataGovernanceSignoff, root: Path) -
     path = root / f"signoff_id={record.signoff_id}" / "data_governance_signoff.json"
     payload = record.payload()
     if path.exists():
-        existing = json.loads(path.read_text(encoding="utf-8"))
+        existing = load_strict_json(path)
         comparable_existing = {key: value for key, value in existing.items() if key != "created_at"}
         comparable_payload = {key: value for key, value in payload.items() if key != "created_at"}
         if sha256_json(comparable_existing) != sha256_json(comparable_payload):

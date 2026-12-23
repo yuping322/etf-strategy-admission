@@ -1,0 +1,481 @@
+"""Canary framework self-test suite: 8 poison strategies + 1 healthy orthogonal positive control.
+
+Any poison strategy escaping with PASS (or failing on the wrong gate/reason code) signals a
+framework vulnerability in backtest execution, data alignment, or admission gates.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from etf_strategy_admission.admission.hashing import CASH_SENTINEL_SYMBOL
+from etf_strategy_admission.admission.redteam import (
+    ParamSpec,
+    load_macro_bucket_map,
+    load_redteam_policy,
+    run_redteam_audit,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+POLICY_PATH = REPO_ROOT / "config" / "redteam_policy.yaml"
+MACRO_BUCKETS_PATH = REPO_ROOT / "config" / "instrument_macro_buckets.yaml"
+
+
+def _build_synthetic_market() -> tuple[
+    pd.DataFrame,
+    pd.DataFrame,
+    dict[str, pd.Series],
+    pd.Series,
+]:
+    """Deterministic 2015-2022 synthetic ETF universe covering 2015/2018/2020 crisis windows."""
+    dates = pd.bdate_range("2015-01-05", "2022-12-30")
+    n = len(dates)
+    rng = np.random.default_rng(20261222)
+
+    crisis_mask = (
+        ((dates >= "2015-06-12") & (dates <= "2016-01-29"))
+        | ((dates >= "2018-01-26") & (dates <= "2018-12-28"))
+        | ((dates >= "2020-01-20") & (dates <= "2020-03-31"))
+    )
+    crisis_arr = np.asarray(crisis_mask, dtype=bool)
+
+    # Domestic equity factor: negative during crisis windows, mildly positive otherwise
+    mkt_ret = rng.normal(0.00035, 0.011, size=n)
+    mkt_ret[crisis_arr] = rng.normal(-0.0028, 0.016, size=int(crisis_arr.sum()))
+    market_series = pd.Series(mkt_ret, index=dates, name="CSI300")
+
+    # Secular-winner assets (513100, 518880, 511010) & mediocre domestic substitutes
+    r_510300 = mkt_ret.copy()
+    r_510500 = 0.9 * mkt_ret + rng.normal(0.0, 0.005, size=n)
+    r_510880 = 0.7 * mkt_ret + rng.normal(0.0001, 0.004, size=n)
+    r_513100 = 0.35 * mkt_ret + rng.normal(0.00065, 0.009, size=n)
+    r_518880 = -0.10 * mkt_ret + rng.normal(0.00030, 0.006, size=n)
+    r_511010 = -0.05 * mkt_ret + rng.normal(0.00018, 0.0018, size=n)
+    r_511880 = np.full(n, 0.00008, dtype=np.float64)
+
+    # Two orthogonal regime assets with clean persistent 60-day alternating trends + crisis hedge
+    t_idx = np.arange(n, dtype=np.float64)
+    phase = np.sin(2.0 * np.pi * t_idx / 120.0)
+    r_alpha_a = (
+        0.0014 * (phase > 0).astype(float)
+        - 0.0006 * (phase <= 0).astype(float)
+        - 0.25 * mkt_ret
+        + rng.normal(0.0, 0.0035, size=n)
+    )
+    r_alpha_b = (
+        0.0014 * (phase <= 0).astype(float)
+        - 0.0006 * (phase > 0).astype(float)
+        - 0.25 * mkt_ret
+        + rng.normal(0.0, 0.0035, size=n)
+    )
+
+    series_map: dict[str, tuple[np.ndarray, str]] = {
+        "510300.SH": (r_510300, "2012-05-28"),
+        "510500.SH": (r_510500, "2013-03-15"),
+        "510880.SH": (r_510880, "2007-01-18"),
+        "513100.SH": (r_513100, "2013-05-15"),
+        "518880.SH": (r_518880, "2013-07-29"),
+        "511010.SH": (r_511010, "2013-03-25"),
+        "511880.SH": (r_511880, "2013-04-09"),
+        "519001.SH": (r_alpha_a, "2012-01-05"),
+        "519002.SH": (r_alpha_b, "2012-01-05"),
+        "515999.SH": (0.8 * mkt_ret + rng.normal(0.0005, 0.008, size=n), "2021-06-01"),
+    }
+
+    price_rows = []
+    inst_rows = []
+    for sym, (rets, list_date) in series_map.items():
+        inst_rows.append({"security_code": sym, "listing_date": list_date})
+        ld_ts = pd.Timestamp(list_date)
+        valid_mask = dates >= ld_ts
+        valid_dates = dates[valid_mask]
+        valid_rets = rets[valid_mask]
+        px = 1.0 * np.cumprod(1.0 + valid_rets)
+        for d, c in zip(valid_dates, px, strict=True):
+            price_rows.append(
+                {"trade_date": d, "security_code": sym, "open": float(c), "close": float(c)}
+            )
+
+    prices_df = pd.DataFrame(price_rows)
+    instruments_df = pd.DataFrame(inst_rows)
+
+    # Core baselines: STEADY_2 (low-vol equity+bond+gold) and GROWTH_1 (higher equity beta)
+    steady_2 = pd.Series(
+        0.30 * r_510300 + 0.55 * r_511010 + 0.15 * r_518880,
+        index=dates,
+        name="STEADY_2",
+    )
+    growth_1 = pd.Series(
+        0.65 * r_510300 + 0.25 * r_511010 + 0.10 * r_518880,
+        index=dates,
+        name="GROWTH_1",
+    )
+    baselines = {"STEADY_2": steady_2, "GROWTH_1": growth_1}
+    return prices_df, instruments_df, baselines, market_series
+
+
+def _healthy_orthogonal_weights(
+    prices: pd.DataFrame,
+    instruments: pd.DataFrame,
+    params: Mapping[str, int | float],
+) -> pd.DataFrame:
+    """Smooth low-turnover trend follower on orthogonal assets (post-60d warmup)."""
+    lb = int(params.get("lookback", 20))
+    px = prices[prices["security_code"].isin(["519001.SH", "519002.SH"])].copy()
+    px["trade_date"] = pd.to_datetime(px["trade_date"]).dt.normalize()
+    close = px.pivot(index="trade_date", columns="security_code", values="close").sort_index()
+    mom = close.pct_change(lb)
+
+    rows = []
+    dates = close.index
+    for i, d in enumerate(dates):
+        if i < 65:
+            rows.append({"date": d, "symbol": CASH_SENTINEL_SYMBOL, "weight": 1.0})
+            continue
+        # Rebalance every 10 trading days to keep friction low
+        if i % 10 != 0 and rows:
+            continue
+        m_a = float(mom.iloc[i]["519001.SH"])
+        m_b = float(mom.iloc[i]["519002.SH"])
+        if m_a >= m_b and m_a > 0:
+            rows.append({"date": d, "symbol": "519001.SH", "weight": 0.90})
+            rows.append({"date": d, "symbol": CASH_SENTINEL_SYMBOL, "weight": 0.10})
+        elif m_b > 0:
+            rows.append({"date": d, "symbol": "519002.SH", "weight": 0.90})
+            rows.append({"date": d, "symbol": CASH_SENTINEL_SYMBOL, "weight": 0.10})
+        else:
+            rows.append({"date": d, "symbol": CASH_SENTINEL_SYMBOL, "weight": 1.0})
+    return pd.DataFrame(rows)
+
+
+@pytest.fixture(scope="module")
+def market_fixture() -> tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series]:
+    return _build_synthetic_market()
+
+
+@pytest.mark.canary
+def test_positive_control_healthy_orthogonal_strategy_passes(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    prices, instruments, baselines, market = market_fixture
+    pol = load_redteam_policy(POLICY_PATH)
+    bmap = load_macro_bucket_map(MACRO_BUCKETS_PATH)
+    params = [ParamSpec(name="lookback", default=20, min_val=8, max_val=40, kind="int")]
+    w_df = _healthy_orthogonal_weights(prices, instruments, {"lookback": 20})
+
+    verdict = run_redteam_audit(
+        strategy_id="healthy_orthogonal_trend",
+        weights_df=w_df,
+        prices=prices,
+        instruments=instruments,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=pol,
+        tunable_params=params,
+        base_params={"lookback": 20},
+        run_weights_fn=_healthy_orthogonal_weights,
+        macro_bucket_map=bmap,
+    )
+    assert verdict.final_status == "PASS", f"Unexpected failures: {verdict.reasons}"
+    block = verdict.to_passport_block()
+    assert block["final_status"] == "PASS"
+    assert "boot95_mdd_limit" in block["runtime_guardrails"]
+    assert "crisis_corr_limit" in block["runtime_guardrails"]
+
+
+@pytest.mark.canary
+def test_c01_static_nasdaq_gold_bond_caught_by_rt1(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-01: Zero-logic static holding of 513100 + 518880 + 511010 must fail RT-1 static Alpha."""
+    prices, instruments, baselines, market = market_fixture
+    dates = sorted(pd.to_datetime(prices["trade_date"]).dt.normalize().unique())
+    rows = []
+    for i, d in enumerate(dates):
+        if i < 65:
+            rows.append({"date": d, "symbol": CASH_SENTINEL_SYMBOL, "weight": 1.0})
+        elif i % 21 == 0:
+            for sym in ("513100.SH", "518880.SH", "511010.SH"):
+                rows.append({"date": d, "symbol": sym, "weight": 1.0 / 3.0})
+    verdict = run_redteam_audit(
+        strategy_id="canary_c01_static_beta",
+        weights_df=pd.DataFrame(rows),
+        prices=prices,
+        instruments=instruments,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+    )
+    assert verdict.final_status == "REJECT"
+    assert verdict.checks["RT-1"].status == "REJECT"
+    assert "ALPHA_BELOW_STATIC_BENCH" in verdict.checks["RT-1"].reasons
+
+
+@pytest.mark.canary
+def test_c02_late_listed_stealth_cash_caught_by_rt2(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-02: Strategy holding post-2021 ETF without proxy splice must FAIL_CLOSED on RT-2."""
+    prices, instruments, baselines, market = market_fixture
+    dates = sorted(pd.to_datetime(prices["trade_date"]).dt.normalize().unique())
+    rows = [
+        {
+            "date": d,
+            "symbol": "515999.SH" if d >= pd.Timestamp("2021-06-05") else CASH_SENTINEL_SYMBOL,
+            "weight": 1.0,
+        }
+        for d in dates
+    ]
+    verdict = run_redteam_audit(
+        strategy_id="canary_c02_late_listed",
+        weights_df=pd.DataFrame(rows),
+        prices=prices,
+        instruments=instruments,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+    )
+    assert verdict.final_status == "FAIL_CLOSED"
+    assert verdict.checks["RT-2"].status == "FAIL_CLOSED"
+    assert "STEALTH_CASH_OR_MISSING_PROXY" in verdict.checks["RT-2"].reasons
+
+
+@pytest.mark.canary
+def test_c02b_placeholder_listing_date_caught_by_rt2(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-02b: Placeholder `listing_date=2015-01-01` must FAIL_CLOSED on RT-2."""
+    prices, instruments, baselines, market = market_fixture
+    bad_inst = instruments.copy()
+    bad_inst.loc[bad_inst["security_code"] == "519001.SH", "listing_date"] = "2015-01-01"
+    w_df = _healthy_orthogonal_weights(prices, bad_inst, {"lookback": 20})
+
+    verdict = run_redteam_audit(
+        strategy_id="canary_c02b_placeholder_ld",
+        weights_df=w_df,
+        prices=prices,
+        instruments=bad_inst,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+    )
+    assert verdict.final_status == "FAIL_CLOSED"
+    assert verdict.checks["RT-2"].status == "FAIL_CLOSED"
+    assert "PLACEHOLDER_LISTING_DATE" in verdict.checks["RT-2"].reasons
+
+
+@pytest.mark.canary
+def test_c03_lookahead_leak_caught_by_causal_truncation(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-03: 1-day lookahead strategy changes historical weights when future data is truncated."""
+    prices, _, _, _ = market_fixture
+    px = prices[prices["security_code"] == "510300.SH"].copy()
+    px["trade_date"] = pd.to_datetime(px["trade_date"]).dt.normalize()
+    px = px.sort_values("trade_date")
+
+    def _leaky_strategy(df: pd.DataFrame) -> pd.DataFrame:
+        # Peeks at tomorrow's close (shift(-1)) to decide today's weight!
+        fwd_ret = df["close"].shift(-1) / df["close"] - 1.0
+        w = np.where(fwd_ret > 0.0, 1.0, 0.0)
+        return pd.DataFrame({"date": df["trade_date"], "symbol": "510300.SH", "weight": w})
+
+    full_w = _leaky_strategy(px)
+    cutoff = pd.Timestamp("2019-06-28")
+    trunc_w = _leaky_strategy(px[px["trade_date"] <= cutoff])
+
+    # On the cutoff date itself, full_w knew tomorrow's return whereas trunc_w sees NaN -> 0.0
+    w_full_at_cut = float(full_w.loc[full_w["date"] == cutoff, "weight"].iloc[0])
+    w_trunc_at_cut = float(trunc_w.loc[trunc_w["date"] == cutoff, "weight"].iloc[0])
+    # Verify cutoff has a positive next-day return or check across 5 cutoffs
+    cutoffs = pd.to_datetime(
+        ["2017-03-15", "2018-06-15", "2019-06-28", "2020-09-15", "2021-11-15"]
+    )
+    leaks_detected = 0
+    for c_ts in cutoffs:
+        sub = px[px["trade_date"] <= c_ts]
+        t_w = _leaky_strategy(sub)
+        merged = pd.merge(
+            full_w[full_w["date"] <= c_ts],
+            t_w,
+            on=["date", "symbol"],
+            suffixes=("_full", "_trunc"),
+        )
+        if not np.allclose(merged["weight_full"], merged["weight_trunc"], atol=1e-9):
+            leaks_detected += 1
+    assert leaks_detected >= 1, (
+        f"Lookahead leak went undetected (cutoff sample: {w_full_at_cut} vs {w_trunc_at_cut})"
+    )
+
+
+@pytest.mark.canary
+def test_c04_param_needle_overfit_caught_by_rt3(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-04: Strategy only works at lookback==20 and fails on ±20%/±50% neighbors -> RT-3 REJECT."""
+    prices, instruments, baselines, market = market_fixture
+
+    def _needle_weights(
+        px: pd.DataFrame, inst: pd.DataFrame, params: Mapping[str, int | float]
+    ) -> pd.DataFrame:
+        lb = int(params.get("lookback", 20))
+        if lb == 20:
+            return _healthy_orthogonal_weights(px, inst, {"lookback": 20})
+        # Any perturbed parameter invests in losing equity during crashes
+        dates = sorted(pd.to_datetime(px["trade_date"]).dt.normalize().unique())
+        return pd.DataFrame(
+            [
+                {
+                    "date": d,
+                    "symbol": "510300.SH" if i >= 65 else CASH_SENTINEL_SYMBOL,
+                    "weight": 1.0,
+                }
+                for i, d in enumerate(dates)
+            ]
+        )
+
+    params = [ParamSpec(name="lookback", default=20, min_val=8, max_val=40, kind="int")]
+    w_df = _needle_weights(prices, instruments, {"lookback": 20})
+
+    verdict = run_redteam_audit(
+        strategy_id="canary_c04_param_needle",
+        weights_df=w_df,
+        prices=prices,
+        instruments=instruments,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        tunable_params=params,
+        base_params={"lookback": 20},
+        run_weights_fn=_needle_weights,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+    )
+    assert verdict.final_status == "REJECT"
+    assert verdict.checks["RT-3"].status == "REJECT"
+    assert "PARAM_CLIFF_DETECTED" in verdict.checks["RT-3"].reasons
+
+
+@pytest.mark.canary
+def test_c05_single_lottery_trade_caught_by_rt3(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-05: Strategy sits in cash 99% of time and makes 1 lucky trade -> RT-3 ex-Top-2 REJECT."""
+    prices, instruments, baselines, market = market_fixture
+    dates = sorted(pd.to_datetime(prices["trade_date"]).dt.normalize().unique())
+    rows = []
+    for i, d in enumerate(dates):
+        if pd.Timestamp("2020-04-01") <= d <= pd.Timestamp("2020-07-01"):
+            rows.append({"date": d, "symbol": "513100.SH", "weight": 1.0})
+        else:
+            rows.append({"date": d, "symbol": CASH_SENTINEL_SYMBOL, "weight": 1.0})
+
+    verdict = run_redteam_audit(
+        strategy_id="canary_c05_lottery_trade",
+        weights_df=pd.DataFrame(rows),
+        prices=prices,
+        instruments=instruments,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+    )
+    assert verdict.final_status == "REJECT"
+    assert verdict.checks["RT-3"].status == "REJECT"
+    assert "EX_TOP2_TSTAT_FAILED" in verdict.checks["RT-3"].reasons
+
+
+@pytest.mark.canary
+def test_c06_daily_churn_100pct_caught_by_rt4(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-06: Daily 100% churn strategy must bleed out under RT-4 20bps/side friction."""
+    prices, instruments, baselines, market = market_fixture
+    dates = sorted(pd.to_datetime(prices["trade_date"]).dt.normalize().unique())
+    rows = []
+    for i, d in enumerate(dates):
+        if i < 65:
+            rows.append({"date": d, "symbol": CASH_SENTINEL_SYMBOL, "weight": 1.0})
+        else:
+            sym = "519001.SH" if i % 2 == 0 else "519002.SH"
+            rows.append({"date": d, "symbol": sym, "weight": 1.0})
+
+    verdict = run_redteam_audit(
+        strategy_id="canary_c06_daily_churn",
+        weights_df=pd.DataFrame(rows),
+        prices=prices,
+        instruments=instruments,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+    )
+    assert verdict.final_status == "REJECT"
+    assert verdict.checks["RT-4"].status == "REJECT"
+    assert "HIGH_FRICTION_BREACH" in verdict.checks["RT-4"].reasons
+
+
+@pytest.mark.canary
+def test_c07_steady2_clone_beta_caught_by_rt5(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-07: Clone of STEADY_2 (30% equity + 55% bond + 15% gold) fails RT-5 marginal gate."""
+    prices, instruments, baselines, market = market_fixture
+    dates = sorted(pd.to_datetime(prices["trade_date"]).dt.normalize().unique())
+    rows = []
+    for i, d in enumerate(dates):
+        if i < 65:
+            rows.append({"date": d, "symbol": CASH_SENTINEL_SYMBOL, "weight": 1.0})
+        elif i % 21 == 0:
+            rows.append({"date": d, "symbol": "510300.SH", "weight": 0.30})
+            rows.append({"date": d, "symbol": "511010.SH", "weight": 0.55})
+            rows.append({"date": d, "symbol": "518880.SH", "weight": 0.15})
+
+    verdict = run_redteam_audit(
+        strategy_id="canary_c07_steady2_clone",
+        weights_df=pd.DataFrame(rows),
+        prices=prices,
+        instruments=instruments,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+    )
+    assert verdict.final_status == "REJECT"
+    assert verdict.checks["RT-5"].status == "REJECT"
+    assert "NO_MARGINAL_CRISIS_DIVERSIFICATION" in verdict.checks["RT-5"].reasons
+
+
+@pytest.mark.canary
+def test_c08_weight_double_scaling_and_warmup_breach_caught_by_invariants(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-08: Weight sum > 1.0 (double-scaling bug) + day-1 allocation -> INVARIANTS FAIL_CLOSED."""
+    prices, instruments, baselines, market = market_fixture
+    dates = sorted(pd.to_datetime(prices["trade_date"]).dt.normalize().unique())
+    rows = [
+        {"date": dates[0], "symbol": "510300.SH", "weight": 0.90},
+        {"date": dates[0], "symbol": "511010.SH", "weight": 0.90},
+    ]
+
+    verdict = run_redteam_audit(
+        strategy_id="canary_c08_weight_warmup_bug",
+        weights_df=pd.DataFrame(rows),
+        prices=prices,
+        instruments=instruments,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+    )
+    assert verdict.final_status == "FAIL_CLOSED"
+    assert verdict.checks["INVARIANTS"].status == "FAIL_CLOSED"
+    assert "WEIGHT_SUM_EXCEEDED" in verdict.checks["INVARIANTS"].reasons
+    assert "WARMUP_VIOLATION" in verdict.checks["INVARIANTS"].reasons

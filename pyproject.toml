@@ -41,6 +41,9 @@ packages = ["src/etf_strategy_admission"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+  "canary: poison-strategy framework self-test invariants",
+]
 filterwarnings = [
   "error::FutureWarning:etf_strategy_admission.*",
 ]

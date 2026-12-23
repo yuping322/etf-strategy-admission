@@ -117,7 +117,7 @@ def build_static_equal_weight_benchmark(
         .sort_index()
         .where(lambda f: f > 0.0)
     )
-    ret_mat = close_mat.pct_change().replace([np.inf, -np.inf], np.nan)
+    ret_mat = close_mat.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan)
     available = close_mat.notna()
 
     # Rebalance on first trading day of each month
@@ -162,6 +162,81 @@ def _ensure_canonical_weight_col(weights_df: pd.DataFrame) -> pd.DataFrame:
     return weights_df
 
 
+
+
+def build_same_avg_weight_static_benchmark(
+    weights_df: pd.DataFrame,
+    prices: pd.DataFrame,
+    *,
+    cost_bps_per_side: float = 5.0,
+) -> pd.Series:
+    """Zero-code monthly static benchmark using the strategy's own average asset weights."""
+    norm_w = normalize_weights_frame(_ensure_canonical_weight_col(weights_df))
+    if norm_w.empty or prices.empty:
+        return pd.Series(dtype=np.float64)
+
+    px = prices.copy()
+    px["trade_date"] = pd.to_datetime(px["trade_date"]).dt.normalize()
+    close_mat = (
+        px.pivot(index="trade_date", columns="security_code", values="close")
+        .sort_index()
+        .where(lambda f: f > 0.0)
+    )
+    ret_mat = close_mat.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan)
+
+    w_df = norm_w.copy()
+    w_df["date"] = pd.to_datetime(w_df["date"]).dt.normalize()
+    w_mat = (
+        w_df.pivot(index="date", columns="symbol", values="target_weight")
+        .sort_index()
+        .fillna(0.0)
+        .reindex(close_mat.index)
+        .ffill()
+        .fillna(0.0)
+    )
+    risky_cols = [c for c in w_mat.columns if c in close_mat.columns and c != CASH_SENTINEL_SYMBOL]
+    if not risky_cols:
+        return pd.Series(0.0, index=close_mat.index, name="static_same_avg_bench")
+
+    avg_w = w_mat[risky_cols].mean(axis=0).clip(lower=0.0)
+    if float(avg_w.sum()) <= 1e-12:
+        return pd.Series(0.0, index=close_mat.index, name="static_same_avg_bench")
+
+    target_vec = avg_w.to_numpy(dtype=np.float64)
+    sub_close = close_mat[risky_cols]
+    sub_ret = ret_mat[risky_cols]
+    available = sub_close.notna()
+
+    months = sub_close.index.to_period("M")
+    rebal_mask = pd.Series(months != months.shift(1), index=sub_close.index)
+
+    prev_w = np.zeros(len(risky_cols), dtype=np.float64)
+    port_rets = np.zeros(len(sub_close), dtype=np.float64)
+    cost_rate = float(cost_bps_per_side) / 10_000.0
+
+    for i in range(len(sub_close)):
+        avail_row = available.iloc[i].to_numpy(dtype=bool)
+        day_rets = np.nan_to_num(sub_ret.iloc[i].to_numpy(dtype=np.float64), nan=0.0)
+        gross = float(np.dot(prev_w, day_rets))
+        drifted = prev_w * (1.0 + day_rets)
+        cash_part = max(0.0, 1.0 - float(prev_w.sum()))
+        denom = float(drifted.sum()) + cash_part
+        if denom > 1e-12:
+            drifted = drifted / denom
+
+        if bool(rebal_mask.iloc[i]) and avail_row.any():
+            eff_target = np.where(avail_row, target_vec, 0.0)
+            turnover = float(np.abs(eff_target - drifted).sum())
+            cost = turnover * cost_rate
+            prev_w = eff_target
+        else:
+            cost = 0.0
+            prev_w = drifted
+        port_rets[i] = gross - cost
+
+    return pd.Series(port_rets, index=sub_close.index, name="static_same_avg_bench")
+
+
 def extract_roundtrip_trades(
     weights_df: pd.DataFrame,
     prices: pd.DataFrame,
@@ -179,7 +254,7 @@ def extract_roundtrip_trades(
         .where(lambda f: f > 0.0)
         .ffill()
     )
-    ret_mat = close_mat.pct_change().replace([np.inf, -np.inf], np.nan).fillna(0.0)
+    ret_mat = close_mat.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
     w_df = norm_w.copy()
     w_df["date"] = pd.to_datetime(w_df["date"]).dt.normalize()

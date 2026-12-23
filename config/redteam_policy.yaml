@@ -13,7 +13,7 @@ rt1_pool_bias:
     "511010.SH": ["511880.SH"]
   expanded_pool_name: stress_expanded_50etf_pool
   static_benchmark:
-    mode: equal_weight_monthly_rebalance
+    mode: same_avg_weight_monthly_rebalance
     cost_bps_per_side: 5.0
   thresholds:
     min_alpha_vs_static_ann: 0.005

@@ -84,6 +84,7 @@ def replay_strategy_weights(
     data_snapshot_id: str = "admission_snapshot",
     run_id: str = "admit_check",
     carry_forward: bool = True,
+    skip_non_rebalance_days: bool = False,
 ) -> pd.DataFrame:
     """Replay an ETF strategy causally across trading dates, returning canonical target weights."""
     card = load_card(registered.card_path)
@@ -138,7 +139,39 @@ def replay_strategy_weights(
     last_weights: list[tuple[str, float, float]] = []
     data_blocked_dates: list[str] = []
 
+    rebal_date_set: set[pd.Timestamp] | None = None
+    if skip_non_rebalance_days and all_dates:
+        reb_obj = getattr(runtime, "rebalance", None) or profile.raw.get("rebalance")
+        reb_freq = (
+            str(reb_obj.get("frequency") or reb_obj.get("cadence") or "").lower()
+            if isinstance(reb_obj, Mapping)
+            else str(getattr(reb_obj, "frequency", "") or "").lower()
+        )
+        s_all = pd.Series(all_dates)
+        if reb_freq == "monthly":
+            rebal_date_set = set(
+                s_all[s_all.dt.to_period("M") != s_all.dt.to_period("M").shift(-1)]
+            )
+        elif reb_freq in ("weekly", "biweekly"):
+            wk_ends = list(
+                s_all[s_all.dt.to_period("W") != s_all.dt.to_period("W").shift(-1)]
+            )
+            rebal_date_set = set(wk_ends[::2] if reb_freq == "biweekly" else wk_ends)
+
     for as_of in all_dates:
+        if rebal_date_set is not None and as_of not in rebal_date_set:
+            if carry_forward and last_weights:
+                date_str = as_of.strftime("%Y-%m-%d")
+                for sym, wt, cw in last_weights:
+                    rows.append(
+                        {
+                            "date": date_str,
+                            "symbol": sym,
+                            "target_weight": wt,
+                            "cash_target_weight": cw,
+                        }
+                    )
+            continue
         as_of_d = as_of.date()
         known_cutoff = datetime.combine(as_of_d, time(15, 0), tzinfo=_SHANGHAI_TZ)
         known_cutoff_ts = pd.Timestamp(known_cutoff)

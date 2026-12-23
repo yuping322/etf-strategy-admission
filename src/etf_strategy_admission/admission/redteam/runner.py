@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -44,6 +45,8 @@ def run_redteam_audit(
     expanded_prices: pd.DataFrame | None = None,
     expanded_instruments: pd.DataFrame | None = None,
     spliced_prices: pd.DataFrame | None = None,
+    proxy_index_prices: pd.DataFrame | None = None,
+    instrument_meta: Mapping[str, dict[str, Any]] | None = None,
     macro_bucket_map: Mapping[str, str] | None = None,
     macro_buckets_path: str | Path | None = None,
 ) -> RedTeamVerdict:
@@ -92,6 +95,8 @@ def run_redteam_audit(
         base_params=base_params,
         run_weights_fn=run_weights_fn,
         spliced_prices=spliced_prices,
+        proxy_index_prices=proxy_index_prices,
+        instrument_meta=instrument_meta,
     )
     checks["RT-2"] = rt2
 

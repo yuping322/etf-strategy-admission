@@ -12,6 +12,7 @@ from etf_strategy_admission.admission.redteam import (
     REDTEAM_POLICY_SCHEMA,
     ParamSpec,
     block_bootstrap_mdd,
+    build_same_avg_weight_static_benchmark,
     build_static_equal_weight_benchmark,
     extract_roundtrip_trades,
     load_macro_bucket_map,
@@ -90,3 +91,29 @@ def test_macro_bucket_map_loads_real_config() -> None:
     assert bmap["511010.SH"] == "CN_LONG_BOND"
     assert bmap["518880.SH"] == "GOLD"
     assert bmap["513100.SH"] == "US_CROSS_BORDER"
+
+
+def test_no_futurewarning_on_prelisting_nans_and_same_avg_benchmark() -> None:
+    dates = pd.bdate_range("2020-01-02", periods=90)
+    rows = []
+    # Asset A exists full window; Asset B starts halfway (creates leading NaNs in pivot)
+    for i, d in enumerate(dates):
+        p_a = 1.0 + i * 0.002
+        rows.append({"trade_date": d, "security_code": "510300.SH", "open": p_a, "close": p_a})
+        if i >= 40:
+            p_b = 1.0 + i * 0.0005
+            rows.append(
+                {"trade_date": d, "security_code": "511010.SH", "open": p_b, "close": p_b}
+            )
+    prices = pd.DataFrame(rows)
+    w_df = pd.DataFrame(
+        [
+            {"date": d, "symbol": "510300.SH", "target_weight": 0.2, "cash_target_weight": 0.8}
+            for d in dates
+        ]
+    )
+    eq_b = build_static_equal_weight_benchmark(prices, cost_bps_per_side=5.0)
+    same_b = build_same_avg_weight_static_benchmark(w_df, prices, cost_bps_per_side=5.0)
+    assert len(eq_b) == len(dates)
+    assert len(same_b) == len(dates)
+    assert float(same_b.sum()) > 0.0

@@ -1,0 +1,67 @@
+"""L1 independent red-team overfitting & live-viability audit subpackage."""
+
+from .gates_rt import (
+    StrategyWeightsFn,
+    load_macro_bucket_map,
+    run_rt1_pool_bias,
+    run_rt2_listing_audit,
+    run_rt3_param_and_concentration,
+    run_rt4_macro_friction_bootstrap,
+    run_rt5_marginal_contribution,
+    validate_weights_invariants,
+)
+from .metrics import (
+    annualized_return,
+    annualized_sharpe,
+    block_bootstrap_mdd,
+    build_static_equal_weight_benchmark,
+    calmar_ratio,
+    compute_ex_top_k_stats,
+    crisis_correlation,
+    extract_roundtrip_trades,
+    max_drawdown,
+)
+from .models import (
+    REDTEAM_POLICY_SCHEMA,
+    CheckResult,
+    CrisisWindow,
+    GateId,
+    GateStatus,
+    ParamSpec,
+    RedTeamPolicy,
+    RedTeamVerdict,
+    TradeRecord,
+    load_redteam_policy,
+)
+from .runner import run_redteam_audit
+
+__all__ = [
+    "CheckResult",
+    "CrisisWindow",
+    "GateId",
+    "GateStatus",
+    "ParamSpec",
+    "REDTEAM_POLICY_SCHEMA",
+    "RedTeamPolicy",
+    "RedTeamVerdict",
+    "StrategyWeightsFn",
+    "TradeRecord",
+    "annualized_return",
+    "annualized_sharpe",
+    "block_bootstrap_mdd",
+    "build_static_equal_weight_benchmark",
+    "calmar_ratio",
+    "compute_ex_top_k_stats",
+    "crisis_correlation",
+    "extract_roundtrip_trades",
+    "load_macro_bucket_map",
+    "load_redteam_policy",
+    "max_drawdown",
+    "run_redteam_audit",
+    "run_rt1_pool_bias",
+    "run_rt2_listing_audit",
+    "run_rt3_param_and_concentration",
+    "run_rt4_macro_friction_bootstrap",
+    "run_rt5_marginal_contribution",
+    "validate_weights_invariants",
+]

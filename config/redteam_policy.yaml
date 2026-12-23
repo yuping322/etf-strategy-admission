@@ -1,0 +1,72 @@
+schema_version: etf_redteam_policy/1.0
+strict_fail_closed: true
+
+invariants:
+  max_weight_sum: 1.000001
+  min_weight: -1.0e-9
+  min_warmup_trading_days: 60
+
+rt1_pool_bias:
+  substitutions:
+    "513100.SH": ["510300.SH", "510500.SH"]
+    "518880.SH": ["510880.SH", "159915.SZ"]
+    "511010.SH": ["511880.SH"]
+  expanded_pool_name: stress_expanded_50etf_pool
+  static_benchmark:
+    mode: equal_weight_monthly_rebalance
+    cost_bps_per_side: 5.0
+  thresholds:
+    min_alpha_vs_static_ann: 0.005
+    min_expanded_pool_excess_ann: 0.0
+    max_single_drop_sharpe_decay: 0.45
+
+rt2_listing_audit:
+  reject_placeholder_listing_dates:
+    - "2015-01-01"
+    - "1970-01-01"
+  crisis_windows:
+    - name: "2015_crash"
+      start: "2015-06-12"
+      end: "2016-01-29"
+    - name: "2018_bear"
+      start: "2018-01-26"
+      end: "2018-12-28"
+    - name: "2020_covid"
+      start: "2020-01-20"
+      end: "2020-03-31"
+  max_unlisted_stealth_cash_ratio: 0.15
+  require_proxy_splice: true
+  max_post_splice_mdd_worsen: 0.05
+
+rt3_param_and_concentration:
+  perturbation_factors: [0.5, 0.8, 1.2, 1.5]
+  min_perturbation_pass_rate: 0.70
+  max_neighbor_sharpe_cliff: 0.35
+  exclude_top_k_trades: 2
+  min_ex_top2_ann_return: 0.0
+  min_ex_top2_tstat: 1.50
+
+rt4_macro_friction_bootstrap:
+  macro_shocks:
+    bond_only:
+      CN_LONG_BOND: -0.025
+    bond_gold:
+      CN_LONG_BOND: -0.025
+      GOLD: -0.060
+  min_macro_shock_sharpe: 0.25
+  high_friction_bps_per_side: 20.0
+  min_high_friction_sharpe: 0.40
+  bootstrap:
+    iterations: 1000
+    block_days: 20
+    seed: 20261222
+    quantiles: [0.95, 0.99]
+    max_boot95_mdd: 0.25
+
+rt5_marginal_contribution:
+  core_baselines: ["STEADY_2", "GROWTH_1"]
+  weight_grid: [0.15, 0.20, 0.25]
+  require_all_cells: true
+  min_delta_calmar: 0.001
+  max_delta_crisis_corr: -0.001
+  max_delta_boot95_mdd: 0.0

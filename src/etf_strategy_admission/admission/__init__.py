@@ -39,6 +39,15 @@ from .periodic import (
     run_periodic_review,
 )
 from .pipeline import AdmissionCheckOutcome, run_admission_check
+from .redteam import (
+    REDTEAM_POLICY_SCHEMA,
+    CheckResult,
+    ParamSpec,
+    RedTeamPolicy,
+    RedTeamVerdict,
+    load_redteam_policy,
+    run_redteam_audit,
+)
 from .trial_ledger import TrialLedger, TrialRecord
 
 __all__ = [
@@ -79,5 +88,12 @@ __all__ = [
     "run_periodic_review",
     "simulate_etf_weights_replay",
     "synthesize_missing_corporate_actions_from_adj_factor",
+    "CheckResult",
+    "ParamSpec",
+    "REDTEAM_POLICY_SCHEMA",
+    "RedTeamPolicy",
+    "RedTeamVerdict",
+    "load_redteam_policy",
+    "run_redteam_audit",
     "verify_etf_passport",
 ]

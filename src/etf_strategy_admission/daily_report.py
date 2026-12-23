@@ -7,6 +7,8 @@ from pathlib import Path
 from .primitives import atomic_write_text
 from .runtime.reporting import daily_report as _rt
 from .runtime.reporting.daily_report import (
+    _DANGEROUS_HREF_PREFIXES,
+    _SAFE_IDENTIFIER_RE,
     _artifact_hashes,
     _ensure_within_root,
     _esc,
@@ -40,6 +42,8 @@ def render_daily_report(job_manifest: Path, report_root: Path) -> Path:
 
 
 __all__ = [
+    "_DANGEROUS_HREF_PREFIXES",
+    "_SAFE_IDENTIFIER_RE",
     "_artifact_hashes",
     "_ensure_within_root",
     "_esc",

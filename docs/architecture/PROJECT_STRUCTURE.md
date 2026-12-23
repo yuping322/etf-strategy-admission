@@ -59,8 +59,8 @@ etf-strategy-admission/
 ## 脚本、工具与 CI 工作流
 
 - **`scripts/`**：数据采集与研究/构建脚本（例如 `fetch_tencent_etf_bundle.py`、`update_tencent_etf_bundle.py`、`build_historical_pit_bundle.py`、`fetch_macro_datasets_akshare.py`、`fetch_orthogonal_datasets_tushare.py`、`run_stress_suite.py`、`summarize_paper_combos.py` 等）。
-- **`tools/`**：运维与发布工具（`build_daily_release.sh`、`install_daily_crontab.sh`、`install_personal_forward_crontab.sh`、`run_daily_paper_cron.sh`、`run_personal_forward_cron.sh`、`run_gha_combo_paper.sh`、`release_integrity.py`、`notify_webhook.py`、`audit_paper.py`、`verify_paper_day.py`、`summarize_combo_horse_race.py`、`refresh_strategy_wheels.sh`）。本地默认路径统一通过 `${ETF_ADMISSION_HOME:-$HOME/.etf-strategy-admission}` 配置。
-- **`.github/workflows/`**：日度模拟盘组合工作流 `paper-combo-*.yml`（A–L 共 12 个组合）以及健康检查工作流 `paper-health.yml`。
+- **`tools/`**：运维与发布工具（`build_daily_release.sh`、`install_daily_crontab.sh`、`install_personal_forward_crontab.sh`、`run_daily_paper_cron.sh`、`run_personal_forward_cron.sh`、`run_gha_combo_paper.sh`、`release_integrity.py`、`notify_webhook.py`、`audit_paper.py`、`verify_paper_day.py`、`summarize_combo_horse_race.py`、`refresh_strategy_wheels.sh`、`run_v3_gate_diagnostic.py`）。本地默认路径统一通过 `${ETF_ADMISSION_HOME:-$HOME/.etf-strategy-admission}` 配置。
+- **`.github/workflows/`**：日度模拟盘组合工作流 `paper-combo-*.yml`（A–P 共 16 个组合）以及健康检查工作流 `paper-health.yml`。
 
 ## `schema/*.schema.md` 引用状态
 

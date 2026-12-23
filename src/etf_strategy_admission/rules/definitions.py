@@ -10,18 +10,8 @@ from typing import Any
 
 import yaml
 
-V2_OR_NEWER_RULE_SETS: frozenset[str] = frozenset(
-    {
-        "etf_decision_rules/2.0",
-        "etf_decision_rules/3.0",
-    }
-)
-
-
-def is_v2_or_newer_rules(rule_set_id: str) -> bool:
-    """Return True when rule_set_id uses the v2+ decision-rule contract."""
-    return str(rule_set_id) in V2_OR_NEWER_RULE_SETS
-
+from ..models import V2_OR_NEWER_RULE_SETS as V2_OR_NEWER_RULE_SETS
+from ..models import is_v2_or_newer_rules as is_v2_or_newer_rules
 
 DEFAULT_RULES: dict[str, Any] = {
     "rule_set_id": "etf_decision_rules/2.0",

@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from ..core.metrics import TRADING_DAYS_PER_YEAR
+from ..core.parsing import normalize_trade_date as _normalize_trade_date
 from .metrics import max_drawdown
 from .overfitting import trial_census
 
@@ -35,12 +36,6 @@ def _parse_bool_series(values: pd.Series) -> pd.Series:
 
     return pd.Series([_one(v) for v in values], index=values.index, dtype=bool)
 
-
-def _normalize_trade_date(values: pd.Series) -> pd.Series:
-    parsed = pd.to_datetime(values, errors="coerce")
-    if isinstance(parsed.dtype, pd.DatetimeTZDtype):
-        parsed = parsed.dt.tz_convert("Asia/Shanghai").dt.tz_localize(None)
-    return parsed.dt.normalize()
 
 
 def tracking_error_board(

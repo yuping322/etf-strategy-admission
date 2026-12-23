@@ -1,8 +1,9 @@
-"""AST-based architectural layer boundary checks (L0-L3 modular monolith)."""
+"""AST-based architectural layer boundary & transitive-isolation checks (L0-L3 modular monolith)."""
 
 from __future__ import annotations
 
 import ast
+from collections import deque
 from pathlib import Path
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[2] / "src" / "etf_strategy_admission"
@@ -15,20 +16,44 @@ L0_PACKAGES: tuple[str, ...] = (
     "execution",
     "accounting",
     "dependency",
+    "integrations",
     "registry_capabilities",
+    "config",
+    "models",
+    "artifacts",
+    "primitives",
+    "cards",
+    "profiles",
+    "runtime_spec",
+    "strategy_api",
+    "registry",
+    "taxonomy",
+    "lifecycle",
+    "portfolio/aggregator",
+    "portfolio/enhancements",
+    "portfolio/fpe_bridge",
 )
 L1_PACKAGES: tuple[str, ...] = (
     "admission",
     "governance",
     "rules",
+    "decision",
+    "review",
+    "ai_judge",
+    "evaluation",
+    "lockbox",
+    "runner_support",
+    "trial_artifacts",
 )
 L1_FACADES: tuple[str, ...] = (
-    "decision",
     "runner",
     "periodic",
     "automated_governance",
 )
-L2_PACKAGES: tuple[str, ...] = ("research",)
+L2_PACKAGES: tuple[str, ...] = (
+    "research",
+    "portfolio/backtest",
+)
 L3_PACKAGES: tuple[str, ...] = ("runtime",)
 L3_FACADES: tuple[str, ...] = (
     "daily_paper",
@@ -46,7 +71,7 @@ LAYER_CONTRACTS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     *(
         (pkg, (*L2_PACKAGES, *L3_PACKAGES, *L3_FACADES, "cli"))
-        for pkg in L1_PACKAGES
+        for pkg in (*L1_PACKAGES, *L1_FACADES)
     ),
     *(
         (pkg, (*L3_PACKAGES, *L3_FACADES, "cli"))
@@ -54,7 +79,7 @@ LAYER_CONTRACTS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     *(
         (pkg, (*L1_PACKAGES, *L1_FACADES, *L2_PACKAGES, "cli"))
-        for pkg in L3_PACKAGES
+        for pkg in (*L3_PACKAGES, "forward", "paper", "paper_book", "daily_report")
     ),
 )
 
@@ -82,10 +107,13 @@ def _resolve_relative_module(
     return ".".join(pkg_parts)
 
 
-def _extract_imports(package_root: Path, file_path: Path) -> list[tuple[int, str]]:
+def _extract_imports(
+    package_root: Path, file_path: Path, *, top_level_only: bool = False
+) -> list[tuple[int, str]]:
     tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
+    nodes = list(tree.body) if top_level_only else list(ast.walk(tree))
     found: list[tuple[int, str]] = []
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 found.append((node.lineno, alias.name))
@@ -107,7 +135,8 @@ def _extract_imports(package_root: Path, file_path: Path) -> list[tuple[int, str
 
 
 def _matches_forbidden(imported_module: str, forbidden_subpkg: str) -> bool:
-    prefix = f"{BASE_PKG}.{forbidden_subpkg}"
+    dotted = forbidden_subpkg.replace("/", ".")
+    prefix = f"{BASE_PKG}.{dotted}"
     return imported_module == prefix or imported_module.startswith(f"{prefix}.")
 
 
@@ -128,14 +157,86 @@ def find_layer_violations(
     return violations
 
 
+def _module_name_for_file(package_root: Path, file_path: Path) -> str:
+    rel = file_path.relative_to(package_root)
+    parts = list(rel.parts)
+    if parts[-1] == "__init__.py":
+        parts = parts[:-1]
+    else:
+        parts[-1] = parts[-1][:-3]
+    return ".".join([BASE_PKG, *parts]) if parts else BASE_PKG
+
+
+def _build_eager_module_graph(package_root: Path) -> dict[str, set[str]]:
+    """Build the eager (top-level import) dependency graph across all package modules."""
+    all_files = sorted(p for p in package_root.rglob("*.py") if "__pycache__" not in p.parts)
+    known = {_module_name_for_file(package_root, p) for p in all_files}
+    graph: dict[str, set[str]] = {m: set() for m in known}
+    for py_file in all_files:
+        src = _module_name_for_file(package_root, py_file)
+        for _, target in _extract_imports(package_root, py_file, top_level_only=True):
+            # Resolve to nearest known module/package
+            cand = target
+            while cand and cand != BASE_PKG:
+                if cand in known:
+                    if cand != src:
+                        graph[src].add(cand)
+                    break
+                if "." not in cand:
+                    break
+                cand = cand.rsplit(".", 1)[0]
+    return graph
+
+
+def _reachable(graph: dict[str, set[str]], starts: list[str]) -> set[str]:
+    seen: set[str] = set()
+    queue: deque[str] = deque(starts)
+    while queue:
+        cur = queue.popleft()
+        if cur in seen:
+            continue
+        seen.add(cur)
+        for nxt in graph.get(cur, ()):
+            if nxt not in seen:
+                queue.append(nxt)
+    return seen
+
+
 def test_architecture_layer_boundaries_hold_for_existing_packages() -> None:
     # Ensure the contracts actually cover real packages on disk (non-vacuous).
     checked_files = sum(
         len(_iter_python_files(PACKAGE_ROOT, src)) for src, _ in LAYER_CONTRACTS
     )
-    assert checked_files >= 30, f"expected >= 30 files checked, got {checked_files}"
+    assert checked_files >= 120, f"expected >= 120 files checked, got {checked_files}"
     violations = find_layer_violations(PACKAGE_ROOT)
     assert not violations, "Layer boundary violations:\n" + "\n".join(violations)
+
+
+def test_transitive_layer_isolation_holds() -> None:
+    """Verify eager imports never transitively leak across L0/L1/L2/L3 boundaries."""
+    graph = _build_eager_module_graph(PACKAGE_ROOT)
+
+    l3_starts = [
+        m for m in graph if m == f"{BASE_PKG}.runtime" or m.startswith(f"{BASE_PKG}.runtime.")
+    ]
+    l3_reached = _reachable(graph, l3_starts)
+    l3_forbidden = (*L1_PACKAGES, *L1_FACADES, *L2_PACKAGES, "cli")
+    l3_leaks = sorted(
+        m for m in l3_reached if any(_matches_forbidden(m, f) for f in l3_forbidden)
+    )
+    assert not l3_leaks, f"L3 runtime transitively imports forbidden modules: {l3_leaks}"
+
+    l1_starts = [
+        m
+        for m in graph
+        if any(m == f"{BASE_PKG}.{p}" or m.startswith(f"{BASE_PKG}.{p}.") for p in L1_PACKAGES)
+    ]
+    l1_reached = _reachable(graph, l1_starts)
+    l1_forbidden = (*L2_PACKAGES, *L3_PACKAGES, *L3_FACADES, "cli")
+    l1_leaks = sorted(
+        m for m in l1_reached if any(_matches_forbidden(m, f) for f in l1_forbidden)
+    )
+    assert not l1_leaks, f"L1 packages transitively import forbidden modules: {l1_leaks}"
 
 
 def test_architecture_layer_boundary_verifier_detects_violations(tmp_path: Path) -> None:

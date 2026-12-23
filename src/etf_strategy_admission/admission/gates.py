@@ -11,6 +11,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
+from ..core.metrics import TRADING_DAYS_PER_YEAR
 from ..core.time import SHANGHAI_TZ, normalize_shanghai_utc
 from ..models import StrategyCard
 from .hashing import CASH_SENTINEL_SYMBOL, normalize_weights_frame
@@ -36,7 +37,7 @@ class ETFReplayConfig:
     min_trade_notional_cny: float = 3_000.0
     max_participation: float = 0.02
     capital_cny: float = 1_000_000.0
-    annualization_days: int = 252
+    annualization_days: int = TRADING_DAYS_PER_YEAR
     cash_symbol: str = "511880.SH"
     require_amount_for_liquidity: bool = True
 
@@ -118,7 +119,7 @@ def _has_nonfinite(rets: pd.Series) -> bool:
     return bool(np.isinf(arr).any())
 
 
-def _cagr(rets: pd.Series, ann_days: int = 252) -> float:
+def _cagr(rets: pd.Series, ann_days: int = TRADING_DAYS_PER_YEAR) -> float:
     if _has_nonfinite(rets):
         return float("nan")
     clean = _finite_array(rets)
@@ -133,7 +134,7 @@ def _cagr(rets: pd.Series, ann_days: int = 252) -> float:
     return float(total ** (1.0 / max(years, 1e-6)) - 1.0)
 
 
-def _sharpe(rets: pd.Series, ann_days: int = 252) -> float:
+def _sharpe(rets: pd.Series, ann_days: int = TRADING_DAYS_PER_YEAR) -> float:
     if _has_nonfinite(rets):
         return float("nan")
     clean = _finite_array(rets)
@@ -410,7 +411,7 @@ def run_gate2(
 
 
 def _newey_west_alpha(
-    excess_ret: pd.Series, max_lag: int = 5, ann_days: int = 252
+    excess_ret: pd.Series, max_lag: int = 5, ann_days: int = TRADING_DAYS_PER_YEAR
 ) -> tuple[float, float]:
     if _has_nonfinite(excess_ret):
         return float("nan"), float("nan")
@@ -671,7 +672,13 @@ def run_gate4(
 
     c_ser = aligned[cand_col]
     ref_cols = [c for c in aligned.columns if c != cand_col]
-    corrs = [float(c_ser.corr(aligned[c])) for c in ref_cols]
+    c_std = float(c_ser.std(ddof=1))
+    corrs = [
+        float(c_ser.corr(aligned[c]))
+        if (c_std > 0.0 and float(aligned[c].std(ddof=1)) > 0.0)
+        else float("nan")
+        for c in ref_cols
+    ]
     finite_corrs = [x for x in corrs if math.isfinite(x)]
     if not finite_corrs:
         return Gate4Result(

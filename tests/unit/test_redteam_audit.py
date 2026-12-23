@@ -90,3 +90,15 @@ def test_macro_bucket_map_loads_real_config() -> None:
     assert bmap["511010.SH"] == "CN_LONG_BOND"
     assert bmap["518880.SH"] == "GOLD"
     assert bmap["513100.SH"] == "US_CROSS_BORDER"
+
+
+def test_redteam_threshold_comparators_fail_closed_on_non_finite() -> None:
+    from etf_strategy_admission.admission.redteam.gates_rt import _breaches_max, _breaches_min
+
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        assert _breaches_min(bad, -999.0) is True
+        assert _breaches_max(bad, 999.0) is True
+    assert _breaches_min(0.10, 0.05) is False
+    assert _breaches_min(0.04, 0.05) is True
+    assert _breaches_max(0.10, 0.20) is False
+    assert _breaches_max(0.25, 0.20) is True

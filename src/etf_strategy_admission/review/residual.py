@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from ..core.metrics import TRADING_DAYS_PER_YEAR
 from .portfolio import _normalize_trade_date, combo_marginal
 
 
@@ -24,7 +25,7 @@ class ResidualConfig:
     marginal_weight: float = 0.10
     marginal_delta_sharpe_promote: float = 0.05
     marginal_delta_mdd_promote: float = 0.008
-    annualization_days: int = 252
+    annualization_days: int = TRADING_DAYS_PER_YEAR
     newey_west_lags: int = 5
     oos_years: int = 5
 
@@ -91,7 +92,7 @@ def compute_ols_residual_stats(
     candidate_ret: pd.Series,
     core_returns_df: pd.DataFrame,
     *,
-    annualization_days: int = 252,
+    annualization_days: int = TRADING_DAYS_PER_YEAR,
     newey_west_lags: int = 5,
 ) -> dict[str, object]:
     """Fit OLS with intercept r_c = alpha + beta^T R_core + eps and report residual stats."""
@@ -313,7 +314,7 @@ def _evaluate_period(
     )
     raw_delta_sharpe = _as_float(marginal["delta_sharpe"])
     # combo_marginal uses 252 trading days; rescale when config overrides annualization_days.
-    ann_scale = float(np.sqrt(config.annualization_days / 252.0))
+    ann_scale = float(np.sqrt(config.annualization_days / float(TRADING_DAYS_PER_YEAR)))
     return {
         **ols,
         **tail,

@@ -9,9 +9,8 @@ from typing import Any
 
 import yaml
 
-from .models import ExecutionScenario
+from .models import ExecutionScenario, is_v2_or_newer_rules
 from .primitives import parse_strict_bool
-from .rules import is_v2_or_newer_rules
 
 
 @dataclass(frozen=True)

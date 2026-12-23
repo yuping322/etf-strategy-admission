@@ -73,17 +73,34 @@ source_modules = [
   "etf_strategy_admission.execution",
   "etf_strategy_admission.accounting",
   "etf_strategy_admission.dependency",
+  "etf_strategy_admission.integrations",
   "etf_strategy_admission.registry_capabilities",
+  "etf_strategy_admission.config",
+  "etf_strategy_admission.models",
+  "etf_strategy_admission.artifacts",
+  "etf_strategy_admission.primitives",
+  "etf_strategy_admission.cards",
+  "etf_strategy_admission.profiles",
+  "etf_strategy_admission.runtime_spec",
+  "etf_strategy_admission.strategy_api",
+  "etf_strategy_admission.registry",
+  "etf_strategy_admission.taxonomy",
+  "etf_strategy_admission.lifecycle",
+  "etf_strategy_admission.portfolio.aggregator",
+  "etf_strategy_admission.portfolio.enhancements",
+  "etf_strategy_admission.portfolio.fpe_bridge",
 ]
 forbidden_modules = [
   "etf_strategy_admission.admission",
   "etf_strategy_admission.governance",
   "etf_strategy_admission.rules",
   "etf_strategy_admission.decision",
+  "etf_strategy_admission.review",
   "etf_strategy_admission.runner",
   "etf_strategy_admission.periodic",
   "etf_strategy_admission.automated_governance",
   "etf_strategy_admission.research",
+  "etf_strategy_admission.portfolio.backtest",
   "etf_strategy_admission.runtime",
   "etf_strategy_admission.daily_paper",
   "etf_strategy_admission.forward",
@@ -100,9 +117,20 @@ source_modules = [
   "etf_strategy_admission.admission",
   "etf_strategy_admission.governance",
   "etf_strategy_admission.rules",
+  "etf_strategy_admission.decision",
+  "etf_strategy_admission.review",
+  "etf_strategy_admission.ai_judge",
+  "etf_strategy_admission.evaluation",
+  "etf_strategy_admission.lockbox",
+  "etf_strategy_admission.runner_support",
+  "etf_strategy_admission.trial_artifacts",
+  "etf_strategy_admission.runner",
+  "etf_strategy_admission.periodic",
+  "etf_strategy_admission.automated_governance",
 ]
 forbidden_modules = [
   "etf_strategy_admission.research",
+  "etf_strategy_admission.portfolio.backtest",
   "etf_strategy_admission.runtime",
   "etf_strategy_admission.daily_paper",
   "etf_strategy_admission.forward",
@@ -117,6 +145,7 @@ name = "L2 research must not depend on L3 runtime or cli"
 type = "forbidden"
 source_modules = [
   "etf_strategy_admission.research",
+  "etf_strategy_admission.portfolio.backtest",
 ]
 forbidden_modules = [
   "etf_strategy_admission.runtime",
@@ -133,15 +162,21 @@ name = "L3 runtime must not depend on L1/L2 or cli"
 type = "forbidden"
 source_modules = [
   "etf_strategy_admission.runtime",
+  "etf_strategy_admission.forward",
+  "etf_strategy_admission.paper",
+  "etf_strategy_admission.paper_book",
+  "etf_strategy_admission.daily_report",
 ]
 forbidden_modules = [
   "etf_strategy_admission.admission",
   "etf_strategy_admission.governance",
   "etf_strategy_admission.rules",
   "etf_strategy_admission.decision",
+  "etf_strategy_admission.review",
   "etf_strategy_admission.runner",
   "etf_strategy_admission.periodic",
   "etf_strategy_admission.automated_governance",
   "etf_strategy_admission.research",
+  "etf_strategy_admission.portfolio.backtest",
   "etf_strategy_admission.cli",
 ]

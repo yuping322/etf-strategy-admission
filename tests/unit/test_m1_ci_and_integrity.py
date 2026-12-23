@@ -21,12 +21,48 @@ def _load_release_integrity():
     return module
 
 
-def test_release_integrity_tracks_all_12_daily_paper_combos() -> None:
+def test_release_integrity_tracks_all_daily_paper_combos() -> None:
     ri = _load_release_integrity()
     digests = ri.config_digests(REPO_ROOT)
-    for letter in "abcdefghijkl":
+    for letter in "abcdefghijklmnop":
         assert f"daily_paper_combo_{letter}_sha256" in digests
         assert f"portfolio_policy_combo_{letter}_sha256" in digests
+
+
+def test_release_integrity_dynamically_discovers_future_combos(tmp_path: Path) -> None:
+    ri = _load_release_integrity()
+    release = tmp_path / "release"
+    cfg_dir = release / "source" / "config"
+    cfg_dir.mkdir(parents=True)
+
+    (cfg_dir / "daily_paper_combo_z.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "etf_daily_paper/1.0",
+                "portfolio_policy": "portfolio_policy_combo_z.yaml",
+                "strategies": [
+                    {"strategy_id": "strat_1", "version": "v1", "allocation": 1.0},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (cfg_dir / "portfolio_policy_combo_z.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "portfolio_policy/1.0",
+                "strategy_weights": [
+                    {"strategy_id": "strat_1", "version": "v1", "weight": 0.8},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    digests = ri.config_digests(release)
+    assert "daily_paper_combo_z_sha256" in digests
+    assert "portfolio_policy_combo_z_sha256" in digests
+    assert "combo_z_policy_weights_mismatch" in ri.check_combo_policy_consistency(release)
 
 
 def test_combo_policy_consistency_passes_on_repo_configs() -> None:

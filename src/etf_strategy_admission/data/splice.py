@@ -14,7 +14,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-TRADING_DAYS_PER_YEAR = 252.0
+from ..core.metrics import TRADING_DAYS_PER_YEAR as _TRADING_DAYS_PER_YEAR
+from ..core.parsing import normalize_trade_date as _normalize_trade_date
+
+TRADING_DAYS_PER_YEAR = float(_TRADING_DAYS_PER_YEAR)
 GATE_ID = "G1_INDEX_SPLICE"
 
 FLAG_PROXY_UNVERIFIED = "PROXY_UNVERIFIED"
@@ -86,13 +89,6 @@ class SpliceConfig:
     synthetic_amount: float = 1e9
     stress_windows: tuple[StressWindowSpec, ...] = DEFAULT_STRESS_WINDOWS
 
-
-def _normalize_trade_date(series: pd.Series) -> pd.Series:
-    """Normalize trade dates to timezone-naive midnight timestamps."""
-    ts = pd.to_datetime(series, errors="coerce")
-    if isinstance(ts.dtype, pd.DatetimeTZDtype):
-        ts = ts.dt.tz_convert("Asia/Shanghai").dt.tz_localize(None)
-    return ts.dt.normalize()
 
 
 def _resolve_annual_drag_bps(

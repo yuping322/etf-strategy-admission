@@ -18,6 +18,7 @@ signal:
   cash_code: 511880.SH
 rebalance:
   frequency: weekly
+  min_hold_days: 10
 risk_budget:
   max_single_etf_weight: 1.0
   max_total_exposure: 1.0

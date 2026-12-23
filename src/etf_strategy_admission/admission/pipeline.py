@@ -34,6 +34,13 @@ from .hashing import (
 )
 from .passport import ETF_PASSPORT_SCHEMA, ETFStrategyPassport
 from .passport_verify import verify_etf_passport
+from .redteam import (
+    RedTeamVerdict,
+    build_core_baseline_returns,
+    load_macro_bucket_map,
+    load_redteam_policy,
+    run_redteam_audit,
+)
 from .trial_ledger import TrialLedger
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -56,6 +63,7 @@ class AdmissionCheckOutcome:
     gate3: Gate3Result | None
     gate4: Gate4Result | None
     replay: ETFReplayResult | None
+    redteam: RedTeamVerdict | None = None
 
 
 def run_admission_check(
@@ -83,6 +91,10 @@ def run_admission_check(
     max_placebo_p: float = 0.05,
     min_nw_tstat: float = 1.65,
     corr_hard_cap: float = 0.75,
+    require_redteam: bool = False,
+    redteam_policy_path: Path | None = None,
+    redteam_macro_buckets_path: Path | None = None,
+    forbid_pass_reason: str | None = None,
 ) -> AdmissionCheckOutcome:
     """Run Gate 1-4 on an ETF profile, append TrialLedger, and emit dual-SHA256 passport."""
     safe_sid = _validate_identifier("strategy_id", registered.strategy_id)
@@ -152,6 +164,7 @@ def run_admission_check(
     gate2: Gate2Result | None = None
     gate3: Gate3Result | None = None
     gate4: Gate4Result | None = None
+    redteam: RedTeamVerdict | None = None
     rec_range: tuple[float, float] = (0.0, 0.0)
 
     if gate1.passed:
@@ -185,6 +198,61 @@ def run_admission_check(
         all_warnings.extend(gate4.soft_warnings)
         rec_range = gate4.recommended_weight_range
 
+        if require_redteam or redteam_policy_path is not None:
+            rt_pol_path = redteam_policy_path or (root / "config" / "redteam_policy.yaml")
+            rt_bmap_path = (
+                redteam_macro_buckets_path or (root / "config" / "instrument_macro_buckets.yaml")
+            )
+            rt_pol = load_redteam_policy(rt_pol_path)
+            rt_bmap = load_macro_bucket_map(rt_bmap_path) if rt_bmap_path.is_file() else {}
+            rt_baselines = build_core_baseline_returns(
+                prices, cost_bps_per_side=rt_pol.static_bench_cost_bps
+            )
+            px_mkt = prices[prices["security_code"].astype(str) == "510300.SH"].copy()
+            if not px_mkt.empty:
+                px_mkt["trade_date"] = pd.to_datetime(px_mkt["trade_date"]).dt.normalize()
+                mkt_series = (
+                    px_mkt.sort_values("trade_date")
+                    .drop_duplicates(subset=["trade_date"], keep="last")
+                    .set_index("trade_date")["close"]
+                    .astype(float)
+                    .pct_change(fill_method=None)
+                    .fillna(0.0)
+                )
+            else:
+                mkt_series = pd.Series(dtype=float)
+
+            def _rt_replay_fn(
+                px_in: pd.DataFrame,
+                inst_in: pd.DataFrame,
+                _params: Mapping[str, int | float],
+            ) -> pd.DataFrame:
+                return replay_strategy_weights(
+                    registered,
+                    profile_id=safe_prof,
+                    prices=px_in,
+                    instruments=inst_in,
+                    start_date=start_date,
+                    end_date=end_date,
+                    extra_datasets=extra_datasets,
+                    skip_non_rebalance_days=True,
+                )
+
+            redteam = run_redteam_audit(
+                strategy_id=registered.strategy_id,
+                weights_df=weights_df,
+                prices=prices,
+                instruments=instruments,
+                baseline_returns=rt_baselines,
+                market_returns=mkt_series,
+                policy=rt_pol,
+                run_weights_fn=_rt_replay_fn,
+                macro_bucket_map=rt_bmap,
+                require_full_replay=True,
+            )
+            if not redteam.passed:
+                all_reasons.extend(f"REDTEAM:{r}" for r in redteam.reasons)
+
     if gate1.passed and gate2 is not None and gate3 is not None and gate4 is not None:
         if gate2.passed and gate3.passed and gate4.passed:
             verdict = "PASS"
@@ -194,6 +262,13 @@ def run_admission_check(
             verdict = "REJECT"
     else:
         verdict = "REJECT"
+
+    if redteam is not None and not redteam.passed:
+        verdict = "REJECT"
+
+    if forbid_pass_reason and verdict == "PASS":
+        verdict = "REJECT"
+        all_reasons.append(forbid_pass_reason)
 
     # Versioned filenames; non-PASS runs never clobber an existing valid PASS passport/weights.
     stem = f"{safe_sid}__{safe_ver}__{safe_prof}"
@@ -268,6 +343,8 @@ def run_admission_check(
             "delta_sharpe": round(gate4.delta_sharpe, 6),
             "delta_mdd": round(gate4.delta_mdd, 6),
         }
+    if redteam is not None:
+        gate_summary["redteam"] = redteam.to_passport_block()
 
     passport = ETFStrategyPassport(
         schema_version=ETF_PASSPORT_SCHEMA,
@@ -321,4 +398,5 @@ def run_admission_check(
         gate3=gate3,
         gate4=gate4,
         replay=replay,
+        redteam=redteam,
     )

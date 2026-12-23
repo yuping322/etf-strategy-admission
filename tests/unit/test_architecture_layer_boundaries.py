@@ -270,3 +270,31 @@ def test_architecture_layer_boundary_verifier_detects_violations(tmp_path: Path)
     assert any("runtime/bad.py:2:" in v and "research.backtest" in v for v in violations)
     assert any("admission/bad.py:1:" in v and "paper" in v for v in violations)
     assert any("research/bad.py:1:" in v and "runtime.paper.scheduler" in v for v in violations)
+
+
+def test_no_unqualified_pct_change_in_src() -> None:
+    """AST guard: forbid .pct_change() without explicit fill_method in src/ and strategies/."""
+    repo_root = PACKAGE_ROOT.parents[1]
+    scan_dirs = [
+        PACKAGE_ROOT,
+        repo_root / "strategies_candidates",
+    ]
+    violations: list[str] = []
+    for base in scan_dirs:
+        if not base.is_dir():
+            continue
+        for py_file in sorted(p for p in base.rglob("*.py") if "__pycache__" not in p.parts):
+            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "pct_change"
+                ):
+                    has_fill_method = any(kw.arg == "fill_method" for kw in node.keywords)
+                    if not has_fill_method:
+                        rel = py_file.relative_to(repo_root).as_posix()
+                        violations.append(
+                            f"{rel}:{node.lineno}: pct_change() missing fill_method=None"
+                        )
+    assert not violations, "Unqualified pct_change() calls found:\n" + "\n".join(violations)

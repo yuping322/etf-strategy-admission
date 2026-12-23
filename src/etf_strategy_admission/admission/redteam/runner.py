@@ -49,6 +49,7 @@ def run_redteam_audit(
     instrument_meta: Mapping[str, dict[str, Any]] | None = None,
     macro_bucket_map: Mapping[str, str] | None = None,
     macro_buckets_path: str | Path | None = None,
+    require_full_replay: bool = False,
 ) -> RedTeamVerdict:
     """Execute the full 5-step read-only red-team audit without embellishing metrics."""
     pol = policy if isinstance(policy, RedTeamPolicy) else load_redteam_policy(policy)
@@ -59,6 +60,16 @@ def run_redteam_audit(
     )
 
     checks: dict[str, CheckResult] = {}
+
+    if require_full_replay and run_weights_fn is None:
+        return RedTeamVerdict(
+            strategy_id=strategy_id,
+            policy_version=pol.schema_version,
+            final_status="FAIL_CLOSED",
+            checks={},
+            reasons=("MISSING_RUN_WEIGHTS_FN_FOR_STRICT_AUDIT",),
+            runtime_guardrails={},
+        )
 
     # Step 0: Execution & warmup invariants (fail-closed before scoring)
     inv_res = validate_weights_invariants(weights_df, prices, pol)

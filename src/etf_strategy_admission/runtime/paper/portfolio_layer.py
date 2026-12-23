@@ -229,7 +229,7 @@ def _run_portfolio_layer(
                     .drop_duplicates(subset=["trade_date"], keep="last")
                 )
                 if len(pit_df) >= 3:
-                    rets = pit_df["nav"].pct_change().dropna().tail(vol_lookback)
+                    rets = pit_df["nav"].pct_change(fill_method=None).dropna().tail(vol_lookback)
                     if len(rets) >= 2:
                         ann_scale = math.sqrt(float(ASHARE_TRADING_DAYS_PER_YEAR))
                         vol_val = float(rets.std(ddof=1) * ann_scale)
@@ -273,7 +273,7 @@ def _run_portfolio_layer(
                         sub_pit["nav"].to_numpy(dtype=float),
                         index=pd.DatetimeIndex(sub_pit["trade_date"]),
                     )
-                    s_ret = s_nav.pct_change().dropna().tail(meta_lookback)
+                    s_ret = s_nav.pct_change(fill_method=None).dropna().tail(meta_lookback)
                     if not s_ret.empty:
                         ret_cols[(spec.strategy_id, spec.version)] = s_ret
             if ret_cols:

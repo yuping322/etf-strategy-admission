@@ -479,3 +479,72 @@ def test_c08_weight_double_scaling_and_warmup_breach_caught_by_invariants(
     assert verdict.checks["INVARIANTS"].status == "FAIL_CLOSED"
     assert "WEIGHT_SUM_EXCEEDED" in verdict.checks["INVARIANTS"].reasons
     assert "WARMUP_VIOLATION" in verdict.checks["INVARIANTS"].reasons
+
+
+@pytest.mark.canary
+def test_c09_empty_macro_bucket_map_fails_closed(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-09: Running RT-4 without macro_bucket_map must FAIL_CLOSED instead of shocking 0 rows."""
+    prices, instruments, baselines, market = market_fixture
+    w_df = _healthy_orthogonal_weights(prices, instruments, {"lookback": 20})
+    verdict = run_redteam_audit(
+        strategy_id="canary_c09_missing_bmap",
+        weights_df=w_df,
+        prices=prices,
+        instruments=instruments,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_bucket_map={},
+    )
+    assert verdict.final_status == "FAIL_CLOSED"
+    assert verdict.checks["RT-4"].status == "FAIL_CLOSED"
+    assert "MISSING_MACRO_BUCKET_MAP" in verdict.checks["RT-4"].reasons
+
+
+@pytest.mark.canary
+def test_c10_mid_window_listing_stealth_cash_caught_by_rt2(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-10: ETF listed mid-crash (2015-11-01 inside 2015_crash) must trigger RT-2 FAIL_CLOSED."""
+    prices, instruments, baselines, market = market_fixture
+    mod_inst = instruments.copy()
+    mod_inst.loc[mod_inst["security_code"] == "519001.SH", "listing_date"] = "2015-11-01"
+    w_df = _healthy_orthogonal_weights(prices, mod_inst, {"lookback": 20})
+    verdict = run_redteam_audit(
+        strategy_id="canary_c10_mid_window_listing",
+        weights_df=w_df,
+        prices=prices,
+        instruments=mod_inst,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+    )
+    assert verdict.final_status == "FAIL_CLOSED"
+    assert verdict.checks["RT-2"].status == "FAIL_CLOSED"
+    assert verdict.checks["RT-2"].metrics["stealth_cash_ratio_2015_crash"] > 0.15
+    assert "STEALTH_CASH_OR_MISSING_PROXY" in verdict.checks["RT-2"].reasons
+
+
+@pytest.mark.canary
+def test_c11_strict_full_replay_rejects_missing_run_weights_fn(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-11: Strict full-replay audit without run_weights_fn must FAIL_CLOSED."""
+    prices, instruments, baselines, market = market_fixture
+    w_df = _healthy_orthogonal_weights(prices, instruments, {"lookback": 20})
+    verdict = run_redteam_audit(
+        strategy_id="canary_c11_missing_replay_fn",
+        weights_df=w_df,
+        prices=prices,
+        instruments=instruments,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+        require_full_replay=True,
+    )
+    assert verdict.final_status == "FAIL_CLOSED"
+    assert "MISSING_RUN_WEIGHTS_FN_FOR_STRICT_AUDIT" in verdict.reasons

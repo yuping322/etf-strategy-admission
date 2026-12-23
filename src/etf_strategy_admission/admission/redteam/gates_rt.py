@@ -162,6 +162,8 @@ def run_rt1_pool_bias(
     """RT-1: Pool-bias stripping (513100/518880/511010) & zero-code static rebalance Alpha."""
     reasons: list[str] = []
     metrics: dict[str, float] = {}
+    artifacts: dict[str, Any] = {}
+    skipped_subchecks: list[str] = []
 
     strat_rets = _replay_daily_returns(
         weights_df, prices, cost_bps_per_side=policy.static_bench_cost_bps
@@ -225,14 +227,22 @@ def run_rt1_pool_bias(
             sub_rets = _replay_daily_returns(
                 sub_w, mod_px, cost_bps_per_side=policy.static_bench_cost_bps
             )
-            sub_sharpe = annualized_sharpe(sub_rets)
-            decay = (base_sharpe - sub_sharpe) / max(abs(base_sharpe), 1e-6)
+            sub_aligned = pd.concat(
+                [aligned["s"].rename("base"), sub_rets.rename("sub")], axis=1
+            ).dropna()
+            ref_sharpe = (
+                annualized_sharpe(sub_aligned["base"]) if not sub_aligned.empty else base_sharpe
+            )
+            sub_sharpe = annualized_sharpe(sub_aligned["sub"]) if not sub_aligned.empty else 0.0
+            decay = (ref_sharpe - sub_sharpe) / max(abs(ref_sharpe), 1e-6)
             metrics[f"sub_drop_{core_sym}_sharpe"] = sub_sharpe
             metrics[f"sub_drop_{core_sym}_decay"] = decay
             max_sharpe_decay = max(max_sharpe_decay, decay)
 
         if _breaches_max(max_sharpe_decay, policy.max_single_drop_sharpe_decay):
             reasons.append("POOL_BIAS_SINGLE_ASSET_DEPENDENCY")
+    else:
+        skipped_subchecks.append("single_asset_substitution")
 
     metrics["max_single_drop_sharpe_decay"] = max_sharpe_decay
 
@@ -243,21 +253,48 @@ def run_rt1_pool_bias(
         exp_rets = _replay_daily_returns(
             exp_w, expanded_prices, cost_bps_per_side=policy.static_bench_cost_bps
         )
-        exp_bench = build_static_equal_weight_benchmark(
+        exp_eq_bench = build_static_equal_weight_benchmark(
             expanded_prices, cost_bps_per_side=policy.static_bench_cost_bps
         )
-        exp_aligned = pd.concat([exp_rets.rename("s"), exp_bench.rename("b")], axis=1).dropna()
+        exp_same_bench = build_same_avg_weight_static_benchmark(
+            exp_w, expanded_prices, cost_bps_per_side=policy.static_bench_cost_bps
+        )
+        exp_primary = (
+            exp_same_bench
+            if policy.static_bench_mode == "same_avg_weight_monthly_rebalance"
+            else exp_eq_bench
+        )
+        exp_aligned = pd.concat(
+            [exp_rets.rename("s"), exp_primary.rename("b"), exp_eq_bench.rename("eq")],
+            axis=1,
+        ).dropna()
         exp_excess = (
             annualized_return(exp_aligned["s"]) - annualized_return(exp_aligned["b"])
             if not exp_aligned.empty
             else -1.0
         )
+        exp_eq_excess = (
+            annualized_return(exp_aligned["s"]) - annualized_return(exp_aligned["eq"])
+            if not exp_aligned.empty
+            else -1.0
+        )
         metrics["expanded_pool_excess_ann"] = exp_excess
+        metrics["expanded_pool_equal_weight_excess_ann"] = exp_eq_excess
         if _breaches_min(exp_excess, policy.min_expanded_pool_excess_ann):
             reasons.append("EXPANDED_POOL_EXCESS_FAILED")
+    else:
+        skipped_subchecks.append("expanded_pool_audit")
 
+    if skipped_subchecks:
+        artifacts["skipped_subchecks"] = skipped_subchecks
     status: GateStatus = "REJECT" if reasons else "PASS"
-    return CheckResult(gate_id="RT-1", status=status, metrics=metrics, reasons=tuple(reasons))
+    return CheckResult(
+        gate_id="RT-1",
+        status=status,
+        metrics=metrics,
+        reasons=tuple(reasons),
+        artifacts=artifacts,
+    )
 
 
 def run_rt2_listing_audit(
@@ -320,11 +357,19 @@ def run_rt2_listing_audit(
     max_stealth_ratio = 0.0
     window_ratios: dict[str, float] = {}
     for win in policy.crisis_windows:
+        win_start = pd.Timestamp(win.start)
         win_end = pd.Timestamp(win.end)
-        unlisted = sum(
-            1 for sym in used_symbols if sym in listing_dates and listing_dates[sym] > win_end
-        )
-        ratio = unlisted / float(len(used_symbols))
+        win_span_days = max(1.0, float((win_end - win_start).days))
+        unlisted_frac_sum = 0.0
+        for sym in used_symbols:
+            if sym not in listing_dates:
+                continue
+            ld = listing_dates[sym]
+            if ld > win_end:
+                unlisted_frac_sum += 1.0
+            elif ld > win_start:
+                unlisted_frac_sum += min(1.0, float((ld - win_start).days) / win_span_days)
+        ratio = unlisted_frac_sum / float(len(used_symbols))
         window_ratios[win.name] = ratio
         metrics[f"stealth_cash_ratio_{win.name}"] = ratio
         max_stealth_ratio = max(max_stealth_ratio, ratio)
@@ -448,6 +493,8 @@ def run_rt3_param_and_concentration(
             or _breaches_max(max_neighbor_cliff, policy.max_neighbor_sharpe_cliff)
         ):
             reasons.append("PARAM_CLIFF_DETECTED")
+    else:
+        artifacts["skipped_subchecks"] = ["param_perturbation_grid"]
 
     # 2) Round-trip trade concentration (Top-3 / Worst-3 & ex-Top-2)
     trades, contrib_df = extract_roundtrip_trades(weights_df, prices)
@@ -539,6 +586,13 @@ def run_rt4_macro_friction_bootstrap(
 
     # 1) Macro shocks
     bmap = dict(macro_bucket_map or {})
+    if policy.macro_shocks and not bmap and policy.strict_fail_closed:
+        return CheckResult(
+            gate_id="RT-4",
+            status="FAIL_CLOSED",
+            metrics=metrics,
+            reasons=("MISSING_MACRO_BUCKET_MAP",),
+        )
     for shock_name, bucket_drifts in policy.macro_shocks.items():
         shocked_px = _apply_macro_shock_to_prices(prices, bmap, bucket_drifts)
         s_rets = _replay_daily_returns(

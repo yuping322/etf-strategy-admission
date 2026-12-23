@@ -8,7 +8,6 @@ import pandas as pd
 from etf_strategy_admission.strategy_api import (
     IntentBuildResult,
     StrategyRequest,
-    cap_weights_with_cash,
     make_target_portfolio,
 )
 
@@ -117,10 +116,8 @@ def generate_intent(request: StrategyRequest) -> IntentBuildResult:
         avg_strength = float(np.mean([max(0.0, scores[c]) for c in sel_cols]))
         scale = min(1.0, (target_vol / max(realized_vol, vol_floor)) * max(0.25, avg_strength))
         scaled = {c: w * scale for c, w in norm_w.items()}
-        capped, _ = cap_weights_with_cash(scaled, cap=max_single)
-        risky_total = min(1.0, sum(scaled.values()))
-        # Respect cap strictly without levering up
-        final_weights = {c: min(max_single, w * risky_total) for c, w in capped.items()}
+        # Respect single-ETF cap strictly without levering up or double-scaling risky_total
+        final_weights = {c: min(max_single, w) for c, w in scaled.items() if w > 1e-12}
 
     total_risky = sum(final_weights.values())
     idle = max(0.0, 1.0 - total_risky)

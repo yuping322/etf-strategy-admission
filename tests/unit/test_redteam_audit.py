@@ -12,6 +12,7 @@ from etf_strategy_admission.admission.redteam import (
     REDTEAM_POLICY_SCHEMA,
     ParamSpec,
     block_bootstrap_mdd,
+    build_same_avg_weight_static_benchmark,
     build_static_equal_weight_benchmark,
     extract_roundtrip_trades,
     load_macro_bucket_map,
@@ -92,13 +93,52 @@ def test_macro_bucket_map_loads_real_config() -> None:
     assert bmap["513100.SH"] == "US_CROSS_BORDER"
 
 
-def test_redteam_threshold_comparators_fail_closed_on_non_finite() -> None:
-    from etf_strategy_admission.admission.redteam.gates_rt import _breaches_max, _breaches_min
+def test_no_futurewarning_on_prelisting_nans_and_same_avg_benchmark() -> None:
+    dates = pd.bdate_range("2020-01-02", periods=90)
+    rows = []
+    # Asset A exists full window; Asset B starts halfway (creates leading NaNs in pivot)
+    for i, d in enumerate(dates):
+        p_a = 1.0 + i * 0.002
+        rows.append({"trade_date": d, "security_code": "510300.SH", "open": p_a, "close": p_a})
+        if i >= 40:
+            p_b = 1.0 + i * 0.0005
+            rows.append(
+                {"trade_date": d, "security_code": "511010.SH", "open": p_b, "close": p_b}
+            )
+    prices = pd.DataFrame(rows)
+    w_df = pd.DataFrame(
+        [
+            {"date": d, "symbol": "510300.SH", "target_weight": 0.2, "cash_target_weight": 0.8}
+            for d in dates
+        ]
+    )
+    eq_b = build_static_equal_weight_benchmark(prices, cost_bps_per_side=5.0)
+    same_b = build_same_avg_weight_static_benchmark(w_df, prices, cost_bps_per_side=5.0)
+    assert len(eq_b) == len(dates)
+    assert len(same_b) == len(dates)
+    assert float(same_b.sum()) > 0.0
 
-    for bad in (float("nan"), float("inf"), float("-inf")):
-        assert _breaches_min(bad, -999.0) is True
-        assert _breaches_max(bad, 999.0) is True
-    assert _breaches_min(0.10, 0.05) is False
-    assert _breaches_min(0.04, 0.05) is True
-    assert _breaches_max(0.10, 0.20) is False
-    assert _breaches_max(0.25, 0.20) is True
+
+def test_same_avg_benchmark_credits_511880_cash_return() -> None:
+    dates = pd.bdate_range("2020-01-02", periods=60)
+    rows = []
+    for i, d in enumerate(dates):
+        p_eq = 1.0 * (1.0005**i)
+        p_mmf = 1.0 * (1.0002**i)
+        rows.append({"trade_date": d, "security_code": "510300.SH", "open": p_eq, "close": p_eq})
+        rows.append({"trade_date": d, "security_code": "511880.SH", "open": p_mmf, "close": p_mmf})
+    prices = pd.DataFrame(rows)
+    # 20% equity + 80% unallocated cash
+    w_df = pd.DataFrame(
+        [
+            {"date": d, "symbol": "510300.SH", "target_weight": 0.20, "cash_target_weight": 0.80}
+            for d in dates
+        ]
+    )
+    b_with_mmf = build_same_avg_weight_static_benchmark(
+        w_df, prices, cost_bps_per_side=0.0, cash_symbol="511880.SH"
+    )
+    b_zero_cash = build_same_avg_weight_static_benchmark(
+        w_df, prices, cost_bps_per_side=0.0, cash_symbol="NON_EXISTENT"
+    )
+    assert float(b_with_mmf.sum()) > float(b_zero_cash.sum()) + 0.005

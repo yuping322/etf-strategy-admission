@@ -77,6 +77,7 @@ class RedTeamPolicy:
     min_warmup_trading_days: int
     substitutions: dict[str, tuple[str, ...]]
     expanded_pool_name: str
+    static_bench_mode: str
     static_bench_cost_bps: float
     min_alpha_vs_static_ann: float
     min_expanded_pool_excess_ann: float
@@ -189,6 +190,11 @@ def load_redteam_policy(path: str | Path) -> RedTeamPolicy:
         min_warmup_trading_days=int(inv.get("min_warmup_trading_days", 60)),
         substitutions=subs,
         expanded_pool_name=str(rt1.get("expanded_pool_name", "stress_expanded_50etf_pool")),
+        static_bench_mode=str(
+            rt1.get("static_benchmark", {}).get(
+                "mode", "same_avg_weight_monthly_rebalance"
+            )
+        ),
         static_bench_cost_bps=float(rt1.get("static_benchmark", {}).get("cost_bps_per_side", 5.0)),
         min_alpha_vs_static_ann=float(rt1_th.get("min_alpha_vs_static_ann", 0.005)),
         min_expanded_pool_excess_ann=float(rt1_th.get("min_expanded_pool_excess_ann", 0.0)),

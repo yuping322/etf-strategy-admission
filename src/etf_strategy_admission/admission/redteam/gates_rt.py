@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from ...data.splice import SpliceConfig, build_spliced_price_panel
 from ..gates import ETFReplayConfig, simulate_etf_weights_replay
 from ..hashing import CASH_SENTINEL_SYMBOL, normalize_weights_frame
 from .metrics import (
@@ -18,6 +19,7 @@ from .metrics import (
     annualized_return,
     annualized_sharpe,
     block_bootstrap_mdd,
+    build_same_avg_weight_static_benchmark,
     build_static_equal_weight_benchmark,
     calmar_ratio,
     compute_ex_top_k_stats,
@@ -171,18 +173,32 @@ def run_rt1_pool_bias(
             if str(s) != CASH_SENTINEL_SYMBOL
         }
     )
-    static_bench = build_static_equal_weight_benchmark(
+    eq_bench = build_static_equal_weight_benchmark(
         prices, universe=used_symbols, cost_bps_per_side=policy.static_bench_cost_bps
     )
-    aligned = pd.concat([strat_rets.rename("s"), static_bench.rename("b")], axis=1).dropna()
+    same_avg_bench = build_same_avg_weight_static_benchmark(
+        weights_df, prices, cost_bps_per_side=policy.static_bench_cost_bps
+    )
+    primary_bench = (
+        same_avg_bench
+        if policy.static_bench_mode == "same_avg_weight_monthly_rebalance"
+        else eq_bench
+    )
+    aligned = pd.concat(
+        [strat_rets.rename("s"), primary_bench.rename("b"), eq_bench.rename("eq")],
+        axis=1,
+    ).dropna()
     strat_cagr = annualized_return(aligned["s"]) if not aligned.empty else 0.0
     bench_cagr = annualized_return(aligned["b"]) if not aligned.empty else 0.0
+    eq_cagr = annualized_return(aligned["eq"]) if not aligned.empty else 0.0
     alpha_vs_static = strat_cagr - bench_cagr
     base_sharpe = annualized_sharpe(aligned["s"]) if not aligned.empty else 0.0
 
     metrics["strat_cagr"] = strat_cagr
     metrics["static_bench_cagr"] = bench_cagr
+    metrics["equal_weight_bench_cagr"] = eq_cagr
     metrics["alpha_vs_static_ann"] = alpha_vs_static
+    metrics["alpha_vs_equal_weight_ann"] = strat_cagr - eq_cagr
     metrics["base_sharpe"] = base_sharpe
 
     if _breaches_min(alpha_vs_static, policy.min_alpha_vs_static_ann):
@@ -253,6 +269,8 @@ def run_rt2_listing_audit(
     base_params: Mapping[str, int | float] | None = None,
     run_weights_fn: StrategyWeightsFn | None = None,
     spliced_prices: pd.DataFrame | None = None,
+    proxy_index_prices: pd.DataFrame | None = None,
+    instrument_meta: Mapping[str, dict[str, Any]] | None = None,
 ) -> CheckResult:
     """RT-2: Real listing-date audit & 2015-2020 stealth-cash crisis window proxy backfill."""
     reasons: list[str] = []
@@ -316,7 +334,16 @@ def run_rt2_listing_audit(
 
     fail_closed = bool(bad_listing_syms)
     if max_stealth_ratio > policy.max_unlisted_stealth_cash_ratio:
-        if spliced_prices is None or run_weights_fn is None:
+        eff_spliced = spliced_prices
+        if eff_spliced is None and proxy_index_prices is not None and instrument_meta is not None:
+            eff_spliced, splice_receipt = build_spliced_price_panel(
+                prices,
+                proxy_index_prices,
+                dict(instrument_meta),
+                config=SpliceConfig(),
+            )
+            artifacts["splice_receipt"] = splice_receipt
+        if eff_spliced is None or run_weights_fn is None:
             if policy.require_proxy_splice:
                 reasons.append("STEALTH_CASH_OR_MISSING_PROXY")
                 fail_closed = True
@@ -324,9 +351,9 @@ def run_rt2_listing_audit(
             base_rets = _replay_daily_returns(
                 weights_df, prices, cost_bps_per_side=policy.static_bench_cost_bps
             )
-            spliced_w = run_weights_fn(spliced_prices, instruments, dict(base_params or {}))
+            spliced_w = run_weights_fn(eff_spliced, instruments, dict(base_params or {}))
             spliced_rets = _replay_daily_returns(
-                spliced_w, spliced_prices, cost_bps_per_side=policy.static_bench_cost_bps
+                spliced_w, eff_spliced, cost_bps_per_side=policy.static_bench_cost_bps
             )
             base_mdd = max_drawdown(base_rets)
             spliced_mdd = max_drawdown(spliced_rets)

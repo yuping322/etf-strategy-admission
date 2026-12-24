@@ -592,3 +592,70 @@ def test_c12_adversarial_nan_inf_never_passes_or_breaks_strict_json(
     )
     assert not v_b.passed
     json.dumps(v_b.to_passport_block(), allow_nan=False)
+
+
+@pytest.mark.canary
+def test_c13_utc_tz_aware_timestamps_align_without_crash(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-13: UTC tz-aware timestamps must align via Asia/Shanghai with zero crash."""
+    prices, instruments, baselines, market = market_fixture
+    w_df = _healthy_orthogonal_weights(prices, instruments, {"lookback": 20}).copy()
+
+    px_utc = prices.copy()
+    px_utc["trade_date"] = (
+        pd.to_datetime(px_utc["trade_date"]).dt.tz_localize("Asia/Shanghai").dt.tz_convert("UTC")
+    )
+    w_utc = w_df.copy()
+    w_utc["date"] = (
+        pd.to_datetime(w_utc["date"]).dt.tz_localize("Asia/Shanghai").dt.tz_convert("UTC")
+    )
+
+    verdict = run_redteam_audit(
+        strategy_id="canary_c13_utc_tz",
+        weights_df=w_utc,
+        prices=px_utc,
+        instruments=instruments,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+    )
+    assert verdict.final_status == "PASS", f"UTC tz-aware alignment failed: {verdict.reasons}"
+
+
+@pytest.mark.canary
+def test_c14_duplicate_rows_fail_closed_in_invariants(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-14: Duplicate (date, symbol) or (trade_date, security_code) must FAIL_CLOSED cleanly."""
+    prices, instruments, baselines, market = market_fixture
+    w_df = _healthy_orthogonal_weights(prices, instruments, {"lookback": 20}).copy()
+
+    dup_w = pd.concat([w_df, w_df.iloc[[0]]], ignore_index=True)
+    v_w = run_redteam_audit(
+        strategy_id="canary_c14_dup_weights",
+        weights_df=dup_w,
+        prices=prices,
+        instruments=instruments,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+    )
+    assert v_w.final_status == "FAIL_CLOSED"
+    assert "DUPLICATE_WEIGHT_ROWS" in v_w.reasons
+
+    dup_px = pd.concat([prices, prices.iloc[[0]]], ignore_index=True)
+    v_px = run_redteam_audit(
+        strategy_id="canary_c14_dup_prices",
+        weights_df=w_df,
+        prices=dup_px,
+        instruments=instruments,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+    )
+    assert v_px.final_status == "FAIL_CLOSED"
+    assert "DUPLICATE_PRICE_ROWS" in v_px.reasons

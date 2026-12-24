@@ -217,7 +217,9 @@ def run_admission_check(
             )
             px_mkt = prices[prices["security_code"].astype(str) == "510300.SH"].copy()
             if not px_mkt.empty:
-                px_mkt["trade_date"] = pd.to_datetime(px_mkt["trade_date"]).dt.normalize()
+                from .redteam.metrics import normalize_shanghai_dates
+
+                px_mkt["trade_date"] = normalize_shanghai_dates(px_mkt["trade_date"]).to_numpy()
                 mkt_series = (
                     px_mkt.sort_values("trade_date")
                     .drop_duplicates(subset=["trade_date"], keep="last")

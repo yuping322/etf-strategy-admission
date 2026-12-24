@@ -10,8 +10,15 @@ import numpy.typing as npt
 import pandas as pd
 
 from ...core.metrics import TRADING_DAYS_PER_YEAR
+from ...core.time import SHANGHAI_TZ, normalize_shanghai_utc
 from ..hashing import CASH_SENTINEL_SYMBOL, normalize_weights_frame
 from .models import CrisisWindow, TradeRecord
+
+
+def normalize_shanghai_dates(values: pd.Series | pd.Index) -> pd.Series:
+    """Normalize dates (including UTC tz-aware timestamps) to tz-naive Asia/Shanghai midnight."""
+    utc = normalize_shanghai_utc(pd.Series(values), errors="coerce")
+    return utc.dt.tz_convert(SHANGHAI_TZ).dt.tz_localize(None).dt.normalize()
 
 
 def _has_nonfinite(rets: pd.Series) -> bool:
@@ -117,7 +124,7 @@ def build_static_equal_weight_benchmark(
 ) -> pd.Series:
     """Zero-code monthly equal-weight rebalance benchmark on available universe."""
     px = prices.copy()
-    px["trade_date"] = pd.to_datetime(px["trade_date"]).dt.normalize()
+    px["trade_date"] = normalize_shanghai_dates(px["trade_date"]).to_numpy()
     if universe is not None:
         uni_set = {str(s) for s in universe if str(s) != CASH_SENTINEL_SYMBOL}
         px = px[px["security_code"].isin(uni_set)]
@@ -189,7 +196,7 @@ def build_same_avg_weight_static_benchmark(
         return pd.Series(dtype=np.float64)
 
     px = prices.copy()
-    px["trade_date"] = pd.to_datetime(px["trade_date"]).dt.normalize()
+    px["trade_date"] = normalize_shanghai_dates(px["trade_date"]).to_numpy()
     close_mat = (
         px.pivot(index="trade_date", columns="security_code", values="close")
         .sort_index()
@@ -198,7 +205,7 @@ def build_same_avg_weight_static_benchmark(
     ret_mat = close_mat.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan)
 
     w_df = norm_w.copy()
-    w_df["date"] = pd.to_datetime(w_df["date"]).dt.normalize()
+    w_df["date"] = normalize_shanghai_dates(w_df["date"]).to_numpy()
     first_active = w_df["date"].min()
     active_idx = close_mat.index[close_mat.index >= first_active]
     if active_idx.empty:
@@ -279,7 +286,7 @@ def extract_roundtrip_trades(
         return [], pd.DataFrame()
 
     px = prices.copy()
-    px["trade_date"] = pd.to_datetime(px["trade_date"]).dt.normalize()
+    px["trade_date"] = normalize_shanghai_dates(px["trade_date"]).to_numpy()
     close_mat = (
         px.pivot(index="trade_date", columns="security_code", values="close")
         .sort_index()
@@ -289,7 +296,7 @@ def extract_roundtrip_trades(
     ret_mat = close_mat.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
     w_df = norm_w.copy()
-    w_df["date"] = pd.to_datetime(w_df["date"]).dt.normalize()
+    w_df["date"] = normalize_shanghai_dates(w_df["date"]).to_numpy()
     w_piv = (
         w_df.pivot(index="date", columns="symbol", values="target_weight")
         .sort_index()
@@ -376,6 +383,8 @@ def compute_ex_top_k_stats(
                 sub = contrib_df.loc[mask, tr.symbol].reindex(adjusted.index).fillna(0.0)
                 adjusted = adjusted - sub
 
+    if _has_nonfinite(adjusted):
+        return {"ex_top_k_ann_return": float("nan"), "ex_top_k_tstat": float("nan")}
     clean = _clean_returns(adjusted)
     n = len(clean)
     if n < 5:
@@ -398,6 +407,8 @@ def crisis_correlation(
     ).dropna()
     if len(aligned) < 10:
         return 0.0
+    if _has_nonfinite(aligned["p"]) or _has_nonfinite(aligned["m"]):
+        return float("nan")
 
     mask = pd.Series(False, index=aligned.index)
     for win in crisis_windows:
@@ -437,7 +448,7 @@ def build_core_baseline_returns(
     if prices.empty:
         return {}
     px = prices.copy()
-    px["trade_date"] = pd.to_datetime(px["trade_date"]).dt.normalize()
+    px["trade_date"] = normalize_shanghai_dates(px["trade_date"]).to_numpy()
     close_mat = (
         px.pivot(index="trade_date", columns="security_code", values="close")
         .sort_index()

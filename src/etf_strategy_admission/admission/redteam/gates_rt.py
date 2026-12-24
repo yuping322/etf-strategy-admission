@@ -26,6 +26,7 @@ from .metrics import (
     crisis_correlation,
     extract_roundtrip_trades,
     max_drawdown,
+    normalize_shanghai_dates,
 )
 from .models import CheckResult, GateStatus, ParamSpec, RedTeamPolicy
 
@@ -113,17 +114,37 @@ def validate_weights_invariants(
     if min_w < policy.min_weight:
         reasons.append("NEGATIVE_WEIGHT_DETECTED")
 
-    w["date"] = pd.to_datetime(w["date"]).dt.normalize()
+    w["date"] = normalize_shanghai_dates(w["date"]).to_numpy()
+    if w["date"].isna().any():
+        reasons.append("INVALID_WEIGHT_DATE")
+    elif w.duplicated(subset=["date", "symbol"]).any():
+        reasons.append("DUPLICATE_WEIGHT_ROWS")
+
     daily_sum = w.groupby("date")["weight"].sum()
     max_sum = float(daily_sum.max()) if not daily_sum.empty else 0.0
     if max_sum > policy.max_weight_sum:
         reasons.append("WEIGHT_SUM_EXCEEDED")
 
-    # Warmup check: non-cash active allocation before min_warmup_trading_days
+    # Validate price dates and duplicates fail-closed before downstream pivots
     warmup_breaches = 0
+    if not prices.empty:
+        px_norm_dates = normalize_shanghai_dates(prices["trade_date"])
+        if px_norm_dates.isna().any():
+            reasons.append("INVALID_PRICE_DATE")
+        else:
+            px_key = pd.DataFrame(
+                {
+                    "trade_date": px_norm_dates.to_numpy(),
+                    "security_code": prices["security_code"].to_numpy(),
+                }
+            )
+            if px_key.duplicated(subset=["trade_date", "security_code"]).any():
+                reasons.append("DUPLICATE_PRICE_ROWS")
+
+    # Warmup check: non-cash active allocation before min_warmup_trading_days
     if not prices.empty and policy.min_warmup_trading_days > 0:
         px_dates = pd.Series(
-            sorted(pd.to_datetime(prices["trade_date"]).dt.normalize().dropna().unique())
+            sorted(normalize_shanghai_dates(prices["trade_date"]).dropna().unique())
         )
         if len(px_dates) > policy.min_warmup_trading_days:
             warmup_cutoff = px_dates.iloc[policy.min_warmup_trading_days - 1]
@@ -551,7 +572,7 @@ def _apply_macro_shock_to_prices(
 ) -> pd.DataFrame:
     """Apply deterministic annual drift shock to close/open prices of shocked macro buckets."""
     shocked = prices.copy()
-    shocked["trade_date"] = pd.to_datetime(shocked["trade_date"]).dt.normalize()
+    shocked["trade_date"] = normalize_shanghai_dates(shocked["trade_date"]).to_numpy()
     shocked = shocked.sort_values(["security_code", "trade_date"], kind="mergesort")
 
     for sym, grp_idx in shocked.groupby("security_code").groups.items():

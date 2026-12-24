@@ -298,3 +298,15 @@ def test_no_unqualified_pct_change_in_src() -> None:
                             f"{rel}:{node.lineno}: pct_change() missing fill_method=None"
                         )
     assert not violations, "Unqualified pct_change() calls found:\n" + "\n".join(violations)
+
+
+def test_no_raw_to_datetime_normalize_in_redteam() -> None:
+    """AST/source guard: redteam must use normalize_shanghai_dates, never raw dt.normalize."""
+    redteam_dir = PACKAGE_ROOT / "admission" / "redteam"
+    violations: list[str] = []
+    for py_file in sorted(p for p in redteam_dir.rglob("*.py") if "__pycache__" not in p.parts):
+        for lineno, line in enumerate(py_file.read_text(encoding="utf-8").splitlines(), 1):
+            if "to_datetime(" in line and ".dt.normalize()" in line:
+                rel = py_file.relative_to(PACKAGE_ROOT).as_posix()
+                violations.append(f"{rel}:{lineno}: use normalize_shanghai_dates instead")
+    assert not violations, "Raw to_datetime().dt.normalize() in redteam:\n" + "\n".join(violations)

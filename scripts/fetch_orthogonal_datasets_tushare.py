@@ -159,7 +159,7 @@ def fetch_etf_share_flow(
         df = df.drop_duplicates(subset=["trade_date"], keep="last")
         df["security_code"] = str(code)
         df["net_share_change"] = df["fd_share"].diff()
-        df["net_share_chg_pct"] = df["fd_share"].pct_change()
+        df["net_share_chg_pct"] = df["fd_share"].pct_change(fill_method=None)
         df["known_at"] = pd.to_datetime(
             df["trade_date"].dt.strftime("%Y-%m-%d") + " 19:00:00+08:00"
         )

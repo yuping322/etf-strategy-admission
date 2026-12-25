@@ -238,7 +238,7 @@ def evaluate_combo_states(
         arr = nav.to_numpy(dtype=float)
         rets = arr[1:] / arr[:-1] - 1.0 if n > 1 else np.array([], dtype=float)
         if n > 1:
-            returns_map[combo_id] = nav.pct_change().dropna()
+            returns_map[combo_id] = nav.pct_change(fill_method=None).dropna()
         tot_ret = float(arr[-1] / arr[0] - 1.0) if arr[0] > 0 else 0.0
         peak = np.maximum.accumulate(arr)
         mdd = float(np.min(arr / peak - 1.0)) if n > 0 else 0.0

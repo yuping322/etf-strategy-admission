@@ -278,6 +278,8 @@ def test_no_unqualified_pct_change_in_src() -> None:
     scan_dirs = [
         PACKAGE_ROOT,
         repo_root / "strategies_candidates",
+        repo_root / "tools",
+        repo_root / "scripts",
     ]
     violations: list[str] = []
     for base in scan_dirs:
@@ -310,3 +312,54 @@ def test_no_raw_to_datetime_normalize_in_redteam() -> None:
                 rel = py_file.relative_to(PACKAGE_ROOT).as_posix()
                 violations.append(f"{rel}:{lineno}: use normalize_shanghai_dates instead")
     assert not violations, "Raw to_datetime().dt.normalize() in redteam:\n" + "\n".join(violations)
+
+
+def test_framework_ast_invariants_across_src_tools_scripts() -> None:
+    """Permanent AST guard: zero mutable defaults, bare except, unseeded RNG, or unsafe exec."""
+    repo_root = PACKAGE_ROOT.parents[1]
+    scan_dirs = [PACKAGE_ROOT, repo_root / "tools", repo_root / "scripts"]
+    violations: list[str] = []
+
+    for base in scan_dirs:
+        if not base.is_dir():
+            continue
+        for py_file in sorted(p for p in base.rglob("*.py") if "__pycache__" not in p.parts):
+            rel = py_file.relative_to(repo_root).as_posix()
+            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    defaults = [
+                        *node.args.defaults,
+                        *(d for d in node.args.kw_defaults if d is not None),
+                    ]
+                    for d in defaults:
+                        if isinstance(d, (ast.List, ast.Dict, ast.Set)):
+                            violations.append(
+                                f"{rel}:{node.lineno}: mutable default arg in {node.name}()"
+                            )
+                elif isinstance(node, ast.ExceptHandler) and node.type is None:
+                    violations.append(f"{rel}:{node.lineno}: bare except:")
+                elif isinstance(node, ast.Assert) and base == PACKAGE_ROOT:
+                    violations.append(f"{rel}:{node.lineno}: runtime assert in src/")
+                elif isinstance(node, ast.Call):
+                    if (
+                        isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "default_rng"
+                        and not node.args
+                        and not node.keywords
+                    ):
+                        violations.append(f"{rel}:{node.lineno}: unseeded default_rng()")
+                    fn = ast.unparse(node.func)
+                    if fn in ("eval", "exec", "pickle.loads", "pickle.load"):
+                        violations.append(f"{rel}:{node.lineno}: forbidden {fn}()")
+                    if fn == "yaml.load" and not any(kw.arg == "Loader" for kw in node.keywords):
+                        violations.append(f"{rel}:{node.lineno}: unsafe yaml.load() without Loader")
+                    if any(
+                        kw.arg == "shell"
+                        and isinstance(kw.value, ast.Constant)
+                        and kw.value.value is True
+                        for kw in node.keywords
+                    ):
+                        violations.append(f"{rel}:{node.lineno}: forbidden shell=True")
+
+    assert not violations, "Framework AST invariant violations:\n" + "\n".join(violations)

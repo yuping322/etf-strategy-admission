@@ -1,0 +1,93 @@
+{
+  "attribution_by_code": {
+    "159928.SZ": {
+      "etf_lowvol_max_quality/v1": 0.0375
+    },
+    "159985.SZ": {
+      "etf_global_offensive_trend/v1": 0.0675,
+      "etf_zero_eq_defensive_parity/v1": 0.02913655824691144
+    },
+    "510880.SH": {
+      "etf_cta_donchian/v1": 0.026873963171335325,
+      "etf_lowvol_max_quality/v1": 0.0375
+    },
+    "511010.SH": {
+      "etf_cta_donchian/v1": 0.06250000000000001,
+      "etf_global_offensive_trend/v1": 0.0825,
+      "etf_lowvol_max_quality/v1": 0.0525,
+      "etf_zero_eq_defensive_parity/v1": 0.2104317208765443
+    },
+    "511260.SH": {
+      "etf_cta_donchian/v1": 0.06250000000000001,
+      "etf_zero_eq_defensive_parity/v1": 0.2104317208765443
+    },
+    "511880.SH": {
+      "etf_cta_donchian/v1": 0.037500000000000006
+    },
+    "513100.SH": {
+      "etf_cta_donchian/v1": 0.018102883355176933
+    },
+    "518880.SH": {
+      "etf_lowvol_max_quality/v1": 0.0225
+    }
+  },
+  "blocks": [],
+  "breaches": [],
+  "cash_weight": 0.042523153473487674,
+  "policy_sha256": "e31928afcdb8ba9291064bb148bd6f27c3d57c8634d10d908a8a6665bc27e4b5",
+  "portfolio_id": "combo_m_core_steady_4_v1",
+  "post_cap_attribution_by_code": {
+    "159928.SZ": {
+      "etf_lowvol_max_quality/v1": 0.0375
+    },
+    "159985.SZ": {
+      "etf_global_offensive_trend/v1": 0.0675,
+      "etf_zero_eq_defensive_parity/v1": 0.02913655824691144
+    },
+    "510880.SH": {
+      "etf_cta_donchian/v1": 0.026873963171335325,
+      "etf_lowvol_max_quality/v1": 0.0375
+    },
+    "511010.SH": {
+      "etf_cta_donchian/v1": 0.06250000000000001,
+      "etf_global_offensive_trend/v1": 0.0825,
+      "etf_lowvol_max_quality/v1": 0.0525,
+      "etf_zero_eq_defensive_parity/v1": 0.2104317208765443
+    },
+    "511260.SH": {
+      "etf_cta_donchian/v1": 0.06250000000000001,
+      "etf_zero_eq_defensive_parity/v1": 0.2104317208765443
+    },
+    "511880.SH": {
+      "etf_cta_donchian/v1": 0.037500000000000006
+    },
+    "513100.SH": {
+      "etf_cta_donchian/v1": 0.018102883355176933
+    },
+    "518880.SH": {
+      "etf_lowvol_max_quality/v1": 0.0225
+    }
+  },
+  "raw_weights": {
+    "159928.SZ": 0.0375,
+    "159985.SZ": 0.09663655824691145,
+    "510880.SH": 0.06437396317133533,
+    "511010.SH": 0.40793172087654433,
+    "511260.SH": 0.2729317208765443,
+    "511880.SH": 0.037500000000000006,
+    "513100.SH": 0.018102883355176933,
+    "518880.SH": 0.0225
+  },
+  "status": "READY",
+  "target_weights": {
+    "159928.SZ": 0.0375,
+    "159985.SZ": 0.09663655824691145,
+    "510880.SH": 0.06437396317133533,
+    "511010.SH": 0.40793172087654433,
+    "511260.SH": 0.2729317208765443,
+    "511880.SH": 0.037500000000000006,
+    "513100.SH": 0.018102883355176933,
+    "518880.SH": 0.0225
+  },
+  "trade_date": "2026-12-23"
+}

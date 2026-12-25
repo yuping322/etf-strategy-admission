@@ -1,0 +1,16 @@
+{
+  "accounting_status": "PASS",
+  "cash_sha256": "d3ff0fa55a3e6d70c3fa115547c4a751982e9a39c903ab2f5c4f685fbc726651",
+  "corporate_actions": [],
+  "created_at": "2026-12-25T07:15:45.775833+00:00",
+  "daily_pnl_sha256": "e173ff667d5e05b2070be5025a69ef36d0a72678bb089c3f50a7e5a436a4620e",
+  "execution_sha256": "103a684f689f5ec093040b6a40aeaa2ea9b49644a82354bd7986a53883d823da",
+  "holdings_sha256": "10eaef3dfb2a2aa9477345667311eba4bb1c5bc95343ca7409be7d5bfb9afa17",
+  "operational_timeliness": "ON_TIME",
+  "plan_manifest_sha256": "c2b0e47fb236b0fdd0e619f24abe9dbae1b7dbf3e3886d24d76b2cf9487cfd17",
+  "schema_version": "paper_session/4.0",
+  "session_id": "combo_k_g55_exfi20_gates25_v1_portfolio_v1_2026-12-23",
+  "settlement_date": "2026-12-24",
+  "settlement_status": "T1_SETTLED",
+  "split_ratios": {}
+}

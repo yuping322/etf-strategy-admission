@@ -47,12 +47,13 @@ def test_f01_2027_calendar_includes_trading_days_and_skips_official_holidays() -
     assert pd.Timestamp("2027-01-04") in set(jan_2027)
     assert next_session(pd.Timestamp("2026-12-31")) == pd.Timestamp("2027-01-04")
 
-    # Spring Festival 2027-02-05 .. 2027-02-11 excluded
-    feb_2027 = set(sessions("2027-02-01", "2027-02-15"))
+    # Official SSE Spring Festival: 2027-02-05..2027-02-13 closed; resumes 2027-02-15 (Mon)
+    feb_2027 = set(sessions("2027-02-01", "2027-02-16"))
     assert pd.Timestamp("2027-02-04") in feb_2027
     assert pd.Timestamp("2027-02-05") not in feb_2027
     assert pd.Timestamp("2027-02-11") not in feb_2027
-    assert pd.Timestamp("2027-02-12") in feb_2027
+    assert pd.Timestamp("2027-02-12") not in feb_2027
+    assert pd.Timestamp("2027-02-15") in feb_2027
 
 
 def test_f01_beyond_2027_fails_closed_with_calendar_coverage_error() -> None:

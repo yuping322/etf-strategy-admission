@@ -54,6 +54,7 @@ jobs:
           # Fetch only workflow code, never the full history of all paper branches.
           git -C app fetch --no-tags --depth=1 origin "$GITHUB_SHA"
           git -C app show "$GITHUB_SHA:tools/verify_paper_day.py" > "$RUNNER_TEMP/verify_paper_day.py"
+          git -C app show "$GITHUB_SHA:config/xshg_calendar_overrides.yaml" > "$RUNNER_TEMP/xshg_calendar_overrides.yaml"
 
       - name: Prepare isolated state branch (${{ env.STATE_BRANCH }})
         shell: bash
@@ -85,14 +86,14 @@ jobs:
 
       - name: Install frozen dependencies
         working-directory: app
-        run: uv sync --frozen --no-dev
+        run: uv sync --frozen --no-dev --python 3.12
 
       - name: Check for an already published paper day
         id: receipts
         env:
           INPUT_TARGET_DATE: ${{ inputs.target_date || 'latest_closed' }}
         run: |
-          export ETF_XSHG_CALENDAR_OVERRIDES="$PWD/app/config/xshg_calendar_overrides.yaml"
+          export ETF_XSHG_CALENDAR_OVERRIDES="$RUNNER_TEMP/xshg_calendar_overrides.yaml"
           app/.venv/bin/python "$RUNNER_TEMP/verify_paper_day.py" prepare "$INPUT_TARGET_DATE" "app/$CONFIG_REL" paper_state
 
       - name: Run combo-m-core-steady-4 daily paper pipeline
@@ -105,6 +106,7 @@ jobs:
           ETF_ADMISSION_DINGTALK_SECRET: ${{ secrets.ETF_ADMISSION_DINGTALK_SECRET }}
           ETF_ADMISSION_TELEGRAM_CHAT_ID: ${{ secrets.ETF_ADMISSION_TELEGRAM_CHAT_ID }}
           ETF_ADMISSION_TENCENT_ENDPOINT: ${{ vars.ETF_ADMISSION_TENCENT_ENDPOINT || 'https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get' }}
+          ETF_XSHG_CALENDAR_OVERRIDES: ${{ runner.temp }}/xshg_calendar_overrides.yaml
           ETF_ADMISSION_NAV_UNIVERSE: global_offensive_4etf_pool
           INPUT_TARGET_DATE: ${{ inputs.target_date || 'latest_closed' }}
           INPUT_CODE_REF: ${{ inputs.code_ref || env.CODE_VERSION_TAG }}

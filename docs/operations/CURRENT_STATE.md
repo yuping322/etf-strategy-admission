@@ -1,5 +1,11 @@
 # 当前状态
 
+## 2026-12-25 · R12：跨版本收据修复、2027 正式日历核准与全量工作流加固
+
+- **修复旧 tag 跨版本收据校验兼容**（[`6419d4a`](https://github.com/yuping322/etf-strategy-admission/commit/6419d4a)）：`tools/verify_paper_day.py` 移除对 `etf_strategy_admission.core.io` 的导入并内联带 `parse_constant=` 的 `_load_strict_json`（补齐 AST 导入边界与非标准 JSON 拒绝回归测试）；按序补齐 `COMBO A–P` 的 `2026-12-23 / 12-24` 并完成 `COMBO Q / R` 首跑，`ETF paper daily audit`（`#51746689365`）18/18 `PASS`。
+- **2027 上交所正式休市日历核准与跨版本透传**：`config/xshg_calendar_overrides.yaml` 按上交所 2026-12-23 正式公告补齐 `2027-02-12`（周五）并标为 `SSE_2027_HOLIDAY_SCHEDULE_OFFICIAL`；全部 18 个 `paper-combo-*.yml` 工作流均从 `$GITHUB_SHA` 提取该日历至 `$RUNNER_TEMP` 并透传 `ETF_XSHG_CALENDAR_OVERRIDES`，无需改动历史 tag。
+- **锁定 Python 3.12 与巡检失败告警**：其余 16 个工作流统一补齐 `uv sync --frozen --no-dev --python 3.12`；`paper-health.yml` 补齐 `if: failure()` Webhook 通知步骤（复用 `tools/notify_webhook.py`，未配置 Secrets 时静默）。
+
 ## 2026-12-25 · R11：Patch 33 加固与 `COMBO Q / R` 定时模拟盘工作流上线
 
 - **Patch 33 框架加固**（`b426945`）：合入 `33_framework_hardening_on_5b5dbb3.patch` 并完成 `W-04` 补强——`replay_strategy_weights` 增加 `rebalance.type` 回退；`redteam/models.py` 校验 `static_bench_mode` 枚举；`portfolio/enhancements.py`、`portfolio/aggregator.py` 与 `runtime/paper/portfolio_layer.py` 加固 `NaN`/`Inf`/`bool`/非法字符串 Fail-Safe（含 `meta_lookback` 统一走 `_safe_lb`）；`tools/{audit_paper,verify_paper_day}.py` 显式指定 `encoding="utf-8"` 并新增 `test_no_implicit_encoding_in_text_io` AST 守卫；修复 `test_architecture_layer_boundaries.py` 2 处超长行与 `test_redteam_audit.py` 路径稳定性。

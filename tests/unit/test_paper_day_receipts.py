@@ -75,12 +75,15 @@ def test_skip_only_verified_paper_day(tmp_path: Path) -> None:
 
 def test_morning_audit_is_read_only() -> None:
     path = Path(__file__).resolve().parents[2] / ".github/workflows/paper-health.yml"
-    wf = yaml.safe_load(path.read_text())
+    wf = yaml.safe_load(path.read_text(encoding="utf-8"))
     triggers = wf.get("on") or wf[True]
     assert triggers["schedule"] == [{"cron": "17 1 * * 2-6"}]
     assert wf["permissions"] == {"contents": "read"}
     assert "workflow_dispatch" in triggers
-    assert "tools/audit_paper.py" in wf["jobs"]["audit"]["steps"][-1]["run"]
+    steps = wf["jobs"]["audit"]["steps"]
+    assert any("tools/audit_paper.py" in str(s.get("run", "")) for s in steps)
+    assert steps[-1].get("if") == "failure()"
+    assert "tools/notify_webhook.py" in str(steps[-1].get("run", ""))
 
 
 def test_paper_actions_use_immutable_revisions() -> None:
@@ -124,3 +127,39 @@ def test_verify_paper_day_strict_json_rejects_nonstandard_constants(tmp_path: Pa
         bad.write_text(f'{{"value": {token}}}', encoding="utf-8")
         with pytest.raises(ValueError, match="Non-standard JSON constant"):
             _load_strict_json(bad)
+
+
+def test_all_paper_workflows_pin_python_and_use_main_calendar() -> None:
+    wfs = sorted(
+        (Path(__file__).resolve().parents[2] / ".github/workflows").glob("paper-combo-*.yml")
+    )
+    assert len(wfs) >= 18
+    for path in wfs:
+        text = path.read_text(encoding="utf-8")
+        wf = yaml.safe_load(text)
+        assert len(wf["jobs"]) == 1
+        steps = next(iter(wf["jobs"].values()))["steps"]
+
+        extract_step = next(
+            s for s in steps if s.get("name", "").startswith("Verify scheduled release")
+        )
+        extract_run = str(extract_step.get("run", ""))
+        assert (
+            'git -C app show "$GITHUB_SHA:config/xshg_calendar_overrides.yaml" '
+            '> "$RUNNER_TEMP/xshg_calendar_overrides.yaml"'
+        ) in extract_run
+
+        install_step = next(s for s in steps if s.get("name") == "Install frozen dependencies")
+        assert "--python 3.12" in str(install_step.get("run", ""))
+
+        receipts_step = next(s for s in steps if s.get("id") == "receipts")
+        assert (
+            'export ETF_XSHG_CALENDAR_OVERRIDES="$RUNNER_TEMP/xshg_calendar_overrides.yaml"'
+            in str(receipts_step.get("run", ""))
+        )
+
+        paper_step = next(s for s in steps if s.get("id") == "paper")
+        assert (
+            paper_step["env"].get("ETF_XSHG_CALENDAR_OVERRIDES")
+            == "${{ runner.temp }}/xshg_calendar_overrides.yaml"
+        )

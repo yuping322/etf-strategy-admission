@@ -23,4 +23,22 @@ jobs:
       - name: Check pinned releases and published receipts
         env:
           TARGET_DATE: ${{ inputs.target_date }}
+          ETF_XSHG_CALENDAR_OVERRIDES: config/xshg_calendar_overrides.yaml
         run: .venv/bin/python tools/audit_paper.py
+      - name: Notify webhook on audit failure
+        if: failure()
+        shell: bash
+        env:
+          ETF_ADMISSION_WEBHOOK_URL: ${{ secrets.ETF_ADMISSION_WEBHOOK_URL }}
+          ETF_ADMISSION_WEBHOOK_TYPE: ${{ secrets.ETF_ADMISSION_WEBHOOK_TYPE }}
+          ETF_ADMISSION_DINGTALK_WEBHOOK: ${{ secrets.ETF_ADMISSION_DINGTALK_WEBHOOK }}
+          ETF_ADMISSION_DINGTALK_SECRET: ${{ secrets.ETF_ADMISSION_DINGTALK_SECRET }}
+          ETF_ADMISSION_TELEGRAM_CHAT_ID: ${{ secrets.ETF_ADMISSION_TELEGRAM_CHAT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ETF_ADMISSION_WEBHOOK_URL:-${ETF_ADMISSION_DINGTALK_WEBHOOK:-}}" ] && [ -f tools/notify_webhook.py ]; then
+            python3 tools/notify_webhook.py --best-effort \
+              --level error \
+              --title "[ETF Paper Daily Audit FAILED] Run #${{ github.run_number }}" \
+              --message "ETF paper daily audit failed (target_date=\`${{ inputs.target_date || 'auto' }}\`, run=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})."
+          fi

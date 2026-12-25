@@ -1,8 +1,8 @@
 schema_version: etf_data_bundle_manifest/1.0
-bundle_id: etf_daily_tencent_2026-12-23
-created_at: '2026-12-25T07:06:27.722320+00:00'
+bundle_id: etf_daily_tencent_2026-12-24
+created_at: '2026-12-25T07:16:43.556619+00:00'
 source_provider: tencent_fqkline+eastmoney_nav
-source_version: 2026-12-23/raw_with_adj_factor+csi300_close_vs_sma200_v1+eastmoney_fund_etf_fund_info_em_v2+tracking-index-v1+index-csi300-ohlc-v1
+source_version: 2026-12-24/raw_with_adj_factor+csi300_close_vs_sma200_v1+eastmoney_fund_etf_fund_info_em_v2+tracking-index-v1+index-csi300-ohlc-v1
 tables:
 - logical_name: instrument_master
   relative_path: instrument_master.parquet
@@ -30,7 +30,7 @@ tables:
   date_max: null
 - logical_name: etf_market_daily
   relative_path: etf_market_daily.parquet
-  row_count: 25399
+  row_count: 25449
   columns:
   - trade_date
   - security_code
@@ -39,37 +39,37 @@ tables:
   - amount
   - adj_factor
   - known_at
-  file_sha256: e57e593606ee636ab7626d502cda4cafd50167c3c746f87f572e1cc86aa7419e
-  frame_sha256: d8ef66a46c392fd162b2f4d10235cd5f5b6d2f78fbc2f217da53457bc84a09f1
+  file_sha256: b43a53fcda895c719d7c96c67986d83f641e67b3d651c028cd010cae409f77e0
+  frame_sha256: 46efc0d89e5357eee256f3c96304a35662ad0fe95e3f1996574d9a20920cb2e8
   date_min: '2024-11-21 00:00:00'
-  date_max: '2026-12-23 00:00:00'
+  date_max: '2026-12-24 00:00:00'
 - logical_name: nav_iopv
   relative_path: nav_iopv.parquet
-  row_count: 900
+  row_count: 944
   columns:
   - trade_date
   - security_code
   - nav
   - iopv
   - nav_source
-  file_sha256: c2696ab6ce9039a03e44239e1d188e30252d9cc7cc4cb935bbea8d3ef6ae382d
-  frame_sha256: 03aa872cd4d8686d2e344abe77f2fed45598218f968783545346c50cc8e91146
+  file_sha256: 51153bc6dc1ae0d97588b8294e2d0971ef8ad9de74edec60bf083bba3de425ca
+  frame_sha256: 37597a5d7bf4fdb9933c9236dbfc9fe90efa7651c68f325e52af4b9b4e2d43ee
   date_min: '2026-11-30 00:00:00'
-  date_max: '2026-12-23 00:00:00'
+  date_max: '2026-12-24 00:00:00'
 - logical_name: benchmark_returns
   relative_path: benchmark_returns.parquet
-  row_count: 508
+  row_count: 509
   columns:
   - trade_date
   - benchmark_id
   - benchmark_return
-  file_sha256: 9977f761ad376c4eb1327d37d47b388649cde49619f93ba54183c13ff8470ed6
-  frame_sha256: 03679d86dce3001bde400142dd576836e93827ba4a4d603742b83bed55ac072a
+  file_sha256: 8b41b5938e0ff33964db35cc983c5ed0756faeb2aad54cdea59f6a489240b945
+  frame_sha256: 96affbbf5877f21674a056145cb739a07bfb8d404e23478ce49c87b5008aecce
   date_min: '2024-11-21 00:00:00'
-  date_max: '2026-12-23 00:00:00'
+  date_max: '2026-12-24 00:00:00'
 - logical_name: tracking_benchmark_returns
   relative_path: tracking_benchmark_returns.parquet
-  row_count: 6604
+  row_count: 6617
   columns:
   - trade_date
   - security_code
@@ -77,33 +77,33 @@ tables:
   - benchmark_return
   - benchmark_source
   - tracking_index_id
-  file_sha256: a31cdfa5120ac0c72aeb7d4b361410753c7c2beb874dc8e4f822161d7e1e4516
-  frame_sha256: 10c92a2179d2dfc768439314ecc62c5ae84f3225fa4f8dd4e08397c0a6a0d411
+  file_sha256: 11d9799c67f8d7c90f16d98e0ebe0a70ff28408586127b05791e293585e04601
+  frame_sha256: c9664d1353e176f10bcba7c5ac97cf947f3657dd69e9f5ef851ab9a884e97d85
   date_min: '2024-11-21 00:00:00'
-  date_max: '2026-12-23 00:00:00'
+  date_max: '2026-12-24 00:00:00'
 - logical_name: index_market_daily
   relative_path: index_market_daily.parquet
-  row_count: 1016
+  row_count: 1018
   columns:
   - trade_date
   - high
   - low
   - close
   - security_code
-  file_sha256: e5024659395a22ccf81f0aeb3c7570ac104d25f72047003cf2411cd65e026f49
-  frame_sha256: d3cd434f3d9eadc4925899003cc049e8868ff88249d6c8378b430fae69bedb6d
+  file_sha256: 041797a348a6fa692ea9696c719e1c827034375110660e368ad99df8f18a34eb
+  frame_sha256: bed76e41a5d85d4888a83f4c6b26f278fd2d332d7768b2740b43b732e0478aea
   date_min: '2024-11-21 00:00:00'
-  date_max: '2026-12-23 00:00:00'
+  date_max: '2026-12-24 00:00:00'
 - logical_name: regime_daily
   relative_path: regime_daily.parquet
-  row_count: 508
+  row_count: 509
   columns:
   - trade_date
   - regime_id
-  file_sha256: c547a16848b470ed4ecb830c3f0d0baa944bcf2bd91a72cd348977a445a0ad1e
-  frame_sha256: b311f4e0ba1cc40d945638519ed8cf9db4ed7594e7f38515a75f3b4d296a40c2
+  file_sha256: 8f2054d6aa65d10f41939469ffbc92c8c646944ccfc743061a0d0f95acf44e39
+  frame_sha256: c84bbf9c514d36f068709552254125ab02a778502a423318547de342246cddd6
   date_min: '2024-11-21 00:00:00'
-  date_max: '2026-12-23 00:00:00'
+  date_max: '2026-12-24 00:00:00'
 - logical_name: corporate_actions
   relative_path: corporate_actions.parquet
   row_count: 49
@@ -115,8 +115,8 @@ tables:
   - split_ratio
   - source
   - known_at
-  file_sha256: b716bdcd44cefeb60e9c011dfd63d08e408fba0fb811bea39e06fdc958740e0c
-  frame_sha256: 7b563b6e60c3751179ea227db7195b4a2e193d6c3214a78fbe59527fea525e2a
+  file_sha256: e3ae96fa66441be2031f1a55e4621870905a609dab4a535df78ec91185a5aae5
+  frame_sha256: 311fa53432bfc2ae099c9543c5738c19ad1b4a5181a16ac423f7e14f4c0efa96
   date_min: null
   date_max: null
 exporter_release: update_tencent_etf_bundle@20261214
@@ -136,8 +136,8 @@ known_at_policy: operational_capture_preserve_unchanged/v2
 pit_policy: no rows after target session
 dataset_readiness:
   policy_version: core_forward_optional_review_lag/v1
-  target_session: '2026-12-23'
-  captured_at: '2026-12-23T15:05:00+08:00'
+  target_session: '2026-12-24'
+  captured_at: '2026-12-24T15:05:00+08:00'
   datasets:
     etf_market_daily:
       role: core_forward
@@ -198,56 +198,56 @@ dataset_readiness:
       - 563300.SH
       - 588000.SH
       latest_date_by_entity:
-        159901.SZ: '2026-12-23'
-        159915.SZ: '2026-12-23'
-        159920.SZ: '2026-12-23'
-        159928.SZ: '2026-12-23'
-        159930.SZ: '2026-12-23'
-        159941.SZ: '2026-12-23'
-        159949.SZ: '2026-12-23'
-        159980.SZ: '2026-12-23'
-        159981.SZ: '2026-12-23'
-        159985.SZ: '2026-12-23'
-        510050.SH: '2026-12-23'
-        510170.SH: '2026-12-23'
-        510180.SH: '2026-12-23'
-        510230.SH: '2026-12-23'
-        510300.SH: '2026-12-23'
-        510500.SH: '2026-12-23'
-        510880.SH: '2026-12-23'
-        511010.SH: '2026-12-23'
-        511090.SH: '2026-12-23'
-        511220.SH: '2026-12-23'
-        511260.SH: '2026-12-23'
-        511380.SH: '2026-12-23'
-        511520.SH: '2026-12-23'
-        511880.SH: '2026-12-23'
-        512010.SH: '2026-12-23'
-        512100.SH: '2026-12-23'
-        512170.SH: '2026-12-23'
-        512400.SH: '2026-12-23'
-        512480.SH: '2026-12-23'
-        512660.SH: '2026-12-23'
-        512690.SH: '2026-12-23'
-        512800.SH: '2026-12-23'
-        512880.SH: '2026-12-23'
-        512890.SH: '2026-12-23'
-        513000.SH: '2026-12-23'
-        513030.SH: '2026-12-23'
-        513050.SH: '2026-12-23'
-        513060.SH: '2026-12-23'
-        513100.SH: '2026-12-23'
-        513130.SH: '2026-12-23'
-        513180.SH: '2026-12-23'
-        513300.SH: '2026-12-23'
-        513500.SH: '2026-12-23'
-        513520.SH: '2026-12-23'
-        515220.SH: '2026-12-23'
-        516160.SH: '2026-12-23'
-        518800.SH: '2026-12-23'
-        518880.SH: '2026-12-23'
-        563300.SH: '2026-12-23'
-        588000.SH: '2026-12-23'
+        159901.SZ: '2026-12-24'
+        159915.SZ: '2026-12-24'
+        159920.SZ: '2026-12-24'
+        159928.SZ: '2026-12-24'
+        159930.SZ: '2026-12-24'
+        159941.SZ: '2026-12-24'
+        159949.SZ: '2026-12-24'
+        159980.SZ: '2026-12-24'
+        159981.SZ: '2026-12-24'
+        159985.SZ: '2026-12-24'
+        510050.SH: '2026-12-24'
+        510170.SH: '2026-12-24'
+        510180.SH: '2026-12-24'
+        510230.SH: '2026-12-24'
+        510300.SH: '2026-12-24'
+        510500.SH: '2026-12-24'
+        510880.SH: '2026-12-24'
+        511010.SH: '2026-12-24'
+        511090.SH: '2026-12-24'
+        511220.SH: '2026-12-24'
+        511260.SH: '2026-12-24'
+        511380.SH: '2026-12-24'
+        511520.SH: '2026-12-24'
+        511880.SH: '2026-12-24'
+        512010.SH: '2026-12-24'
+        512100.SH: '2026-12-24'
+        512170.SH: '2026-12-24'
+        512400.SH: '2026-12-24'
+        512480.SH: '2026-12-24'
+        512660.SH: '2026-12-24'
+        512690.SH: '2026-12-24'
+        512800.SH: '2026-12-24'
+        512880.SH: '2026-12-24'
+        512890.SH: '2026-12-24'
+        513000.SH: '2026-12-24'
+        513030.SH: '2026-12-24'
+        513050.SH: '2026-12-24'
+        513060.SH: '2026-12-24'
+        513100.SH: '2026-12-24'
+        513130.SH: '2026-12-24'
+        513180.SH: '2026-12-24'
+        513300.SH: '2026-12-24'
+        513500.SH: '2026-12-24'
+        513520.SH: '2026-12-24'
+        515220.SH: '2026-12-24'
+        516160.SH: '2026-12-24'
+        518800.SH: '2026-12-24'
+        518880.SH: '2026-12-24'
+        563300.SH: '2026-12-24'
+        588000.SH: '2026-12-24'
       missing_entities: []
       fetch_errors: {}
       status: READY
@@ -559,59 +559,65 @@ dataset_readiness:
       - 563300.SH
       - 588000.SH
       latest_date_by_entity:
-        159901.SZ: '2026-12-23'
-        159915.SZ: '2026-12-23'
-        159920.SZ: '2026-12-23'
-        159928.SZ: '2026-12-23'
-        159930.SZ: '2026-12-23'
+        159901.SZ: '2026-12-24'
+        159915.SZ: '2026-12-24'
+        159920.SZ: '2026-12-24'
+        159928.SZ: '2026-12-24'
+        159930.SZ: '2026-12-24'
         159941.SZ: '2026-12-23'
-        159949.SZ: '2026-12-23'
-        159980.SZ: '2026-12-23'
-        159981.SZ: '2026-12-23'
-        159985.SZ: '2026-12-23'
-        510050.SH: '2026-12-23'
-        510170.SH: '2026-12-23'
-        510180.SH: '2026-12-23'
-        510230.SH: '2026-12-23'
-        510300.SH: '2026-12-23'
-        510500.SH: '2026-12-23'
-        510880.SH: '2026-12-23'
-        511010.SH: '2026-12-23'
-        511090.SH: '2026-12-23'
-        511220.SH: '2026-12-23'
-        511260.SH: '2026-12-23'
-        511380.SH: '2026-12-23'
-        511520.SH: '2026-12-23'
-        511880.SH: '2026-12-23'
-        512010.SH: '2026-12-23'
-        512100.SH: '2026-12-23'
-        512170.SH: '2026-12-23'
-        512400.SH: '2026-12-23'
-        512480.SH: '2026-12-23'
-        512660.SH: '2026-12-23'
-        512690.SH: '2026-12-23'
-        512800.SH: '2026-12-23'
-        512880.SH: '2026-12-23'
-        512890.SH: '2026-12-23'
-        513000.SH: '2026-12-23'
+        159949.SZ: '2026-12-24'
+        159980.SZ: '2026-12-24'
+        159981.SZ: '2026-12-24'
+        159985.SZ: '2026-12-24'
+        510050.SH: '2026-12-24'
+        510170.SH: '2026-12-24'
+        510180.SH: '2026-12-24'
+        510230.SH: '2026-12-24'
+        510300.SH: '2026-12-24'
+        510500.SH: '2026-12-24'
+        510880.SH: '2026-12-24'
+        511010.SH: '2026-12-24'
+        511090.SH: '2026-12-24'
+        511220.SH: '2026-12-24'
+        511260.SH: '2026-12-24'
+        511380.SH: '2026-12-24'
+        511520.SH: '2026-12-24'
+        511880.SH: '2026-12-24'
+        512010.SH: '2026-12-24'
+        512100.SH: '2026-12-24'
+        512170.SH: '2026-12-24'
+        512400.SH: '2026-12-24'
+        512480.SH: '2026-12-24'
+        512660.SH: '2026-12-24'
+        512690.SH: '2026-12-24'
+        512800.SH: '2026-12-24'
+        512880.SH: '2026-12-24'
+        512890.SH: '2026-12-24'
+        513000.SH: '2026-12-24'
         513030.SH: '2026-12-23'
         513050.SH: '2026-12-23'
-        513060.SH: '2026-12-23'
+        513060.SH: '2026-12-24'
         513100.SH: '2026-12-23'
-        513130.SH: '2026-12-23'
-        513180.SH: '2026-12-23'
+        513130.SH: '2026-12-24'
+        513180.SH: '2026-12-24'
         513300.SH: '2026-12-23'
         513500.SH: '2026-12-23'
-        513520.SH: '2026-12-23'
-        515220.SH: '2026-12-23'
-        516160.SH: '2026-12-23'
-        518800.SH: '2026-12-23'
-        518880.SH: '2026-12-23'
-        563300.SH: '2026-12-23'
-        588000.SH: '2026-12-23'
-      missing_entities: []
+        513520.SH: '2026-12-24'
+        515220.SH: '2026-12-24'
+        516160.SH: '2026-12-24'
+        518800.SH: '2026-12-24'
+        518880.SH: '2026-12-24'
+        563300.SH: '2026-12-24'
+        588000.SH: '2026-12-24'
+      missing_entities:
+      - 159941.SZ
+      - 513030.SH
+      - 513050.SH
+      - 513100.SH
+      - 513300.SH
+      - 513500.SH
       fetch_errors: {}
-      status: READY
+      status: LATE
     tracking_benchmark_returns:
       role: optional_review
       required_for:
@@ -632,19 +638,19 @@ dataset_readiness:
       - 512100.SH
       - 512880.SH
       latest_date_by_entity:
-        159915.SZ: '2026-12-23'
-        159928.SZ: '2026-12-23'
-        159930.SZ: '2026-12-23'
-        159949.SZ: '2026-12-23'
-        510050.SH: '2026-12-23'
-        510180.SH: '2026-12-23'
-        510230.SH: '2026-12-23'
-        510300.SH: '2026-12-23'
-        510500.SH: '2026-12-23'
-        510880.SH: '2026-12-23'
-        512010.SH: '2026-12-23'
-        512100.SH: '2026-12-23'
-        512880.SH: '2026-12-23'
+        159915.SZ: '2026-12-24'
+        159928.SZ: '2026-12-24'
+        159930.SZ: '2026-12-24'
+        159949.SZ: '2026-12-24'
+        510050.SH: '2026-12-24'
+        510180.SH: '2026-12-24'
+        510230.SH: '2026-12-24'
+        510300.SH: '2026-12-24'
+        510500.SH: '2026-12-24'
+        510880.SH: '2026-12-24'
+        512010.SH: '2026-12-24'
+        512100.SH: '2026-12-24'
+        512880.SH: '2026-12-24'
       missing_entities: []
       fetch_errors: {}
       status: READY
@@ -657,8 +663,8 @@ dataset_readiness:
       - 000001.XSHG
       - 000300.XSHG
       latest_date_by_entity:
-        000001.XSHG: '2026-12-23'
-        000300.XSHG: '2026-12-23'
+        000001.XSHG: '2026-12-24'
+        000300.XSHG: '2026-12-24'
       missing_entities: []
       fetch_errors: {}
       status: READY
@@ -670,7 +676,7 @@ dataset_readiness:
       expected_entities:
       - etf_composite_benchmark_v1
       latest_date_by_entity:
-        etf_composite_benchmark_v1: '2026-12-23'
+        etf_composite_benchmark_v1: '2026-12-24'
       missing_entities: []
       fetch_errors: {}
       status: READY
@@ -682,7 +688,7 @@ dataset_readiness:
       expected_entities:
       - market_regime
       latest_date_by_entity:
-        market_regime: '2026-12-23'
+        market_regime: '2026-12-24'
       missing_entities: []
       fetch_errors: {}
       status: READY
@@ -1329,6 +1335,7 @@ dataset_readiness:
   - corporate_action_unexplained_adj_jump:159915.SZ@2026-12-18:ratio=0.999820
   - corporate_action_unexplained_adj_jump:159915.SZ@2026-12-21:ratio=1.000287
   - corporate_action_unexplained_adj_jump:159915.SZ@2026-12-23:ratio=1.000118
+  - corporate_action_unexplained_adj_jump:159915.SZ@2026-12-24:ratio=0.999710
   - corporate_action_unexplained_adj_jump:159920.SZ@2024-11-22:ratio=1.001340
   - corporate_action_unexplained_adj_jump:159920.SZ@2024-11-25:ratio=1.000102
   - corporate_action_unexplained_adj_jump:159920.SZ@2024-11-27:ratio=0.999000
@@ -2240,6 +2247,7 @@ dataset_readiness:
   - corporate_action_unexplained_adj_jump:510050.SH@2026-12-21:ratio=1.001137
   - corporate_action_unexplained_adj_jump:510050.SH@2026-12-22:ratio=1.000140
   - corporate_action_unexplained_adj_jump:510050.SH@2026-12-23:ratio=1.000246
+  - corporate_action_unexplained_adj_jump:510050.SH@2026-12-24:ratio=1.000529
   - corporate_action_unexplained_adj_jump:510170.SH@2024-11-22:ratio=1.000228
   - corporate_action_unexplained_adj_jump:510170.SH@2024-11-25:ratio=1.000402
   - corporate_action_unexplained_adj_jump:510170.SH@2024-11-26:ratio=0.999717
@@ -2619,6 +2627,7 @@ dataset_readiness:
   - corporate_action_unexplained_adj_jump:510170.SH@2026-12-21:ratio=0.999806
   - corporate_action_unexplained_adj_jump:510170.SH@2026-12-22:ratio=1.000387
   - corporate_action_unexplained_adj_jump:510170.SH@2026-12-23:ratio=0.999832
+  - corporate_action_unexplained_adj_jump:510170.SH@2026-12-24:ratio=0.999754
   - corporate_action_unexplained_adj_jump:510180.SH@2024-11-22:ratio=1.004765
   - corporate_action_unexplained_adj_jump:510180.SH@2024-11-25:ratio=1.001299
   - corporate_action_unexplained_adj_jump:510180.SH@2024-11-27:ratio=0.997790
@@ -3084,6 +3093,7 @@ dataset_readiness:
   - corporate_action_unexplained_adj_jump:510180.SH@2026-12-21:ratio=1.000186
   - corporate_action_unexplained_adj_jump:510180.SH@2026-12-22:ratio=1.000694
   - corporate_action_unexplained_adj_jump:510180.SH@2026-12-23:ratio=1.001170
+  - corporate_action_unexplained_adj_jump:510180.SH@2026-12-24:ratio=1.000237
   - corporate_action_unexplained_adj_jump:510230.SH@2024-11-22:ratio=1.004781
   - corporate_action_unexplained_adj_jump:510230.SH@2024-11-25:ratio=1.001119
   - corporate_action_unexplained_adj_jump:510230.SH@2024-11-26:ratio=0.998725
@@ -3559,6 +3569,7 @@ dataset_readiness:
   - corporate_action_unexplained_adj_jump:510230.SH@2026-12-21:ratio=1.000555
   - corporate_action_unexplained_adj_jump:510230.SH@2026-12-22:ratio=0.998468
   - corporate_action_unexplained_adj_jump:510230.SH@2026-12-23:ratio=0.997837
+  - corporate_action_unexplained_adj_jump:510230.SH@2026-12-24:ratio=1.001442
   - corporate_action_unexplained_adj_jump:510300.SH@2024-11-22:ratio=1.004583
   - corporate_action_unexplained_adj_jump:510300.SH@2024-11-25:ratio=1.000319
   - corporate_action_unexplained_adj_jump:510300.SH@2024-11-26:ratio=1.000277
@@ -4042,6 +4053,7 @@ dataset_readiness:
   - corporate_action_unexplained_adj_jump:510300.SH@2026-12-21:ratio=1.000470
   - corporate_action_unexplained_adj_jump:510300.SH@2026-12-22:ratio=1.001588
   - corporate_action_unexplained_adj_jump:510300.SH@2026-12-23:ratio=1.001164
+  - corporate_action_unexplained_adj_jump:510300.SH@2026-12-24:ratio=1.000355
   - corporate_action_unexplained_adj_jump:510500.SH@2024-11-22:ratio=1.000609
   - corporate_action_unexplained_adj_jump:510500.SH@2024-11-28:ratio=1.000200
   - corporate_action_unexplained_adj_jump:510500.SH@2024-11-29:ratio=0.999471
@@ -4455,6 +4467,7 @@ dataset_readiness:
   - corporate_action_unexplained_adj_jump:510500.SH@2026-12-21:ratio=0.999574
   - corporate_action_unexplained_adj_jump:510500.SH@2026-12-22:ratio=1.000705
   - corporate_action_unexplained_adj_jump:510500.SH@2026-12-23:ratio=1.000968
+  - corporate_action_unexplained_adj_jump:510500.SH@2026-12-24:ratio=0.999580
   - corporate_action_unexplained_adj_jump:510880.SH@2024-11-22:ratio=1.006859
   - corporate_action_unexplained_adj_jump:510880.SH@2024-11-25:ratio=0.999468
   - corporate_action_unexplained_adj_jump:510880.SH@2024-11-26:ratio=0.998916
@@ -4932,6 +4945,7 @@ dataset_readiness:
   - corporate_action_unexplained_adj_jump:510880.SH@2026-12-21:ratio=1.002392
   - corporate_action_unexplained_adj_jump:510880.SH@2026-12-22:ratio=0.997614
   - corporate_action_unexplained_adj_jump:510880.SH@2026-12-23:ratio=0.997400
+  - corporate_action_unexplained_adj_jump:510880.SH@2026-12-24:ratio=1.002109
   - corporate_action_unexplained_adj_jump:511090.SH@2024-11-25:ratio=0.999878
   - corporate_action_unexplained_adj_jump:511090.SH@2024-11-28:ratio=0.999365
   - corporate_action_unexplained_adj_jump:511090.SH@2024-11-29:ratio=1.000622
@@ -5321,6 +5335,7 @@ dataset_readiness:
   - corporate_action_unexplained_adj_jump:511090.SH@2026-12-18:ratio=1.000230
   - corporate_action_unexplained_adj_jump:511090.SH@2026-12-21:ratio=0.999891
   - corporate_action_unexplained_adj_jump:511090.SH@2026-12-22:ratio=0.999592
+  - corporate_action_unexplained_adj_jump:511090.SH@2026-12-24:ratio=0.999541
   - corporate_action_unexplained_adj_jump:511220.SH@2024-11-22:ratio=0.999707
   - corporate_action_unexplained_adj_jump:511220.SH@2024-11-25:ratio=0.999830
   - corporate_action_unexplained_adj_jump:511220.SH@2024-11-27:ratio=0.999610
@@ -5678,6 +5693,7 @@ dataset_readiness:
   - corporate_action_unexplained_adj_jump:511220.SH@2026-12-21:ratio=1.000594
   - corporate_action_unexplained_adj_jump:511220.SH@2026-12-22:ratio=0.999801
   - corporate_action_unexplained_adj_jump:511220.SH@2026-12-23:ratio=0.999802
+  - corporate_action_unexplained_adj_jump:511220.SH@2026-12-24:ratio=0.999308
   - corporate_action_unexplained_adj_jump:511260.SH@2026-11-16:ratio=1.000127
   - corporate_action_unexplained_adj_jump:511260.SH@2026-11-30:ratio=0.999900
   - corporate_action_unexplained_adj_jump:511380.SH@2024-11-25:ratio=0.999822
@@ -6050,6 +6066,7 @@ dataset_readiness:
   - corporate_action_unexplained_adj_jump:511380.SH@2026-12-15:ratio=0.999749
   - corporate_action_unexplained_adj_jump:511380.SH@2026-12-16:ratio=1.000253
   - corporate_action_unexplained_adj_jump:511380.SH@2026-12-23:ratio=1.000172
+  - corporate_action_unexplained_adj_jump:511380.SH@2026-12-24:ratio=0.999828
   - corporate_action_unexplained_adj_jump:511520.SH@2024-11-22:ratio=1.000234
   - corporate_action_unexplained_adj_jump:511520.SH@2024-11-26:ratio=0.999794
   - corporate_action_unexplained_adj_jump:511520.SH@2024-11-27:ratio=1.000600
@@ -6444,6 +6461,7 @@ dataset_readiness:
   - corporate_action_unexplained_adj_jump:511520.SH@2026-12-21:ratio=1.000242
   - corporate_action_unexplained_adj_jump:511520.SH@2026-12-22:ratio=0.999708
   - corporate_action_unexplained_adj_jump:511520.SH@2026-12-23:ratio=1.000476
+  - corporate_action_unexplained_adj_jump:511520.SH@2026-12-24:ratio=0.999358
   - corporate_action_unexplained_adj_jump:511880.SH@2024-11-22:ratio=1.000560
   - corporate_action_unexplained_adj_jump:511880.SH@2024-11-25:ratio=0.999341
   - corporate_action_unexplained_adj_jump:511880.SH@2024-11-26:ratio=1.000708
@@ -7361,6 +7379,7 @@ dataset_readiness:
   - corporate_action_unexplained_adj_jump:512400.SH@2026-12-21:ratio=1.000275
   - corporate_action_unexplained_adj_jump:512400.SH@2026-12-22:ratio=1.000277
   - corporate_action_unexplained_adj_jump:512400.SH@2026-12-23:ratio=1.000788
+  - corporate_action_unexplained_adj_jump:512400.SH@2026-12-24:ratio=1.000400
   - corporate_action_unexplained_adj_jump:512690.SH@2024-11-22:ratio=1.012520
   - corporate_action_unexplained_adj_jump:512690.SH@2024-11-25:ratio=0.998840
   - corporate_action_unexplained_adj_jump:512690.SH@2024-11-26:ratio=0.998272
@@ -7827,6 +7846,7 @@ dataset_readiness:
   - corporate_action_unexplained_adj_jump:512690.SH@2026-12-21:ratio=1.002751
   - corporate_action_unexplained_adj_jump:512690.SH@2026-12-22:ratio=0.991873
   - corporate_action_unexplained_adj_jump:512690.SH@2026-12-23:ratio=1.001794
+  - corporate_action_unexplained_adj_jump:512690.SH@2026-12-24:ratio=1.003627
   - corporate_action_unexplained_adj_jump:515220.SH@2024-11-22:ratio=1.002261
   - corporate_action_unexplained_adj_jump:515220.SH@2024-11-25:ratio=1.000401
   - corporate_action_unexplained_adj_jump:515220.SH@2024-11-26:ratio=1.000231
@@ -8309,6 +8329,7 @@ dataset_readiness:
   - corporate_action_unexplained_adj_jump:515220.SH@2026-12-21:ratio=1.000810
   - corporate_action_unexplained_adj_jump:515220.SH@2026-12-22:ratio=0.999493
   - corporate_action_unexplained_adj_jump:515220.SH@2026-12-23:ratio=0.999397
+  - corporate_action_unexplained_adj_jump:515220.SH@2026-12-24:ratio=1.001623
   - corporate_action_unexplained_adj_jump:516160.SH@2024-11-22:ratio=0.999128
   - corporate_action_unexplained_adj_jump:516160.SH@2024-11-25:ratio=1.000306
   - corporate_action_unexplained_adj_jump:516160.SH@2024-11-26:ratio=1.000553
@@ -8734,6 +8755,7 @@ dataset_readiness:
   - corporate_action_unexplained_adj_jump:516160.SH@2026-12-18:ratio=1.000201
   - corporate_action_unexplained_adj_jump:516160.SH@2026-12-21:ratio=0.998843
   - corporate_action_unexplained_adj_jump:516160.SH@2026-12-22:ratio=1.000993
+  - corporate_action_unexplained_adj_jump:516160.SH@2026-12-24:ratio=0.998759
   - corporate_action_unexplained_adj_jump:518800.SH@2024-11-22:ratio=1.000282
   - corporate_action_unexplained_adj_jump:518800.SH@2024-11-25:ratio=0.999692
   - corporate_action_unexplained_adj_jump:518800.SH@2024-11-27:ratio=1.000249
@@ -8979,6 +9001,7 @@ dataset_readiness:
   - corporate_action_unexplained_adj_jump:518800.SH@2026-12-16:ratio=0.999870
   - corporate_action_unexplained_adj_jump:518800.SH@2026-12-18:ratio=0.999789
   - corporate_action_unexplained_adj_jump:518800.SH@2026-12-23:ratio=1.000154
+  - corporate_action_unexplained_adj_jump:518800.SH@2026-12-24:ratio=0.999846
   - corporate_action_unexplained_adj_jump:518880.SH@2024-11-22:ratio=1.000409
   - corporate_action_unexplained_adj_jump:518880.SH@2024-11-25:ratio=0.999778
   - corporate_action_unexplained_adj_jump:518880.SH@2024-11-27:ratio=1.000103
@@ -9637,4 +9660,5 @@ dataset_readiness:
   - corporate_action_unexplained_adj_jump:588000.SH@2026-12-17:ratio=0.999070
   - corporate_action_unexplained_adj_jump:588000.SH@2026-12-21:ratio=1.000566
   - corporate_action_unexplained_adj_jump:588000.SH@2026-12-22:ratio=1.000216
+  - corporate_action_unexplained_adj_jump:588000.SH@2026-12-24:ratio=0.999784
 price_basis: raw_with_adj_factor

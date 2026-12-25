@@ -1,0 +1,35 @@
+{
+  "attribution_by_code": {
+    "159985.SZ": {
+      "etf_global_offensive_trend/v1": 0.315
+    },
+    "511010.SH": {
+      "etf_contrarian_fear_greed/v1": 0.3,
+      "etf_global_offensive_trend/v1": 0.385
+    }
+  },
+  "blocks": [],
+  "breaches": [],
+  "cash_weight": 0.0,
+  "policy_sha256": "aba0706a6bf3323a9e59d3af1fc0e0964c14fde3391d0069816ba25d63eb0cb4",
+  "portfolio_id": "combo_i_global_offensive_2_v1",
+  "post_cap_attribution_by_code": {
+    "159985.SZ": {
+      "etf_global_offensive_trend/v1": 0.315
+    },
+    "511010.SH": {
+      "etf_contrarian_fear_greed/v1": 0.3,
+      "etf_global_offensive_trend/v1": 0.385
+    }
+  },
+  "raw_weights": {
+    "159985.SZ": 0.315,
+    "511010.SH": 0.685
+  },
+  "status": "READY",
+  "target_weights": {
+    "159985.SZ": 0.315,
+    "511010.SH": 0.685
+  },
+  "trade_date": "2026-12-25"
+}

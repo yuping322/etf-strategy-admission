@@ -1,0 +1,89 @@
+{
+  "attribution_by_code": {
+    "159985.SZ": {
+      "etf_global_offensive_trend/v1": 0.2025,
+      "etf_zero_eq_defensive_parity/v1": 0.058255898479888164
+    },
+    "510880.SH": {
+      "etf_cta_donchian/v1": 0.033761906680235695
+    },
+    "511010.SH": {
+      "etf_cta_donchian/v1": 0.075,
+      "etf_global_offensive_trend/v1": 0.24750000000000003,
+      "etf_zero_eq_defensive_parity/v1": 0.09587205076005592
+    },
+    "511260.SH": {
+      "etf_cta_donchian/v1": 0.075,
+      "etf_zero_eq_defensive_parity/v1": 0.09587205076005592
+    },
+    "511880.SH": {
+      "etf_cta_donchian/v1": 0.02373528452382165
+    },
+    "513030.SH": {
+      "etf_cta_donchian/v1": 0.0344327176781002
+    },
+    "513100.SH": {
+      "etf_cta_donchian/v1": 0.023074555403556764
+    },
+    "513500.SH": {
+      "etf_cta_donchian/v1": 0.03499553571428566
+    }
+  },
+  "blocks": [],
+  "breaches": [],
+  "cash_weight": 0.0,
+  "policy_sha256": "75fc3f4bbe5619c5734da4af701e76f6313cba2902ac572cb5f3427d77f5a796",
+  "portfolio_id": "combo_p_core_growth_pure3_v1",
+  "post_cap_attribution_by_code": {
+    "159985.SZ": {
+      "etf_global_offensive_trend/v1": 0.2025,
+      "etf_zero_eq_defensive_parity/v1": 0.058255898479888164
+    },
+    "510880.SH": {
+      "etf_cta_donchian/v1": 0.033761906680235695
+    },
+    "511010.SH": {
+      "etf_cta_donchian/v1": 0.075,
+      "etf_global_offensive_trend/v1": 0.24750000000000003,
+      "etf_zero_eq_defensive_parity/v1": 0.09587205076005592
+    },
+    "511260.SH": {
+      "etf_cta_donchian/v1": 0.075,
+      "etf_zero_eq_defensive_parity/v1": 0.09587205076005592
+    },
+    "511880.SH": {
+      "etf_cta_donchian/v1": 0.02373528452382165
+    },
+    "513030.SH": {
+      "etf_cta_donchian/v1": 0.0344327176781002
+    },
+    "513100.SH": {
+      "etf_cta_donchian/v1": 0.023074555403556764
+    },
+    "513500.SH": {
+      "etf_cta_donchian/v1": 0.03499553571428566
+    }
+  },
+  "raw_weights": {
+    "159985.SZ": 0.26075589847988817,
+    "510880.SH": 0.033761906680235695,
+    "511010.SH": 0.4183720507600559,
+    "511260.SH": 0.1708720507600559,
+    "511880.SH": 0.02373528452382165,
+    "513030.SH": 0.0344327176781002,
+    "513100.SH": 0.023074555403556764,
+    "513500.SH": 0.03499553571428566
+  },
+  "status": "READY",
+  "target_weights": {
+    "159985.SZ": 0.26075589847988817,
+    "510880.SH": 0.033761906680235695,
+    "511010.SH": 0.4183720507600559,
+    "511260.SH": 0.1708720507600559,
+    "511880.SH": 0.02373528452382165,
+    "513030.SH": 0.0344327176781002,
+    "513100.SH": 0.023074555403556764,
+    "513500.SH": 0.03499553571428566
+  },
+  "trade_date": "2026-12-25"
+}

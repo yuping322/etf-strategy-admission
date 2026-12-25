@@ -382,9 +382,9 @@ def test_csv_readers_preserve_leading_zero_security_codes(tmp_path: Path) -> Non
 
 
 def test_no_deprecated_pct_change_default_fill_method() -> None:
-    """Forbid bare .pct_change() without fill_method=None across src/, tools/, and scripts/."""
+    """Forbid bare .pct_change() without fill_method=None across src/, tools/, scripts/, and strategies_candidates/."""
     repo_root = Path(__file__).resolve().parents[2]
-    scan_roots = (PACKAGE_ROOT, repo_root / "tools", repo_root / "scripts")
+    scan_roots = (PACKAGE_ROOT, repo_root / "tools", repo_root / "scripts", repo_root / "strategies_candidates")
     violations: list[str] = []
     for root in scan_roots:
         if not root.is_dir():
@@ -407,3 +407,15 @@ def test_no_deprecated_pct_change_default_fill_method() -> None:
         "All .pct_change() calls must pass fill_method=None to prevent silent NaN forward-fill "
         "and pandas 2.x/3.x deprecation breakage:\n" + "\n".join(violations)
     )
+
+
+def test_no_raw_to_datetime_normalize_in_redteam() -> None:
+    """AST/source guard: redteam must use normalize_shanghai_dates, never raw dt.normalize."""
+    redteam_dir = PACKAGE_ROOT / "admission" / "redteam"
+    violations: list[str] = []
+    for py_file in sorted(p for p in redteam_dir.rglob("*.py") if "__pycache__" not in p.parts):
+        for lineno, line in enumerate(py_file.read_text(encoding="utf-8").splitlines(), 1):
+            if "to_datetime(" in line and ".dt.normalize()" in line:
+                rel = py_file.relative_to(PACKAGE_ROOT).as_posix()
+                violations.append(f"{rel}:{lineno}: use normalize_shanghai_dates instead")
+    assert not violations, "Raw to_datetime().dt.normalize() in redteam:\n" + "\n".join(violations)

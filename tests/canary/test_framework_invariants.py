@@ -479,3 +479,183 @@ def test_c08_weight_double_scaling_and_warmup_breach_caught_by_invariants(
     assert verdict.checks["INVARIANTS"].status == "FAIL_CLOSED"
     assert "WEIGHT_SUM_EXCEEDED" in verdict.checks["INVARIANTS"].reasons
     assert "WARMUP_VIOLATION" in verdict.checks["INVARIANTS"].reasons
+
+
+@pytest.mark.canary
+def test_c09_empty_macro_bucket_map_fails_closed(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-09: Running RT-4 without macro_bucket_map must FAIL_CLOSED instead of shocking 0 rows."""
+    prices, instruments, baselines, market = market_fixture
+    w_df = _healthy_orthogonal_weights(prices, instruments, {"lookback": 20})
+    verdict = run_redteam_audit(
+        strategy_id="canary_c09_missing_bmap",
+        weights_df=w_df,
+        prices=prices,
+        instruments=instruments,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_bucket_map={},
+    )
+    assert verdict.final_status == "FAIL_CLOSED"
+    assert verdict.checks["RT-4"].status == "FAIL_CLOSED"
+    assert "MISSING_MACRO_BUCKET_MAP" in verdict.checks["RT-4"].reasons
+
+
+@pytest.mark.canary
+def test_c10_mid_window_listing_stealth_cash_caught_by_rt2(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-10: ETF listed mid-crash (2015-11-01 inside 2015_crash) must trigger RT-2 FAIL_CLOSED."""
+    prices, instruments, baselines, market = market_fixture
+    mod_inst = instruments.copy()
+    mod_inst.loc[mod_inst["security_code"] == "519001.SH", "listing_date"] = "2015-11-01"
+    w_df = _healthy_orthogonal_weights(prices, mod_inst, {"lookback": 20})
+    verdict = run_redteam_audit(
+        strategy_id="canary_c10_mid_window_listing",
+        weights_df=w_df,
+        prices=prices,
+        instruments=mod_inst,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+    )
+    assert verdict.final_status == "FAIL_CLOSED"
+    assert verdict.checks["RT-2"].status == "FAIL_CLOSED"
+    assert verdict.checks["RT-2"].metrics["stealth_cash_ratio_2015_crash"] > 0.15
+    assert "STEALTH_CASH_OR_MISSING_PROXY" in verdict.checks["RT-2"].reasons
+
+
+@pytest.mark.canary
+def test_c11_strict_full_replay_rejects_missing_run_weights_fn(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-11: Strict full-replay audit without run_weights_fn must FAIL_CLOSED."""
+    prices, instruments, baselines, market = market_fixture
+    w_df = _healthy_orthogonal_weights(prices, instruments, {"lookback": 20})
+    verdict = run_redteam_audit(
+        strategy_id="canary_c11_missing_replay_fn",
+        weights_df=w_df,
+        prices=prices,
+        instruments=instruments,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+        require_full_replay=True,
+    )
+    assert verdict.final_status == "FAIL_CLOSED"
+    assert "MISSING_RUN_WEIGHTS_FN_FOR_STRICT_AUDIT" in verdict.reasons
+
+
+@pytest.mark.canary
+def test_c12_adversarial_nan_inf_never_passes_or_breaks_strict_json(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-12: Adversarial NaN/Inf inputs must fail closed and emit strict JSON."""
+    import json
+
+    prices, instruments, baselines, market = market_fixture
+    w_df = _healthy_orthogonal_weights(prices, instruments, {"lookback": 20}).copy()
+
+    # Case A: NaN/Inf in weights
+    bad_w = w_df.copy()
+    bad_w.iloc[10, bad_w.columns.get_loc("weight")] = float("nan")
+    v_w = run_redteam_audit(
+        strategy_id="canary_c12_nan_weight",
+        weights_df=bad_w,
+        prices=prices,
+        instruments=instruments,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+    )
+    assert v_w.final_status == "FAIL_CLOSED"
+    assert "NON_FINITE_WEIGHTS" in v_w.reasons
+    json.dumps(v_w.to_passport_block(), allow_nan=False)
+
+    # Case B: Inf in baseline returns (triggers NaN Calmar / delta_calmar in RT-5)
+    bad_baselines = {k: v.copy() for k, v in baselines.items()}
+    bad_baselines["STEADY_2"].iloc[100] = float("inf")
+    v_b = run_redteam_audit(
+        strategy_id="canary_c12_inf_baseline",
+        weights_df=w_df,
+        prices=prices,
+        instruments=instruments,
+        baseline_returns=bad_baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+    )
+    assert not v_b.passed
+    json.dumps(v_b.to_passport_block(), allow_nan=False)
+
+
+@pytest.mark.canary
+def test_c13_utc_tz_aware_timestamps_align_without_crash(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-13: UTC tz-aware timestamps must align via Asia/Shanghai with zero crash."""
+    prices, instruments, baselines, market = market_fixture
+    w_df = _healthy_orthogonal_weights(prices, instruments, {"lookback": 20}).copy()
+
+    px_utc = prices.copy()
+    px_utc["trade_date"] = (
+        pd.to_datetime(px_utc["trade_date"]).dt.tz_localize("Asia/Shanghai").dt.tz_convert("UTC")
+    )
+    w_utc = w_df.copy()
+    w_utc["date"] = (
+        pd.to_datetime(w_utc["date"]).dt.tz_localize("Asia/Shanghai").dt.tz_convert("UTC")
+    )
+
+    verdict = run_redteam_audit(
+        strategy_id="canary_c13_utc_tz",
+        weights_df=w_utc,
+        prices=px_utc,
+        instruments=instruments,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+    )
+    assert verdict.final_status == "PASS", f"UTC tz-aware alignment failed: {verdict.reasons}"
+
+
+@pytest.mark.canary
+def test_c14_duplicate_rows_fail_closed_in_invariants(
+    market_fixture: tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.Series], pd.Series],
+) -> None:
+    """C-14: Duplicate (date, symbol) or (trade_date, security_code) must FAIL_CLOSED cleanly."""
+    prices, instruments, baselines, market = market_fixture
+    w_df = _healthy_orthogonal_weights(prices, instruments, {"lookback": 20}).copy()
+
+    dup_w = pd.concat([w_df, w_df.iloc[[0]]], ignore_index=True)
+    v_w = run_redteam_audit(
+        strategy_id="canary_c14_dup_weights",
+        weights_df=dup_w,
+        prices=prices,
+        instruments=instruments,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+    )
+    assert v_w.final_status == "FAIL_CLOSED"
+    assert "DUPLICATE_WEIGHT_ROWS" in v_w.reasons
+
+    dup_px = pd.concat([prices, prices.iloc[[0]]], ignore_index=True)
+    v_px = run_redteam_audit(
+        strategy_id="canary_c14_dup_prices",
+        weights_df=w_df,
+        prices=dup_px,
+        instruments=instruments,
+        baseline_returns=baselines,
+        market_returns=market,
+        policy=POLICY_PATH,
+        macro_buckets_path=MACRO_BUCKETS_PATH,
+    )
+    assert v_px.final_status == "FAIL_CLOSED"
+    assert "DUPLICATE_PRICE_ROWS" in v_px.reasons

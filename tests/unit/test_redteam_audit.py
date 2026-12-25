@@ -142,3 +142,89 @@ def test_same_avg_benchmark_credits_511880_cash_return() -> None:
         w_df, prices, cost_bps_per_side=0.0, cash_symbol="NON_EXISTENT"
     )
     assert float(b_with_mmf.sum()) > float(b_zero_cash.sum()) + 0.005
+
+
+def test_same_avg_benchmark_not_diluted_by_pre_active_warmup_days() -> None:
+    dates = pd.bdate_range("2018-01-02", periods=200)
+    rows = []
+    for i, d in enumerate(dates):
+        p_eq = 1.0 * (1.002**i)
+        p_mmf = 1.0 * (1.0001**i)
+        rows.append({"trade_date": d, "security_code": "510300.SH", "open": p_eq, "close": p_eq})
+        rows.append({"trade_date": d, "security_code": "511880.SH", "open": p_mmf, "close": p_mmf})
+    prices = pd.DataFrame(rows)
+    # Strategy only starts allocating on day 100 (100% in 510300.SH)
+    w_df = pd.DataFrame(
+        [
+            {"date": d, "symbol": "510300.SH", "target_weight": 1.0, "cash_target_weight": 0.0}
+            for d in dates[100:]
+        ]
+    )
+    bench = build_same_avg_weight_static_benchmark(w_df, prices, cost_bps_per_side=0.0)
+    # Benchmark must start at active date (len=100) and earn ~0.002/day (not diluted 50% by warmup)
+    assert len(bench) == 100
+    assert float(bench.iloc[5:].mean()) > 0.0018
+
+
+def test_ex_top_k_stats_never_strips_losing_trades() -> None:
+    from etf_strategy_admission.admission.redteam.metrics import compute_ex_top_k_stats
+    from etf_strategy_admission.admission.redteam.models import TradeRecord
+
+    dates = pd.bdate_range("2021-01-04", periods=30)
+    daily_rets = pd.Series(-0.005, index=dates)
+    contrib = pd.DataFrame({"510300.SH": -0.005}, index=dates)
+    losing_trades = [
+        TradeRecord("510300.SH", str(dates[0].date()), str(dates[14].date()), 15, 1.0, -0.075),
+        TradeRecord("510300.SH", str(dates[15].date()), str(dates[29].date()), 15, 1.0, -0.075),
+    ]
+    stats = compute_ex_top_k_stats(daily_rets, losing_trades, contrib, top_k=2)
+    assert stats["ex_top_k_ann_return"] < 0.0
+
+
+def test_build_core_baseline_returns_steady2_and_growth1() -> None:
+    from etf_strategy_admission.admission.redteam import build_core_baseline_returns
+
+    dates = pd.bdate_range("2020-01-02", periods=60)
+    rows = []
+    for sym, drift in (("510300.SH", 0.001), ("511010.SH", 0.0002), ("518880.SH", 0.0004)):
+        px = 1.0 * np.cumprod(1.0 + np.full(len(dates), drift))
+        for d, c in zip(dates, px, strict=True):
+            rows.append({"trade_date": d, "security_code": sym, "open": c, "close": c})
+    baselines = build_core_baseline_returns(pd.DataFrame(rows), cost_bps_per_side=0.0)
+    assert set(baselines.keys()) == {"STEADY_2", "GROWTH_1"}
+    assert float(baselines["GROWTH_1"].sum()) > float(baselines["STEADY_2"].sum()) > 0.0
+
+
+def test_passport_verify_rejects_failed_redteam_block(tmp_path: Path) -> None:
+    from etf_strategy_admission.admission.passport import ETF_PASSPORT_SCHEMA, ETFStrategyPassport
+    from etf_strategy_admission.admission.passport_verify import verify_etf_passport
+
+    p_path = tmp_path / "demo.passport.json"
+    passport = ETFStrategyPassport(
+        schema_version=ETF_PASSPORT_SCHEMA,
+        verdict="PASS",
+        strategy_id="demo_strat",
+        strategy_version="v1",
+        profile_id="p1",
+        experiment_family="demo",
+        logic_sha256="a" * 64,
+        weights_sha256="b" * 64,
+        weights_path="weights/demo.parquet",
+        data_snapshot_sha256="c" * 64,
+        trial_count_ledger=1,
+        trial_count_upstream=0,
+        trial_count_used=1,
+        orthogonality_scope="standalone_new_track",
+        benchmark_mode="same_avg_weight_bh",
+        recommended_weight_range=(0.15, 0.25),
+        gate_summary={"redteam": {"final_status": "REJECT", "reasons": ["PARAM_CLIFF_DETECTED"]}},
+        soft_warnings=(),
+        reasons=(),
+        issued_at="2026-01-01T00:00:00+00:00",
+        expires_at="2099-01-01T00:00:00+00:00",
+    )
+    passport.save(p_path)
+    res = verify_etf_passport(p_path, verify_logic=False, verify_weights=False)
+    assert not res.valid
+    assert any("REDTEAM_VERDICT_NOT_PASS" in e for e in res.errors)
+

@@ -40,11 +40,13 @@ from .periodic import (
 )
 from .pipeline import AdmissionCheckOutcome, run_admission_check
 from .redteam import (
+    DEFAULT_CORE_BASELINE_WEIGHTS,
     REDTEAM_POLICY_SCHEMA,
     CheckResult,
     ParamSpec,
     RedTeamPolicy,
     RedTeamVerdict,
+    build_core_baseline_returns,
     load_redteam_policy,
     run_redteam_audit,
 )
@@ -89,10 +91,12 @@ __all__ = [
     "simulate_etf_weights_replay",
     "synthesize_missing_corporate_actions_from_adj_factor",
     "CheckResult",
+    "DEFAULT_CORE_BASELINE_WEIGHTS",
     "ParamSpec",
     "REDTEAM_POLICY_SCHEMA",
     "RedTeamPolicy",
     "RedTeamVerdict",
+    "build_core_baseline_returns",
     "load_redteam_policy",
     "run_redteam_audit",
     "verify_etf_passport",

@@ -11,9 +11,11 @@ from .gates_rt import (
     validate_weights_invariants,
 )
 from .metrics import (
+    DEFAULT_CORE_BASELINE_WEIGHTS,
     annualized_return,
     annualized_sharpe,
     block_bootstrap_mdd,
+    build_core_baseline_returns,
     build_same_avg_weight_static_benchmark,
     build_static_equal_weight_benchmark,
     calmar_ratio,
@@ -49,7 +51,9 @@ __all__ = [
     "TradeRecord",
     "annualized_return",
     "annualized_sharpe",
+    "DEFAULT_CORE_BASELINE_WEIGHTS",
     "block_bootstrap_mdd",
+    "build_core_baseline_returns",
     "build_same_avg_weight_static_benchmark",
     "build_static_equal_weight_benchmark",
     "calmar_ratio",

@@ -129,6 +129,15 @@ def verify_etf_passport(
         errs.append(f"UNSUPPORTED_SCHEMA: {schema!r}")
     if verdict != "PASS":
         errs.append(f"VERDICT_NOT_PASS: verdict={verdict!r}")
+    gate_summary_raw = raw.get("gate_summary")
+    if isinstance(gate_summary_raw, dict) and "redteam" in gate_summary_raw:
+        rt_block = gate_summary_raw.get("redteam")
+        if not isinstance(rt_block, dict):
+            errs.append("REDTEAM_BLOCK_INVALID")
+        else:
+            rt_status = _nonempty_str(rt_block.get("final_status"))
+            if rt_status not in ("PASS", "CONDITIONAL_PASS"):
+                errs.append(f"REDTEAM_VERDICT_NOT_PASS: final_status={rt_status!r}")
     if not strategy_id:
         errs.append("STRATEGY_ID_MISSING")
     elif expected_strategy_id and strategy_id != expected_strategy_id:

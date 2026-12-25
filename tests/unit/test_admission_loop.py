@@ -893,3 +893,48 @@ def test_cli_e2e_admit_check_passport_verify_and_registry_lock(
     )
     assert rc4 == 0
     capsys.readouterr()
+
+
+def test_pipeline_forbid_pass_reason_and_redteam_embedding(tmp_path: Path) -> None:
+    prices = _build_mean_reverting_etf_prices(n_days=340)
+    universe = _build_anchor_universe()
+    registry = discover_strategy_registry(REPO_ROOT, universe)
+    registered = registry.resolve("etf_anchor_wide_grid", "v1")
+
+    # 1) forbid_pass_reason must reject BEFORE writing passport to disk (no leaked PASS)
+    out_forbid = run_admission_check(
+        registered=registered,
+        profile_id="div_lowvol_broker_combo_v1",
+        prices=prices,
+        instruments=universe,
+        project_root=REPO_ROOT,
+        passports_dir=tmp_path / "p1",
+        ledger_path=tmp_path / "l1.jsonl",
+        upstream_trials=10,
+        ortho_scope="standalone_new_track",
+        forbid_pass_reason="FIXTURE_DATA_FORBIDDEN_FOR_PASS",
+    )
+    assert out_forbid.passport.verdict == "REJECT"
+    assert "FIXTURE_DATA_FORBIDDEN_FOR_PASS" in out_forbid.passport.reasons
+    saved1 = json.loads(out_forbid.passport_path.read_text(encoding="utf-8"))
+    assert saved1["verdict"] == "REJECT"
+
+    # 2) require_redteam=True must run red-team audit and embed gate_summary["redteam"]
+    out_rt = run_admission_check(
+        registered=registered,
+        profile_id="div_lowvol_broker_combo_v1",
+        prices=prices,
+        instruments=universe,
+        project_root=REPO_ROOT,
+        passports_dir=tmp_path / "p2",
+        ledger_path=tmp_path / "l2.jsonl",
+        upstream_trials=10,
+        ortho_scope="standalone_new_track",
+        require_redteam=True,
+    )
+    assert out_rt.redteam is not None
+    assert "redteam" in out_rt.passport.gate_summary
+    saved2 = json.loads(out_rt.passport_path.read_text(encoding="utf-8"))
+    assert "redteam" in saved2["gate_summary"]
+    if not out_rt.redteam.passed:
+        assert saved2["verdict"] == "REJECT"

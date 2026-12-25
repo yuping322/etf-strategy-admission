@@ -109,6 +109,17 @@ def register_parsers(sub: Any) -> None:
     admit.add_argument("--max-placebo-p", type=float, default=0.05)
     admit.add_argument("--min-nw-tstat", type=float, default=1.65)
     admit.add_argument("--corr-hard-cap", type=float, default=0.75)
+    admit.add_argument(
+        "--redteam",
+        action="store_true",
+        help="Run 5-step red-team overfitting & viability audit and embed into passport",
+    )
+    admit.add_argument(
+        "--redteam-policy",
+        type=Path,
+        default=None,
+        help="Optional custom redteam_policy.yaml path (implies --redteam)",
+    )
 
     pver = sub.add_parser(
         "passport-verify",
@@ -205,13 +216,17 @@ def handle_admit_check(args: argparse.Namespace) -> int:
         max_placebo_p=args.max_placebo_p,
         min_nw_tstat=args.min_nw_tstat,
         corr_hard_cap=args.corr_hard_cap,
+        require_redteam=bool(args.redteam),
+        redteam_policy_path=args.redteam_policy,
+        forbid_pass_reason=(
+            "FIXTURE_DATA_FORBIDDEN_FOR_PASS"
+            if (args.fixture and not args.allow_fixture_pass)
+            else None
+        ),
     )
 
     verdict = outcome.passport.verdict
     reasons = list(outcome.passport.reasons)
-    if args.fixture and not args.allow_fixture_pass and verdict == "PASS":
-        verdict = "REJECT"
-        reasons.append("FIXTURE_DATA_FORBIDDEN_FOR_PASS")
 
     emit_json(
         {

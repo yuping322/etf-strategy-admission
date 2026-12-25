@@ -3,15 +3,27 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
 from ...core.metrics import TRADING_DAYS_PER_YEAR
+from ...core.time import SHANGHAI_TZ, normalize_shanghai_utc
 from ..hashing import CASH_SENTINEL_SYMBOL, normalize_weights_frame
 from .models import CrisisWindow, TradeRecord
+
+
+def normalize_shanghai_dates(values: pd.Series | pd.Index) -> pd.Series:
+    """Normalize dates (including UTC tz-aware timestamps) to tz-naive Asia/Shanghai midnight."""
+    utc = normalize_shanghai_utc(pd.Series(values), errors="coerce")
+    return utc.dt.tz_convert(SHANGHAI_TZ).dt.tz_localize(None).dt.normalize()
+
+
+def _has_nonfinite(rets: pd.Series) -> bool:
+    arr = pd.to_numeric(rets, errors="coerce").to_numpy(dtype=np.float64)
+    return bool(np.isinf(arr).any())
 
 
 def _clean_returns(rets: pd.Series) -> npt.NDArray[np.float64]:
@@ -20,6 +32,8 @@ def _clean_returns(rets: pd.Series) -> npt.NDArray[np.float64]:
 
 
 def annualized_return(rets: pd.Series, ann_days: int = TRADING_DAYS_PER_YEAR) -> float:
+    if _has_nonfinite(rets):
+        return float("nan")
     clean = _clean_returns(rets)
     if len(clean) < 2:
         return 0.0
@@ -33,6 +47,8 @@ def annualized_return(rets: pd.Series, ann_days: int = TRADING_DAYS_PER_YEAR) ->
 
 
 def annualized_sharpe(rets: pd.Series, ann_days: int = TRADING_DAYS_PER_YEAR) -> float:
+    if _has_nonfinite(rets):
+        return float("nan")
     clean = _clean_returns(rets)
     if len(clean) < 2:
         return 0.0
@@ -44,6 +60,8 @@ def annualized_sharpe(rets: pd.Series, ann_days: int = TRADING_DAYS_PER_YEAR) ->
 
 def max_drawdown(rets: pd.Series) -> float:
     """Return positive magnitude of max drawdown (e.g., 0.12 for -12%)."""
+    if _has_nonfinite(rets):
+        return 1.0
     clean = _clean_returns(rets)
     if len(clean) == 0:
         return 0.0
@@ -71,6 +89,8 @@ def block_bootstrap_mdd(
     quantiles: Sequence[float] = (0.95, 0.99),
 ) -> dict[float, float]:
     """Circular moving-block bootstrap for tail MDD quantiles (positive magnitudes)."""
+    if _has_nonfinite(daily_returns):
+        return {float(q): 1.0 for q in quantiles}
     clean = _clean_returns(daily_returns)
     n = len(clean)
     if n < 2:
@@ -104,7 +124,7 @@ def build_static_equal_weight_benchmark(
 ) -> pd.Series:
     """Zero-code monthly equal-weight rebalance benchmark on available universe."""
     px = prices.copy()
-    px["trade_date"] = pd.to_datetime(px["trade_date"]).dt.normalize()
+    px["trade_date"] = normalize_shanghai_dates(px["trade_date"]).to_numpy()
     if universe is not None:
         uni_set = {str(s) for s in universe if str(s) != CASH_SENTINEL_SYMBOL}
         px = px[px["security_code"].isin(uni_set)]
@@ -176,7 +196,7 @@ def build_same_avg_weight_static_benchmark(
         return pd.Series(dtype=np.float64)
 
     px = prices.copy()
-    px["trade_date"] = pd.to_datetime(px["trade_date"]).dt.normalize()
+    px["trade_date"] = normalize_shanghai_dates(px["trade_date"]).to_numpy()
     close_mat = (
         px.pivot(index="trade_date", columns="security_code", values="close")
         .sort_index()
@@ -184,33 +204,45 @@ def build_same_avg_weight_static_benchmark(
     )
     ret_mat = close_mat.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan)
 
+    w_df = norm_w.copy()
+    w_df["date"] = normalize_shanghai_dates(w_df["date"]).to_numpy()
+    first_active = w_df["date"].min()
+    active_idx = close_mat.index[close_mat.index >= first_active]
+    if active_idx.empty:
+        return pd.Series(dtype=np.float64, name="static_same_avg_bench")
+
+    close_active = close_mat.loc[active_idx]
+    ret_active = ret_mat.loc[active_idx]
     cash_rets = (
-        np.nan_to_num(ret_mat[cash_symbol].to_numpy(dtype=np.float64), nan=0.0)
-        if cash_symbol in ret_mat.columns
-        else np.zeros(len(close_mat), dtype=np.float64)
+        np.nan_to_num(ret_active[cash_symbol].to_numpy(dtype=np.float64), nan=0.0)
+        if cash_symbol in ret_active.columns
+        else np.zeros(len(active_idx), dtype=np.float64)
     )
 
-    w_df = norm_w.copy()
-    w_df["date"] = pd.to_datetime(w_df["date"]).dt.normalize()
-    w_mat = (
+    w_piv = (
         w_df.pivot(index="date", columns="symbol", values="target_weight")
         .sort_index()
         .fillna(0.0)
-        .reindex(close_mat.index)
+    )
+    w_mat = (
+        w_piv.reindex(w_piv.index.union(active_idx))
         .ffill()
+        .reindex(active_idx)
         .fillna(0.0)
     )
-    risky_cols = [c for c in w_mat.columns if c in close_mat.columns and c != CASH_SENTINEL_SYMBOL]
+    risky_cols = [
+        c for c in w_mat.columns if c in close_active.columns and c != CASH_SENTINEL_SYMBOL
+    ]
     if not risky_cols:
-        return pd.Series(cash_rets, index=close_mat.index, name="static_same_avg_bench")
+        return pd.Series(cash_rets, index=active_idx, name="static_same_avg_bench")
 
     avg_w = w_mat[risky_cols].mean(axis=0).clip(lower=0.0)
     if float(avg_w.sum()) <= 1e-12:
-        return pd.Series(cash_rets, index=close_mat.index, name="static_same_avg_bench")
+        return pd.Series(cash_rets, index=active_idx, name="static_same_avg_bench")
 
     target_vec = avg_w.to_numpy(dtype=np.float64)
-    sub_close = close_mat[risky_cols]
-    sub_ret = ret_mat[risky_cols]
+    sub_close = close_active[risky_cols]
+    sub_ret = ret_active[risky_cols]
     available = sub_close.notna()
 
     months = sub_close.index.to_period("M")
@@ -254,7 +286,7 @@ def extract_roundtrip_trades(
         return [], pd.DataFrame()
 
     px = prices.copy()
-    px["trade_date"] = pd.to_datetime(px["trade_date"]).dt.normalize()
+    px["trade_date"] = normalize_shanghai_dates(px["trade_date"]).to_numpy()
     close_mat = (
         px.pivot(index="trade_date", columns="security_code", values="close")
         .sort_index()
@@ -264,13 +296,16 @@ def extract_roundtrip_trades(
     ret_mat = close_mat.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
     w_df = norm_w.copy()
-    w_df["date"] = pd.to_datetime(w_df["date"]).dt.normalize()
-    w_mat = (
+    w_df["date"] = normalize_shanghai_dates(w_df["date"]).to_numpy()
+    w_piv = (
         w_df.pivot(index="date", columns="symbol", values="target_weight")
         .sort_index()
         .fillna(0.0)
-        .reindex(close_mat.index)
+    )
+    w_mat = (
+        w_piv.reindex(w_piv.index.union(close_mat.index))
         .ffill()
+        .reindex(close_mat.index)
         .fillna(0.0)
     )
     common_cols = [c for c in w_mat.columns if c in ret_mat.columns and c != CASH_SENTINEL_SYMBOL]
@@ -336,7 +371,10 @@ def compute_ex_top_k_stats(
     """Remove top-K winning round-trip trades and compute residual return & t-stat."""
     adjusted = daily_returns.copy().astype(float)
     if not adjusted.empty and not contrib_df.empty and trades:
-        top_trades = sorted(trades, key=lambda t: t.pnl_contrib, reverse=True)[: max(0, top_k)]
+        winning_trades = [t for t in trades if t.pnl_contrib > 0.0]
+        top_trades = sorted(
+            winning_trades, key=lambda t: t.pnl_contrib, reverse=True
+        )[: max(0, top_k)]
         for tr in top_trades:
             if tr.symbol in contrib_df.columns:
                 mask = (contrib_df.index >= pd.Timestamp(tr.entry_date)) & (
@@ -345,6 +383,8 @@ def compute_ex_top_k_stats(
                 sub = contrib_df.loc[mask, tr.symbol].reindex(adjusted.index).fillna(0.0)
                 adjusted = adjusted - sub
 
+    if _has_nonfinite(adjusted):
+        return {"ex_top_k_ann_return": float("nan"), "ex_top_k_tstat": float("nan")}
     clean = _clean_returns(adjusted)
     n = len(clean)
     if n < 5:
@@ -367,6 +407,8 @@ def crisis_correlation(
     ).dropna()
     if len(aligned) < 10:
         return 0.0
+    if _has_nonfinite(aligned["p"]) or _has_nonfinite(aligned["m"]):
+        return float("nan")
 
     mask = pd.Series(False, index=aligned.index)
     for win in crisis_windows:
@@ -386,3 +428,77 @@ def crisis_correlation(
         return 0.0
     corr = float(sub["p"].corr(sub["m"]))
     return corr if math.isfinite(corr) else 0.0
+
+
+DEFAULT_CORE_BASELINE_WEIGHTS: dict[str, dict[str, float]] = {
+    "STEADY_2": {"510300.SH": 0.25, "511010.SH": 0.55, "518880.SH": 0.20},
+    "GROWTH_1": {"510300.SH": 0.60, "511010.SH": 0.25, "518880.SH": 0.15},
+}
+
+
+def build_core_baseline_returns(
+    prices: pd.DataFrame,
+    *,
+    baseline_weights: Mapping[str, Mapping[str, float]] | None = None,
+    cost_bps_per_side: float = 5.0,
+    cash_symbol: str = "511880.SH",
+) -> dict[str, pd.Series]:
+    """Build canonical monthly-rebalanced core baseline return series (STEADY_2 / GROWTH_1)."""
+    specs = baseline_weights if baseline_weights is not None else DEFAULT_CORE_BASELINE_WEIGHTS
+    if prices.empty:
+        return {}
+    px = prices.copy()
+    px["trade_date"] = normalize_shanghai_dates(px["trade_date"]).to_numpy()
+    close_mat = (
+        px.pivot(index="trade_date", columns="security_code", values="close")
+        .sort_index()
+        .where(lambda f: f > 0.0)
+    )
+    if close_mat.empty:
+        return {}
+    ret_mat = close_mat.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan)
+    cash_rets = (
+        np.nan_to_num(ret_mat[cash_symbol].to_numpy(dtype=np.float64), nan=0.0)
+        if cash_symbol in ret_mat.columns
+        else np.zeros(len(close_mat), dtype=np.float64)
+    )
+    months = close_mat.index.to_period("M")
+    rebal_mask = pd.Series(months != months.shift(1), index=close_mat.index)
+    cost_rate = float(cost_bps_per_side) / 10_000.0
+
+    out: dict[str, pd.Series] = {}
+    for bname, w_map in specs.items():
+        cols = [sym for sym in w_map if sym in close_mat.columns]
+        if not cols:
+            continue
+        target_vec = np.array([max(0.0, float(w_map[c])) for c in cols], dtype=np.float64)
+        sub_close = close_mat[cols]
+        sub_ret = ret_mat[cols]
+        available = sub_close.notna()
+
+        prev_w = np.zeros(len(cols), dtype=np.float64)
+        port_rets = np.zeros(len(sub_close), dtype=np.float64)
+        for i in range(len(sub_close)):
+            avail_row = available.iloc[i].to_numpy(dtype=bool)
+            day_rets = np.nan_to_num(sub_ret.iloc[i].to_numpy(dtype=np.float64), nan=0.0)
+            cash_w = max(0.0, 1.0 - float(prev_w.sum()))
+            gross = float(np.dot(prev_w, day_rets)) + cash_w * float(cash_rets[i])
+            drifted = prev_w * (1.0 + day_rets)
+            drifted_cash = cash_w * (1.0 + float(cash_rets[i]))
+            denom = float(drifted.sum()) + drifted_cash
+            if denom > 1e-12:
+                drifted = drifted / denom
+            if bool(rebal_mask.iloc[i]) and avail_row.any():
+                eff_target = np.where(avail_row, target_vec, 0.0)
+                if eff_target.sum() > 1e-12:
+                    scale = min(1.0, float(target_vec.sum())) / float(eff_target.sum())
+                    eff_target = eff_target * scale
+                turnover = float(np.abs(eff_target - drifted).sum())
+                cost = turnover * cost_rate
+                prev_w = eff_target
+            else:
+                cost = 0.0
+                prev_w = drifted
+            port_rets[i] = gross - cost
+        out[str(bname)] = pd.Series(port_rets, index=sub_close.index, name=str(bname))
+    return out

@@ -1,10 +1,10 @@
 # ETF 组合模拟盘发布清单
 
-2026-12-22 核对。GitHub 上按名称区分 16 套独立组合（含新增的去 `fear_greed` 核心基本盘 M / N / O / P），合计 71 个策略配置，涉及 34 个已注册策略中的 22 个。每套模拟本金 100 万元，采用 `experimental_paper` 和 `engineering` 口径。组合之间会复用策略与标的，不能把 16 套当成相互独立的风险来源。
+2026-12-25 核对。GitHub 上按名称区分 18 套独立组合（含 `COMBO M–P` 及新增 `COMBO Q / R`），合计 81 个策略配置，涉及 35 个已注册策略。每套模拟本金 100 万元，采用 `experimental_paper` 和 `engineering` 口径。组合之间会复用策略与标的，不能把 18 套当成相互独立的风险来源。
 
 ## 运行清单
 
-北京时间周一至周五错开 5–6 分钟（M/N/O/P 独立槽位 18:44、18:49、18:54、18:59）。表内为计划时间，GitHub 可能排队。组合名称链接到 Actions。A–K、M–P 是静态预算，L 列出基础预算。表内比例是策略配置，实际标的仓位还受信号、现金和组合风控影响。
+北京时间周一至周五错开 5–6 分钟（M/N/O/P 独立槽位 18:44、18:49、18:54、18:59；Q/R 独立槽位 19:04、19:09）。表内为计划时间，GitHub 可能排队。组合名称链接到 Actions。A–K、M–Q 是静态预算，L 列出基础预算，R 在进攻袖套启用 `offensive_sleeve_crash_vol_cap`。表内比例是策略配置，实际标的仓位还受信号、现金和组合风控影响。
 
 | 组合 | 北京时间 | 代码标签与提交 | 策略预算 |
 | --- | --- | --- | --- |
@@ -24,6 +24,8 @@
 | [N · 核心进取四引擎（去 FG）](https://github.com/yuping322/etf-strategy-admission/actions/workflows/paper-combo-n-core-growth-4.yml) | 18:49 | [`paper-combo-n-core-growth-4-r1`](https://github.com/yuping322/etf-strategy-admission/tree/paper-combo-n-core-growth-4-r1) · [`658f36f`](https://github.com/yuping322/etf-strategy-admission/commit/658f36fd9b801081d4c6fc9d2659175be5b9b3b6) | 全球趋势 v2 35%、唐奇安突破 liquid v2 30%、非权益防御平价成长 v2 25%、低波质量 10% |
 | [O · 核心稳健 MACD 四引擎（去 FG）](https://github.com/yuping322/etf-strategy-admission/actions/workflows/paper-combo-o-core-steady-macd-4.yml) | 18:54 | [`paper-combo-o-core-steady-macd-4-r1`](https://github.com/yuping322/etf-strategy-admission/tree/paper-combo-o-core-steady-macd-4-r1) · [`cca5679`](https://github.com/yuping322/etf-strategy-admission/commit/cca56795a348365843692f939b3cf9def3da26c6) | 非权益防御平价成长 v2 40%、唐奇安突破 liquid v2 25%、全球趋势 v2 20%、多资产 MACD 15% |
 | [P · 核心进取纯三引擎（去 FG）](https://github.com/yuping322/etf-strategy-admission/actions/workflows/paper-combo-p-core-growth-pure3.yml) | 18:59 | [`paper-combo-p-core-growth-pure3-r1`](https://github.com/yuping322/etf-strategy-admission/tree/paper-combo-p-core-growth-pure3-r1) · [`cca5679`](https://github.com/yuping322/etf-strategy-admission/commit/cca56795a348365843692f939b3cf9def3da26c6) | 全球趋势 v2 45%、唐奇安突破 liquid v2 30%、非权益防御平价成长 v2 25% |
+| [Q · 正交防御 30 五引擎](https://github.com/yuping322/etf-strategy-admission/actions/workflows/paper-combo-q-ortho-def30.yml) | 19:04 | [`paper-combo-q-ortho-def30-r1`](https://github.com/yuping322/etf-strategy-admission/tree/paper-combo-q-ortho-def30-r1) · [`5b5dbb3`](https://github.com/yuping322/etf-strategy-admission/commit/5b5dbb3717025ed99f1f6422bc7039bbbe5f21e6) | 非权益防御平价 30%、全天候趋势 17.5%、低相关 EPO 17.5%、恐慌逆向 17.5%、全球趋势 17.5% |
+| [R · 正交防御 30 + 急跌控波](https://github.com/yuping322/etf-strategy-admission/actions/workflows/paper-combo-r-ortho-def30-vcap.yml) | 19:09 | [`paper-combo-r-ortho-def30-vcap-r1`](https://github.com/yuping322/etf-strategy-admission/tree/paper-combo-r-ortho-def30-vcap-r1) · [`5b5dbb3`](https://github.com/yuping322/etf-strategy-admission/commit/5b5dbb3717025ed99f1f6422bc7039bbbe5f21e6) | 非权益防御平价 30%（豁免）、全天候趋势 17.5%、低相关 EPO 17.5%、恐慌逆向 17.5%、全球趋势 17.5%（进攻袖套急跌控波 W30/T9%/M30） |
 
 ### 怎样读这些组合
 

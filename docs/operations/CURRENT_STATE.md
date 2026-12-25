@@ -1,5 +1,10 @@
 # 当前状态
 
+## 2026-12-25 · R11：Patch 33 加固与 `COMBO Q / R` 定时模拟盘工作流上线
+
+- **Patch 33 框架加固**（`b426945`）：合入 `33_framework_hardening_on_5b5dbb3.patch` 并完成 `W-04` 补强——`replay_strategy_weights` 增加 `rebalance.type` 回退；`redteam/models.py` 校验 `static_bench_mode` 枚举；`portfolio/enhancements.py`、`portfolio/aggregator.py` 与 `runtime/paper/portfolio_layer.py` 加固 `NaN`/`Inf`/`bool`/非法字符串 Fail-Safe（含 `meta_lookback` 统一走 `_safe_lb`）；`tools/{audit_paper,verify_paper_day}.py` 显式指定 `encoding="utf-8"` 并新增 `test_no_implicit_encoding_in_text_io` AST 守卫；修复 `test_architecture_layer_boundaries.py` 2 处超长行与 `test_redteam_audit.py` 路径稳定性。
+- **`COMBO Q / R` 定时工作流与发布标签**：合入 `paper-combo-q-ortho-def30.yml`（cron `4 11 * * 1-5` / 19:04 CST）与 `paper-combo-r-ortho-def30-vcap.yml`（cron `9 11 * * 1-5` / 19:09 CST），补齐并推送附注标签 `paper-combo-q-ortho-def30-r1` 与 `paper-combo-r-ortho-def30-vcap-r1`（指向 `5b5dbb3`）。全仓现共 **18 套独立组合（`COMBO A–R`）**，配置与工作流 18/18 完整对齐，全局分钟槽位唯一。
+
 ## 2026-12-25 · R10：新增 `etf_ashare_bab_erp_quality`（v1）纯 A 股低波质量 + ERP 波动管理策略包
 
 基于 `origin/main`（`5b5dbb3`）合入 `31_add_etf_ashare_bab_erp_quality_on_c247b91.patch`，新增纯 2014 年前境内 A 股 ETF 低 Beta + 夏普质量 + PIT CSI300 ERP 调控策略（`strategies/etf_ashare_bab_erp_quality/`）及 `ashare_bab_erp_quality_pool`（12 只标的均在 `instrument_catalog.yaml` 与 `instrument_macro_buckets.yaml` 内）：

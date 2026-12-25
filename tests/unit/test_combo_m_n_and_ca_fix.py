@@ -206,6 +206,20 @@ def test_combo_m_and_n_workflows_pinned_and_staggered() -> None:
             "paper-state/combo-p-core-growth-pure3",
             "59 10 * * 1-5",
         ),
+        (
+            "paper-combo-q-ortho-def30.yml",
+            "paper-combo-q-ortho-def30-r1",
+            "config/daily_paper_combo_q.yaml",
+            "paper-state/combo-q-ortho-def30",
+            "4 11 * * 1-5",
+        ),
+        (
+            "paper-combo-r-ortho-def30-vcap.yml",
+            "paper-combo-r-ortho-def30-vcap-r1",
+            "config/daily_paper_combo_r.yaml",
+            "paper-state/combo-r-ortho-def30-vcap",
+            "9 11 * * 1-5",
+        ),
     ]
     for fname, tag, cfg_rel, branch, cron in wf_specs:
         path = REPO_ROOT / ".github" / "workflows" / fname
@@ -224,9 +238,7 @@ def test_combo_m_and_n_workflows_pinned_and_staggered() -> None:
     all_wfs = sorted((REPO_ROOT / ".github" / "workflows").glob("paper-combo-*.yml"))
     all_cfgs = {f"config/{p.name}" for p in (REPO_ROOT / "config").glob("daily_paper_combo_*.yaml")}
     wf_cfgs = {yaml.safe_load(p.read_text(encoding="utf-8"))["env"]["CONFIG_REL"] for p in all_wfs}
-    # COMBO Q is staged for local verification prior to manual GitHub Actions wiring.
-    pending_wf_cfgs = {"config/daily_paper_combo_q.yaml", "config/daily_paper_combo_r.yaml"}
-    assert wf_cfgs == (all_cfgs - pending_wf_cfgs)
+    assert wf_cfgs == all_cfgs
     minutes = [
         int(
             (

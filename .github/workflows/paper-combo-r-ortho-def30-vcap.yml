@@ -1,0 +1,196 @@
+name: "paper-combo-r-ortho-def30-vcap-r1"
+
+on:
+  schedule:
+    # 19:09 Asia/Shanghai (UTC+8) Monday-Friday, staggered after combo-q-ortho-def30
+    - cron: "9 11 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      target_date:
+        description: "Trade date: auto, latest_closed (default), or YYYY-MM-DD"
+        required: false
+        default: "latest_closed"
+      code_ref:
+        description: "Pinned git version tag or ref to execute"
+        required: false
+        default: "paper-combo-r-ortho-def30-vcap-r1"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: paper-combo-r-ortho-def30-vcap
+  cancel-in-progress: false
+
+env:
+  # Code pin: checkout this tag for bugfix / replay. Update name, defaults and SHA together when releasing.
+  CODE_VERSION_TAG: paper-combo-r-ortho-def30-vcap-r1
+  CODE_VERSION_SHA: "5b5dbb3717025ed99f1f6422bc7039bbbe5f21e6"
+  # Stable routine id (matches portfolio_id stem combo_r_ortho_def30_vcap_5_*).
+  COMBO_NAME: combo_r_ortho_def30_vcap_5
+  CONFIG_REL: config/daily_paper_combo_r.yaml
+  STATE_BRANCH: paper-state/combo-r-ortho-def30-vcap
+
+jobs:
+  daily-paper-combo-r-ortho-def30-vcap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout pinned strategy code (${{ inputs.code_ref || env.CODE_VERSION_TAG }})
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.code_ref || env.CODE_VERSION_TAG }}
+          path: app
+          fetch-depth: 1
+
+      - name: Verify scheduled release and extract workflow checks
+        env:
+          INPUT_CODE_REF: ${{ inputs.code_ref || env.CODE_VERSION_TAG }}
+        run: |
+          set -euo pipefail
+          if [[ "$INPUT_CODE_REF" == "$CODE_VERSION_TAG" ]]; then
+            test "$(git -C app rev-parse HEAD)" = "$CODE_VERSION_SHA"
+          fi
+          # Fetch only workflow code, never the full history of all paper branches.
+          git -C app fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git -C app show "$GITHUB_SHA:tools/verify_paper_day.py" > "$RUNNER_TEMP/verify_paper_day.py"
+
+      - name: Prepare isolated state branch (${{ env.STATE_BRANCH }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p paper_state
+          git -C paper_state init -b "$STATE_BRANCH"
+          git -C paper_state config user.name "github-actions[bot]"
+          git -C paper_state config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C paper_state remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          rc=0
+          git -C paper_state ls-remote --exit-code --heads origin "$STATE_BRANCH" >/dev/null 2>&1 || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            git -C paper_state fetch --depth=1 origin "$STATE_BRANCH"
+            git -C paper_state checkout -B "$STATE_BRANCH" FETCH_HEAD
+          elif [ "$rc" -eq 2 ]; then
+            git -C paper_state checkout --orphan "$STATE_BRANCH"
+            printf '# Paper state branch for %s\n' "$COMBO_NAME" > paper_state/README.md
+          else
+            echo "ERROR: git ls-remote failed with exit code ${rc} for branch ${STATE_BRANCH}; refusing to create orphan branch." >&2
+            exit "$rc"
+          fi
+
+      - name: Set up uv and Python environment
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: "app/uv.lock"
+
+      - name: Install frozen dependencies
+        working-directory: app
+        run: uv sync --frozen --no-dev
+
+      - name: Check for an already published paper day
+        id: receipts
+        env:
+          INPUT_TARGET_DATE: ${{ inputs.target_date || 'latest_closed' }}
+        run: |
+          export ETF_XSHG_CALENDAR_OVERRIDES="$PWD/app/config/xshg_calendar_overrides.yaml"
+          app/.venv/bin/python "$RUNNER_TEMP/verify_paper_day.py" prepare "$INPUT_TARGET_DATE" "app/$CONFIG_REL" paper_state
+
+      - name: Run combo-r-ortho-def30-vcap daily paper pipeline
+        id: paper
+        if: steps.receipts.outputs.published != 'true'
+        env:
+          ETF_ADMISSION_WEBHOOK_URL: ${{ secrets.ETF_ADMISSION_WEBHOOK_URL }}
+          ETF_ADMISSION_WEBHOOK_TYPE: ${{ secrets.ETF_ADMISSION_WEBHOOK_TYPE }}
+          ETF_ADMISSION_DINGTALK_WEBHOOK: ${{ secrets.ETF_ADMISSION_DINGTALK_WEBHOOK }}
+          ETF_ADMISSION_DINGTALK_SECRET: ${{ secrets.ETF_ADMISSION_DINGTALK_SECRET }}
+          ETF_ADMISSION_TELEGRAM_CHAT_ID: ${{ secrets.ETF_ADMISSION_TELEGRAM_CHAT_ID }}
+          ETF_ADMISSION_TENCENT_ENDPOINT: ${{ vars.ETF_ADMISSION_TENCENT_ENDPOINT || 'https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get' }}
+          ETF_ADMISSION_NAV_UNIVERSE: global_offensive_4etf_pool
+          INPUT_TARGET_DATE: ${{ inputs.target_date || 'latest_closed' }}
+          INPUT_CODE_REF: ${{ inputs.code_ref || env.CODE_VERSION_TAG }}
+        run: |
+          set -euo pipefail
+          bash app/tools/run_gha_combo_paper.sh \
+            --combo "$COMBO_NAME" \
+            --config "app/$CONFIG_REL" \
+            --work-root "$PWD/paper_state" \
+            --target-date "$INPUT_TARGET_DATE" \
+            --version-tag "$INPUT_CODE_REF" \
+            --sync-nav
+
+          app/.venv/bin/python "$RUNNER_TEMP/verify_paper_day.py" verify "${{ steps.receipts.outputs.day }}" "app/$CONFIG_REL" paper_state
+
+      - name: Persist immutable state & reports to ${{ env.STATE_BRANCH }}
+        if: always()
+        shell: bash
+        env:
+          INPUT_CODE_REF: ${{ inputs.code_ref || env.CODE_VERSION_TAG }}
+          PAPER_OUTCOME: ${{ steps.paper.outcome }}
+        run: |
+          set -euo pipefail
+          [ -d paper_state/.git ] || exit 0
+          if [ "$PAPER_OUTCOME" != "success" ] && [ "$PAPER_OUTCOME" != "failure" ]; then
+            echo "Skipping state persistence because PAPER_OUTCOME=${PAPER_OUTCOME}."
+            exit 0
+          fi
+          cd paper_state
+          if [ "$PAPER_OUTCOME" = "success" ]; then
+            git add -A
+          else
+            for p in reports state/jobs; do
+              if [ -e "$p" ]; then
+                git add -A -- "$p"
+              fi
+            done
+          fi
+          if ! git diff --cached --quiet; then
+            git commit -m "paper(${COMBO_NAME}): $(TZ=Asia/Shanghai date +%F) [${INPUT_CODE_REF}]"
+            pushed=0
+            for attempt in 1 2 3; do
+              if git push origin "HEAD:${STATE_BRANCH}"; then
+                pushed=1
+                break
+              fi
+              if [ "$attempt" -lt 3 ]; then
+                echo "Push attempt ${attempt} failed; fetching and rebasing onto origin/${STATE_BRANCH}..." >&2
+                if ! git fetch origin "$STATE_BRANCH" || ! git rebase --autostash "origin/${STATE_BRANCH}"; then
+                  echo "Fetch or rebase onto origin/${STATE_BRANCH} failed on attempt ${attempt}; aborting rebase." >&2
+                  git rebase --abort 2>/dev/null || true
+                fi
+              fi
+            done
+            if [ "$pushed" -ne 1 ]; then
+              echo "ERROR: failed to push to ${STATE_BRANCH} after 3 attempts." >&2
+              exit 1
+            fi
+          else
+            echo "No state changes to commit."
+          fi
+
+      - name: Upload daily HTML report artifact
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: report-${{ env.COMBO_NAME }}-${{ github.run_number }}
+          path: paper_state/reports
+          retention-days: 30
+          if-no-files-found: ignore
+
+      - name: Notify webhook on workflow failure
+        if: failure() && steps.paper.outcome != 'failure'
+        shell: bash
+        env:
+          ETF_ADMISSION_WEBHOOK_URL: ${{ secrets.ETF_ADMISSION_WEBHOOK_URL }}
+          ETF_ADMISSION_WEBHOOK_TYPE: ${{ secrets.ETF_ADMISSION_WEBHOOK_TYPE }}
+          ETF_ADMISSION_DINGTALK_WEBHOOK: ${{ secrets.ETF_ADMISSION_DINGTALK_WEBHOOK }}
+          ETF_ADMISSION_DINGTALK_SECRET: ${{ secrets.ETF_ADMISSION_DINGTALK_SECRET }}
+          ETF_ADMISSION_TELEGRAM_CHAT_ID: ${{ secrets.ETF_ADMISSION_TELEGRAM_CHAT_ID }}
+          INPUT_CODE_REF: ${{ inputs.code_ref || env.CODE_VERSION_TAG }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ETF_ADMISSION_WEBHOOK_URL:-${ETF_ADMISSION_DINGTALK_WEBHOOK:-}}" ] && [ -f app/tools/notify_webhook.py ]; then
+            python3 app/tools/notify_webhook.py --best-effort \
+              --level error \
+              --title "[ETF Paper ${COMBO_NAME} WORKFLOW FAILED] Run #${{ github.run_number }}" \
+              --message "GitHub Actions workflow failed for \`${COMBO_NAME}\` (ref=\`${INPUT_CODE_REF}\`, run=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})."
+          fi

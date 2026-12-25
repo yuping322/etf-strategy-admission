@@ -73,10 +73,7 @@ LAYER_CONTRACTS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (pkg, (*L2_PACKAGES, *L3_PACKAGES, *L3_FACADES, "cli"))
         for pkg in (*L1_PACKAGES, *L1_FACADES)
     ),
-    *(
-        (pkg, (*L3_PACKAGES, *L3_FACADES, "cli"))
-        for pkg in L2_PACKAGES
-    ),
+    *((pkg, (*L3_PACKAGES, *L3_FACADES, "cli")) for pkg in L2_PACKAGES),
     *(
         (pkg, (*L1_PACKAGES, *L1_FACADES, *L2_PACKAGES, "cli"))
         for pkg in (*L3_PACKAGES, "forward", "paper", "paper_book", "daily_report")
@@ -204,9 +201,7 @@ def _reachable(graph: dict[str, set[str]], starts: list[str]) -> set[str]:
 
 def test_architecture_layer_boundaries_hold_for_existing_packages() -> None:
     # Ensure the contracts actually cover real packages on disk (non-vacuous).
-    checked_files = sum(
-        len(_iter_python_files(PACKAGE_ROOT, src)) for src, _ in LAYER_CONTRACTS
-    )
+    checked_files = sum(len(_iter_python_files(PACKAGE_ROOT, src)) for src, _ in LAYER_CONTRACTS)
     assert checked_files >= 120, f"expected >= 120 files checked, got {checked_files}"
     violations = find_layer_violations(PACKAGE_ROOT)
     assert not violations, "Layer boundary violations:\n" + "\n".join(violations)
@@ -221,9 +216,7 @@ def test_transitive_layer_isolation_holds() -> None:
     ]
     l3_reached = _reachable(graph, l3_starts)
     l3_forbidden = (*L1_PACKAGES, *L1_FACADES, *L2_PACKAGES, "cli")
-    l3_leaks = sorted(
-        m for m in l3_reached if any(_matches_forbidden(m, f) for f in l3_forbidden)
-    )
+    l3_leaks = sorted(m for m in l3_reached if any(_matches_forbidden(m, f) for f in l3_forbidden))
     assert not l3_leaks, f"L3 runtime transitively imports forbidden modules: {l3_leaks}"
 
     l1_starts = [
@@ -233,9 +226,7 @@ def test_transitive_layer_isolation_holds() -> None:
     ]
     l1_reached = _reachable(graph, l1_starts)
     l1_forbidden = (*L2_PACKAGES, *L3_PACKAGES, *L3_FACADES, "cli")
-    l1_leaks = sorted(
-        m for m in l1_reached if any(_matches_forbidden(m, f) for f in l1_forbidden)
-    )
+    l1_leaks = sorted(m for m in l1_reached if any(_matches_forbidden(m, f) for f in l1_forbidden))
     assert not l1_leaks, f"L1 packages transitively import forbidden modules: {l1_leaks}"
 
     l0_starts = [
@@ -249,9 +240,7 @@ def test_transitive_layer_isolation_holds() -> None:
     ]
     l0_reached = _reachable(graph, l0_starts)
     l0_forbidden = (*L1_PACKAGES, *L1_FACADES, *L2_PACKAGES, *L3_PACKAGES, *L3_FACADES, "cli")
-    l0_leaks = sorted(
-        m for m in l0_reached if any(_matches_forbidden(m, f) for f in l0_forbidden)
-    )
+    l0_leaks = sorted(m for m in l0_reached if any(_matches_forbidden(m, f) for f in l0_forbidden))
     assert not l0_leaks, f"L0 packages transitively import forbidden modules: {l0_leaks}"
 
     l2_starts = [
@@ -265,9 +254,7 @@ def test_transitive_layer_isolation_holds() -> None:
     ]
     l2_reached = _reachable(graph, l2_starts)
     l2_forbidden = (*L3_PACKAGES, *L3_FACADES, "cli")
-    l2_leaks = sorted(
-        m for m in l2_reached if any(_matches_forbidden(m, f) for f in l2_forbidden)
-    )
+    l2_leaks = sorted(m for m in l2_reached if any(_matches_forbidden(m, f) for f in l2_forbidden))
     assert not l2_leaks, f"L2 packages transitively import forbidden modules: {l2_leaks}"
 
     # Verify zero eager module cycles across the entire package
@@ -300,8 +287,7 @@ def test_architecture_layer_boundary_verifier_detects_violations(tmp_path: Path)
         (pkg / name).mkdir(parents=True)
 
     (pkg / "core" / "bad.py").write_text(
-        "import etf_strategy_admission.research.backtest\n"
-        "from etf_strategy_admission import cli\n",
+        "import etf_strategy_admission.research.backtest\nfrom etf_strategy_admission import cli\n",
         encoding="utf-8",
     )
     (pkg / "runtime" / "bad.py").write_text(
@@ -382,9 +368,14 @@ def test_csv_readers_preserve_leading_zero_security_codes(tmp_path: Path) -> Non
 
 
 def test_no_deprecated_pct_change_default_fill_method() -> None:
-    """Forbid bare .pct_change() without fill_method=None across src/, tools/, scripts/, and strategies_candidates/."""
+    """Forbid bare .pct_change() without fill_method=None across repo Python trees."""
     repo_root = Path(__file__).resolve().parents[2]
-    scan_roots = (PACKAGE_ROOT, repo_root / "tools", repo_root / "scripts", repo_root / "strategies_candidates")
+    scan_roots = (
+        PACKAGE_ROOT,
+        repo_root / "tools",
+        repo_root / "scripts",
+        repo_root / "strategies_candidates",
+    )
     violations: list[str] = []
     for root in scan_roots:
         if not root.is_dir():
@@ -419,3 +410,31 @@ def test_no_raw_to_datetime_normalize_in_redteam() -> None:
                 rel = py_file.relative_to(PACKAGE_ROOT).as_posix()
                 violations.append(f"{rel}:{lineno}: use normalize_shanghai_dates instead")
     assert not violations, "Raw to_datetime().dt.normalize() in redteam:\n" + "\n".join(violations)
+
+
+def test_no_implicit_encoding_in_text_io() -> None:
+    """Require explicit encoding= on Path.read_text/write_text across src/, tools/, scripts/."""
+    repo_root = Path(__file__).resolve().parents[2]
+    scan_roots = (PACKAGE_ROOT, repo_root / "tools", repo_root / "scripts")
+    violations: list[str] = []
+    for root in scan_roots:
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            rel = path.relative_to(repo_root).as_posix()
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr in {"read_text", "write_text"}
+                ):
+                    kw_names = {kw.arg for kw in node.keywords if kw.arg is not None}
+                    if "encoding" not in kw_names:
+                        violations.append(f"{rel}:{node.lineno}")
+    assert violations == [], (
+        "All read_text()/write_text() calls must specify encoding='utf-8':\n"
+        + "\n".join(violations)
+    )

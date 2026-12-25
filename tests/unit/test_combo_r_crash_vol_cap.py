@@ -114,9 +114,7 @@ def test_crash_vol_cap_ignores_bull_surge_and_trims_only_offensive_in_crash() ->
     agg_crash = allocator.aggregate(targets, strategy_returns_pit=crash_rets)
     assert math.isclose(agg_crash.target_weights["511010.SH"], 0.300, rel_tol=1e-9)
     for code in ("510300.SH", "510500.SH", "159915.SZ", "513100.SH"):
-        assert math.isclose(
-            agg_crash.target_weights[code], 0.175 * expected_scale, rel_tol=1e-9
-        )
+        assert math.isclose(agg_crash.target_weights[code], 0.175 * expected_scale, rel_tol=1e-9)
     assert math.isclose(agg_crash.cash_weight, 0.70 * (1.0 - expected_scale), abs_tol=1e-9)
 
     # Case 3: Insufficient history (< min_history=15) -> fail-safe scale 1.0
@@ -125,3 +123,43 @@ def test_crash_vol_cap_ignores_bull_surge_and_trims_only_offensive_in_crash() ->
         min_history=15,
     )
     assert short_scale == 1.0
+
+
+def test_crash_vol_cap_fail_safe_on_nan_min_scale_and_bool_params() -> None:
+    import math
+
+    dates = pd.bdate_range("2024-01-02", periods=40)
+    # Sharp downtrend with high vol to trigger crash regime
+    rets = pd.Series([-0.03 if i % 2 == 0 else 0.01 for i in range(40)], index=dates)
+    scale_nan = compute_offensive_sleeve_crash_vol_scale(rets, min_scale=float("nan"))
+    assert math.isfinite(scale_nan) and scale_nan == 1.0
+    scale_inf = compute_offensive_sleeve_crash_vol_scale(rets, min_scale=float("inf"))
+    assert math.isfinite(scale_inf) and scale_inf == 1.0
+
+    # Bool / invalid string params in policy must fall back safely without raising or NaN weights.
+    from dataclasses import replace
+
+    base_policy = load_portfolio_policy(REPO_ROOT / "config/portfolio_policy_combo_r.yaml")
+    bad_cap_cfg = {
+        **base_policy.offensive_sleeve_crash_vol_cap,
+        "target_vol": True,
+        "vol_lookback": "not_a_number",
+        "ma_lookback": False,
+        "min_scale": float("nan"),
+        "min_history": "bad",
+    }
+    bad_policy = replace(base_policy, offensive_sleeve_crash_vol_cap=bad_cap_cfg)
+    targets = {
+        ("etf_zero_eq_defensive_parity", "v1"): {"511010.SH": 1.0},
+        ("etf_all_weather_trend", "v1"): {"510300.SH": 1.0},
+        ("etf_epo_lowcorr", "v1"): {"510500.SH": 1.0},
+        ("etf_contrarian_fear_greed", "v1"): {"159915.SZ": 1.0},
+        ("etf_global_offensive_trend", "v1"): {"513100.SH": 1.0},
+    }
+    crash_rets = pd.DataFrame(
+        {(s.strategy_id, s.version): rets for s in bad_policy.strategy_weights},
+        index=dates,
+    )
+    agg = PortfolioAllocator(bad_policy).aggregate(targets, strategy_returns_pit=crash_rets)
+    assert all(math.isfinite(v) for v in agg.target_weights.values())
+    assert math.isfinite(agg.cash_weight)

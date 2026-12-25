@@ -102,9 +102,7 @@ def test_no_futurewarning_on_prelisting_nans_and_same_avg_benchmark() -> None:
         rows.append({"trade_date": d, "security_code": "510300.SH", "open": p_a, "close": p_a})
         if i >= 40:
             p_b = 1.0 + i * 0.0005
-            rows.append(
-                {"trade_date": d, "security_code": "511010.SH", "open": p_b, "close": p_b}
-            )
+            rows.append({"trade_date": d, "security_code": "511010.SH", "open": p_b, "close": p_b})
     prices = pd.DataFrame(rows)
     w_df = pd.DataFrame(
         [
@@ -228,3 +226,25 @@ def test_passport_verify_rejects_failed_redteam_block(tmp_path: Path) -> None:
     assert not res.valid
     assert any("REDTEAM_VERDICT_NOT_PASS" in e for e in res.errors)
 
+
+def test_redteam_threshold_comparators_fail_closed_on_non_finite() -> None:
+    from etf_strategy_admission.admission.redteam.gates_rt import _breaches_max, _breaches_min
+
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        assert _breaches_min(bad, -999.0) is True
+        assert _breaches_max(bad, 999.0) is True
+    assert _breaches_min(0.10, 0.05) is False
+    assert _breaches_min(0.04, 0.05) is True
+    assert _breaches_max(0.10, 0.20) is False
+    assert _breaches_max(0.25, 0.20) is True
+
+
+def test_redteam_policy_rejects_invalid_static_bench_mode(tmp_path: Path) -> None:
+    base_text = (REPO_ROOT / "config" / "redteam_policy.yaml").read_text(encoding="utf-8")
+    bad_policy = tmp_path / "bad_redteam_policy.yaml"
+    bad_policy.write_text(
+        base_text.replace("same_avg_weight_monthly_rebalance", "typo_invalid_mode"),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="unsupported rt1_pool_bias.static_benchmark.mode"):
+        load_redteam_policy(bad_policy)

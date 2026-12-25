@@ -144,14 +144,26 @@ class RedTeamVerdict:
                 gate_id: {
                     "status": res.status,
                     "reasons": list(res.reasons),
-                    "metrics": {
-                        mk: _safe_float(mv)
-                        for mk, mv in sorted(res.metrics.items())
-                    },
+                    "metrics": {mk: _safe_float(mv) for mk, mv in sorted(res.metrics.items())},
                 }
                 for gate_id, res in sorted(self.checks.items())
             },
         }
+
+
+VALID_STATIC_BENCH_MODES: frozenset[str] = frozenset(
+    {"equal_weight_monthly_rebalance", "same_avg_weight_monthly_rebalance"}
+)
+
+
+def _validate_static_bench_mode(raw: Any) -> str:
+    mode = str(raw).strip()
+    if mode not in VALID_STATIC_BENCH_MODES:
+        raise ValueError(
+            f"unsupported rt1_pool_bias.static_benchmark.mode: {mode!r}; "
+            f"expected one of {sorted(VALID_STATIC_BENCH_MODES)}"
+        )
+    return mode
 
 
 def load_redteam_policy(path: str | Path) -> RedTeamPolicy:
@@ -175,10 +187,7 @@ def load_redteam_policy(path: str | Path) -> RedTeamPolicy:
     rt4_boot = rt4.get("bootstrap", {})
     rt5 = raw.get("rt5_marginal_contribution", {})
 
-    subs = {
-        str(k): tuple(str(x) for x in v)
-        for k, v in dict(rt1.get("substitutions", {})).items()
-    }
+    subs = {str(k): tuple(str(x) for x in v) for k, v in dict(rt1.get("substitutions", {})).items()}
     crisis_windows = tuple(
         CrisisWindow(name=str(w["name"]), start=str(w["start"]), end=str(w["end"]))
         for w in rt2.get("crisis_windows", [])
@@ -196,10 +205,8 @@ def load_redteam_policy(path: str | Path) -> RedTeamPolicy:
         min_warmup_trading_days=int(inv.get("min_warmup_trading_days", 60)),
         substitutions=subs,
         expanded_pool_name=str(rt1.get("expanded_pool_name", "stress_expanded_50etf_pool")),
-        static_bench_mode=str(
-            rt1.get("static_benchmark", {}).get(
-                "mode", "same_avg_weight_monthly_rebalance"
-            )
+        static_bench_mode=_validate_static_bench_mode(
+            rt1.get("static_benchmark", {}).get("mode", "same_avg_weight_monthly_rebalance")
         ),
         static_bench_cost_bps=float(rt1.get("static_benchmark", {}).get("cost_bps_per_side", 5.0)),
         min_alpha_vs_static_ann=float(rt1_th.get("min_alpha_vs_static_ann", 0.005)),
@@ -207,9 +214,7 @@ def load_redteam_policy(path: str | Path) -> RedTeamPolicy:
         max_single_drop_sharpe_decay=float(rt1_th.get("max_single_drop_sharpe_decay", 0.45)),
         reject_placeholder_listing_dates=tuple(
             str(d)
-            for d in rt2.get(
-                "reject_placeholder_listing_dates", ["2015-01-01", "1970-01-01"]
-            )
+            for d in rt2.get("reject_placeholder_listing_dates", ["2015-01-01", "1970-01-01"])
         ),
         crisis_windows=crisis_windows,
         max_unlisted_stealth_cash_ratio=float(rt2.get("max_unlisted_stealth_cash_ratio", 0.15)),

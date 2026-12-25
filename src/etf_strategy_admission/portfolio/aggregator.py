@@ -233,9 +233,7 @@ def load_portfolio_policy(path: str | Path) -> PortfolioPolicy:
     )
     raw_crash_cap = raw.get("offensive_sleeve_crash_vol_cap")
     offensive_sleeve_crash_vol_cap: dict[str, object] = (
-        {str(k): v for k, v in raw_crash_cap.items()}
-        if isinstance(raw_crash_cap, Mapping)
-        else {}
+        {str(k): v for k, v in raw_crash_cap.items()} if isinstance(raw_crash_cap, Mapping) else {}
     )
     return PortfolioPolicy(
         schema_version=str(raw.get("schema_version", "")),
@@ -343,7 +341,6 @@ class PortfolioAllocator:
             return {key: val * total_budget for key, val in resolved.items()}
         return {key: (val / comp_sum) * total_budget for key, val in resolved.items()}
 
-
     def _apply_offensive_crash_vol_cap(
         self,
         effective_weights: dict[tuple[str, str], float],
@@ -411,11 +408,23 @@ class PortfolioAllocator:
 
         def _f(name: str, default: float) -> float:
             val = cfg.get(name, default)
-            return float(val) if isinstance(val, (int, float, str)) else default
+            if isinstance(val, bool) or not isinstance(val, (int, float, str)):
+                return default
+            try:
+                parsed = float(val)
+            except ValueError:
+                return default
+            return parsed if math.isfinite(parsed) else default
 
         def _i(name: str, default: int) -> int:
             val = cfg.get(name, default)
-            return int(val) if isinstance(val, (int, float, str)) else default
+            if isinstance(val, bool) or not isinstance(val, (int, float, str)):
+                return default
+            try:
+                parsed = float(val)
+            except ValueError:
+                return default
+            return int(parsed) if math.isfinite(parsed) else default
 
         scale = compute_offensive_sleeve_crash_vol_scale(
             off_ret,
@@ -426,7 +435,7 @@ class PortfolioAllocator:
             min_scale=_f("min_scale", 0.20),
             min_history=_i("min_history", 15),
         )
-        if scale >= 1.0 - 1e-12:
+        if not math.isfinite(scale) or scale >= 1.0 - 1e-12:
             return effective_weights
 
         off_key_set = set(off_keys)

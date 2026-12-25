@@ -143,7 +143,9 @@ def replay_strategy_weights(
     if skip_non_rebalance_days and all_dates:
         reb_obj = getattr(runtime, "rebalance", None) or profile.raw.get("rebalance")
         reb_freq = (
-            str(reb_obj.get("frequency") or reb_obj.get("cadence") or "").lower()
+            str(
+                reb_obj.get("frequency") or reb_obj.get("cadence") or reb_obj.get("type") or ""
+            ).lower()
             if isinstance(reb_obj, Mapping)
             else str(getattr(reb_obj, "frequency", "") or "").lower()
         )
@@ -153,9 +155,7 @@ def replay_strategy_weights(
                 s_all[s_all.dt.to_period("M") != s_all.dt.to_period("M").shift(-1)]
             )
         elif reb_freq in ("weekly", "biweekly"):
-            wk_ends = list(
-                s_all[s_all.dt.to_period("W") != s_all.dt.to_period("W").shift(-1)]
-            )
+            wk_ends = list(s_all[s_all.dt.to_period("W") != s_all.dt.to_period("W").shift(-1)])
             rebal_date_set = set(wk_ends[::2] if reb_freq == "biweekly" else wk_ends)
 
     for as_of in all_dates:

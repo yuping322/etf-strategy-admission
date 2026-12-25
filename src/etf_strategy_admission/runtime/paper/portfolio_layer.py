@@ -240,16 +240,22 @@ def _run_portfolio_layer(
 
         strategy_returns_pit: pd.DataFrame | None = None
         if use_meta_weights or use_crash_vol_cap:
+
+            def _safe_lb(raw_val: object, default: int, minimum: int = 2) -> int:
+                if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float, str)):
+                    return default
+                try:
+                    parsed = float(raw_val)
+                except ValueError:
+                    return default
+                return max(minimum, int(parsed)) if math.isfinite(parsed) else default
+
             meta_cfg = policy.meta_weighting or {}
-            raw_mlb = meta_cfg.get("lookback", 60)
-            meta_lookback = max(5, int(raw_mlb)) if isinstance(raw_mlb, (int, float, str)) else 60
-            raw_cv = crash_cap_cfg.get("vol_lookback", 30)
-            raw_cm = crash_cap_cfg.get("ma_lookback", 30)
-            raw_cs = crash_cap_cfg.get("short_return_lookback", 10)
+            meta_lookback = _safe_lb(meta_cfg.get("lookback", 60), 60, minimum=5)
             crash_lb = max(
-                int(raw_cv) if isinstance(raw_cv, (int, float, str)) else 30,
-                int(raw_cm) if isinstance(raw_cm, (int, float, str)) else 30,
-                (int(raw_cs) if isinstance(raw_cs, (int, float, str)) else 10) + 2,
+                _safe_lb(crash_cap_cfg.get("vol_lookback", 30), 30),
+                _safe_lb(crash_cap_cfg.get("ma_lookback", 30), 30),
+                _safe_lb(crash_cap_cfg.get("short_return_lookback", 10), 10) + 2,
             )
             meta_lookback = max(meta_lookback, crash_lb)
             paper_book_root = state_root / "paper"

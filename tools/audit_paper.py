@@ -17,7 +17,7 @@ def git(*args: str) -> str:
 
 
 def check(wf: Path, day: str) -> None:
-    data = yaml.safe_load(wf.read_text())
+    data = yaml.safe_load(wf.read_text(encoding="utf-8"))
     env = data["env"]
     tag = env["CODE_VERSION_TAG"]
     branch = env["STATE_BRANCH"]
@@ -51,11 +51,11 @@ def main() -> None:
     day = trade_day(os.getenv("TARGET_DATE") or "auto", now.normalize() - pd.Timedelta(minutes=1))
     files = sorted(Path(".github/workflows").glob("paper-combo-*.yml"))
     expected = {str(p) for p in Path("config").glob("daily_paper_combo_*.yaml")}
-    actual = [yaml.safe_load(p.read_text())["env"]["CONFIG_REL"] for p in files]
+    actual = [yaml.safe_load(p.read_text(encoding="utf-8"))["env"]["CONFIG_REL"] for p in files]
     if not files or set(actual) != expected or len(files) != len(expected):
         raise SystemExit("Mismatch between combo configs and scheduled workflows")
     failures = 0
-    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as out:
+    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as out:
         print(f"## ETF paper · {day}", file=out)
         for wf in files:
             try:

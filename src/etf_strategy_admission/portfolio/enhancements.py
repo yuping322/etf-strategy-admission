@@ -415,7 +415,8 @@ def compute_offensive_sleeve_crash_vol_scale(
         return 1.0
 
     tv = float(target_vol)
-    lo = float(np.clip(min_scale, 0.0, 1.0))
-    if not math.isfinite(tv) or tv <= 0.0:
+    ms = float(min_scale)
+    if not math.isfinite(tv) or tv <= 0.0 or not math.isfinite(ms):
         return 1.0
+    lo = float(np.clip(ms, 0.0, 1.0))
     return float(np.clip(tv / ann_vol, lo, 1.0))

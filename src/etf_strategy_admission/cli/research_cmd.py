@@ -45,6 +45,8 @@ def register_parsers(sub: Any) -> None:
     portfolio_bt.add_argument("--end-date", default=None)
     portfolio_bt.add_argument("--initial-capital", type=float, default=1_000_000.0)
     portfolio_bt.add_argument("--project-root", type=Path, default=Path("."))
+    portfolio_bt.add_argument("--strategy-root", type=Path, default=None)
+    portfolio_bt.add_argument("--universe-config", type=Path, default=None)
     portfolio_bt.add_argument("--installed-registry", action="store_true")
     portfolio_bt.add_argument("--require-bundle-manifest", action="store_true")
 
@@ -92,14 +94,26 @@ def handle_portfolio_backtest(args: argparse.Namespace) -> int:
         args.parquet_root,
         require_manifest=bool(args.require_bundle_manifest),
     )
-    bt_registry = (
-        cli_attr("discover_installed_strategy_registry")(bt_provider.instrument_master())
-        if args.installed_registry
-        else cli_attr("discover_strategy_registry")(
-            args.project_root, bt_provider.instrument_master()
+    if args.installed_registry:
+        bt_registry = cli_attr("discover_installed_strategy_registry")(
+            bt_provider.instrument_master()
         )
+    elif args.strategy_root is not None:
+        bt_registry = cli_attr("discover_strategy_registry")(
+            args.project_root,
+            bt_provider.instrument_master(),
+            strategy_root=args.strategy_root,
+        )
+    else:
+        bt_registry = cli_attr("discover_strategy_registry")(
+            args.project_root,
+            bt_provider.instrument_master(),
+        )
+    uni_path = (
+        args.universe_config.resolve()
+        if args.universe_config is not None
+        else args.project_root.resolve() / "config" / "universe_memberships.yaml"
     )
-    uni_path = args.project_root.resolve() / "config" / "universe_memberships.yaml"
     receipt = run_portfolio_backtest(
         policy_path=args.portfolio_policy,
         provider=bt_provider,

@@ -504,13 +504,19 @@ def _package_identity(bundle: Path, entrypoint: str = "") -> tuple[str, str]:
     path = bundle / "pyproject.toml"
     if not path.exists():
         module_name = entrypoint.split(":", 1)[0]
-        distributions = importlib.metadata.packages_distributions().get(module_name, [])
-        if distributions:
-            name = distributions[0]
-            try:
-                return name, importlib.metadata.version(name)
-            except importlib.metadata.PackageNotFoundError:
-                pass
+        pkg_map = importlib.metadata.packages_distributions()
+        candidates = [module_name]
+        top_level = module_name.split(".", 1)[0]
+        if top_level and top_level != module_name:
+            candidates.append(top_level)
+        for key in candidates:
+            distributions = pkg_map.get(key, [])
+            if distributions:
+                name = distributions[0]
+                try:
+                    return name, importlib.metadata.version(name)
+                except importlib.metadata.PackageNotFoundError:
+                    pass
         return "", ""
     raw = tomllib.loads(path.read_text(encoding="utf-8"))
     project = raw.get("project", {})

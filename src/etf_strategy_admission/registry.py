@@ -58,7 +58,12 @@ class StrategyRegistry:
         return sorted(self._items.values(), key=lambda item: (item.strategy_id, item.version))
 
 
-def discover_strategy_registry(project_root: Path, metadata: pd.DataFrame) -> StrategyRegistry:
+def discover_strategy_registry(
+    project_root: Path,
+    metadata: pd.DataFrame,
+    *,
+    strategy_root: Path | None = None,
+) -> StrategyRegistry:
     """Discover self-contained strategy bundles under ``strategies/``.
 
     A bundle owns its card, profiles, data requirements and strategy module.
@@ -66,7 +71,7 @@ def discover_strategy_registry(project_root: Path, metadata: pd.DataFrame) -> St
     of strategy classes.  Modules are loaded in isolation via
     :func:`importlib.util.spec_from_file_location` without mutating ``sys.path``.
     """
-    root = project_root / "strategies"
+    root = strategy_root.resolve() if strategy_root is not None else (project_root / "strategies")
     registry = StrategyRegistry()
     if not root.exists():
         return registry
@@ -239,6 +244,21 @@ def _prepare_entrypoint(
 
 
 def _installed_bundle_root(entrypoint: Any) -> Path:
+    module_name = str(
+        getattr(entrypoint, "module", "") or str(getattr(entrypoint, "value", "")).split(":", 1)[0]
+    )
+    if module_name:
+        try:
+            mod = importlib.import_module(module_name)
+            mod_file = getattr(mod, "__file__", None)
+            if mod_file:
+                mod_dir = Path(mod_file).resolve().parent
+                if (mod_dir / "strategy.yaml").is_file():
+                    return mod_dir
+                if (mod_dir.parent / "strategy.yaml").is_file():
+                    return mod_dir.parent
+        except Exception:
+            pass
     distribution = getattr(entrypoint, "dist", None)
     if distribution is None:
         raise ValueError(f"installed strategy entrypoint has no distribution: {entrypoint}")

@@ -16,7 +16,11 @@ from ..core.hashing import sha256_file
 from ..core.io import load_strict_json
 from ..data.parquet_provider import ParquetETFProvider
 from ..data.requirements import load_data_requirements
-from ..registry import RegisteredStrategy, discover_strategy_registry
+from ..registry import (
+    RegisteredStrategy,
+    discover_installed_strategy_registry,
+    discover_strategy_registry,
+)
 from ..runner_support import fixture_provider
 from .common import emit_json
 
@@ -75,6 +79,8 @@ def register_parsers(sub: Any) -> None:
         "--profile", required=True, help="profile_id under strategies/<id>/profiles/"
     )
     admit.add_argument("--project-root", type=Path, default=Path.cwd())
+    admit.add_argument("--strategy-root", type=Path, default=None)
+    admit.add_argument("--installed-registry", action="store_true")
     admit.add_argument("--parquet-root", type=Path, default=None)
     admit.add_argument("--prices-parquet", type=Path, default=None)
     admit.add_argument("--instruments-parquet", type=Path, default=None)
@@ -127,6 +133,8 @@ def register_parsers(sub: Any) -> None:
     )
     pver.add_argument("--passport", type=Path, required=True)
     pver.add_argument("--project-root", type=Path, default=Path.cwd())
+    pver.add_argument("--strategy-root", type=Path, default=None)
+    pver.add_argument("--installed-registry", action="store_true")
     pver.add_argument("--verify-weights", action="store_true", default=True)
     pver.add_argument("--no-verify-weights", dest="verify_weights", action="store_false")
     pver.add_argument("--no-verify-logic", dest="verify_logic", action="store_false", default=True)
@@ -182,7 +190,12 @@ def handle_admit_check(args: argparse.Namespace) -> int:
         )
         return 2
 
-    registry = discover_strategy_registry(project_root, instruments)
+    if args.installed_registry:
+        registry = discover_installed_strategy_registry(instruments)
+    else:
+        registry = discover_strategy_registry(
+            project_root, instruments, strategy_root=args.strategy_root
+        )
     registered = registry.resolve(args.strategy, args.version)
 
     extra_datasets: dict[str, pd.DataFrame] = {}
@@ -255,7 +268,12 @@ def handle_passport_verify(args: argparse.Namespace) -> int:
             instruments = ParquetETFProvider(args.parquet_root).instrument_master()
         else:
             instruments = fixture_provider().instrument_master()
-        registry = discover_strategy_registry(project_root, instruments)
+        if args.installed_registry:
+            registry = discover_installed_strategy_registry(instruments)
+        else:
+            registry = discover_strategy_registry(
+                project_root, instruments, strategy_root=args.strategy_root
+            )
         try:
             raw_p = load_strict_json(args.passport)
         except (OSError, ValueError, json.JSONDecodeError) as exc:

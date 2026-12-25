@@ -7,7 +7,11 @@ from pathlib import Path
 import pandas as pd
 
 from .data.fixture_provider import FixtureProvider
-from .registry import StrategyRegistry, discover_strategy_registry
+from .registry import (
+    StrategyRegistry,
+    discover_installed_strategy_registry,
+    discover_strategy_registry,
+)
 
 
 def fixture_provider() -> FixtureProvider:
@@ -73,4 +77,16 @@ def fixture_provider() -> FixtureProvider:
 
 
 def fixture_registry(project_root: Path) -> StrategyRegistry:
-    return discover_strategy_registry(project_root, fixture_provider().instrument_master())
+    instruments = fixture_provider().instrument_master()
+    strategies_dir = project_root / "strategies"
+    if strategies_dir.is_dir() and any(strategies_dir.rglob("strategy.yaml")):
+        return discover_strategy_registry(project_root, instruments)
+    installed = discover_installed_strategy_registry(instruments)
+    if installed.list():
+        return installed
+    fixtures_dir = project_root / "tests" / "fixtures" / "strategies"
+    if fixtures_dir.is_dir():
+        return discover_strategy_registry(
+            project_root, instruments, strategy_root=fixtures_dir
+        )
+    return StrategyRegistry()

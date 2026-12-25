@@ -17,10 +17,12 @@ BOOTSTRAP_DAYS="${ETF_ADMISSION_BOOTSTRAP_DAYS:-760}"
 TENCENT_ENDPOINT="${ETF_ADMISSION_TENCENT_ENDPOINT:-https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get}"
 SYNC_MACRO="${ETF_ADMISSION_SYNC_MACRO:-0}"
 SYNC_NAV="${ETF_ADMISSION_BOOTSTRAP_WITH_NAV:-0}"
+USE_INSTALLED_REGISTRY="${ETF_ADMISSION_INSTALLED_REGISTRY:-0}"
+MACRO_MODE="${ETF_ADMISSION_MACRO_MODE:-}"
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --combo|--config|--work-root|--target-date|--python|--cli|--version-tag)
+    --combo|--config|--work-root|--target-date|--python|--cli|--version-tag|--macro-mode)
       if [ "$#" -lt 2 ]; then
         echo "missing value for argument: $1" >&2
         exit 2
@@ -33,8 +35,13 @@ while [ "$#" -gt 0 ]; do
         --python) PYTHON_BIN="$2" ;;
         --cli) CLI_BIN="$2" ;;
         --version-tag) CODE_VERSION_TAG="$2" ;;
+        --macro-mode) MACRO_MODE="$2" ;;
       esac
       shift 2
+      ;;
+    --installed-registry)
+      USE_INSTALLED_REGISTRY="1"
+      shift 1
       ;;
     --sync-macro)
       SYNC_MACRO="1"
@@ -300,13 +307,25 @@ if [ "$SYNC_MACRO" = "1" ]; then
   macro_timeout=()
   if command -v timeout >/dev/null; then macro_timeout=(timeout 240); fi
   macro_args=()
-  case "$COMBO_NAME" in
-    combo_e_macro_qdii_5) macro_args+=(--skip-fx) ;;
-    combo_k_g55_exfi20_gates25) macro_args+=(--fx-only) ;;
-  esac
+  if [ -n "$MACRO_MODE" ]; then
+    case "$MACRO_MODE" in
+      full) ;;
+      no-fx) macro_args+=(--skip-fx) ;;
+      fx-only) macro_args+=(--fx-only) ;;
+      *)
+        echo "[${COMBO_NAME}] ERROR: unsupported --macro-mode '${MACRO_MODE}' (expected full|no-fx|fx-only)" >&2
+        exit 2
+        ;;
+    esac
+  else
+    case "$COMBO_NAME" in
+      combo_e_macro_qdii_5) macro_args+=(--skip-fx) ;;
+      combo_k_g55_exfi20_gates25) macro_args+=(--fx-only) ;;
+    esac
+  fi
   macro_ok=0
   for attempt in 1 2 3; do
-    if [ "$attempt" -gt 1 ] && [ "$COMBO_NAME" = "combo_k_g55_exfi20_gates25" ]; then
+    if [ "$attempt" -gt 1 ] && { [ "$MACRO_MODE" = "fx-only" ] || [ -z "$MACRO_MODE" -a "$COMBO_NAME" = "combo_k_g55_exfi20_gates25" ]; }; then
       macro_args=(--fx-only --fx-source fred)
     fi
     if "${macro_timeout[@]}" "$PYTHON_BIN" "$REPO_ROOT/scripts/fetch_macro_datasets_akshare.py" \
@@ -318,7 +337,7 @@ if [ "$SYNC_MACRO" = "1" ]; then
     echo "[${COMBO_NAME}] Macro dataset sync attempt ${attempt} failed; retrying..." >&2
     sleep $((attempt * 10))
   done
-  if [ "$macro_ok" -ne 1 ] && [ "$COMBO_NAME" != "combo_e_macro_qdii_5" ]; then
+  if [ "$macro_ok" -ne 1 ] && [ "$MACRO_MODE" != "no-fx" ] && ! { [ -z "$MACRO_MODE" ] && [ "$COMBO_NAME" = "combo_e_macro_qdii_5" ]; }; then
     echo "[${COMBO_NAME}] Full macro sync failed; attempting --fx-only (FRED DEXCHUS) fallback..." >&2
     if "${macro_timeout[@]}" "$PYTHON_BIN" "$REPO_ROOT/scripts/fetch_macro_datasets_akshare.py" \
       --output-dir "$ACTIVE_BUNDLE" \
@@ -389,6 +408,10 @@ fi
 # 2. Execute daily paper run (also renders HTML report automatically)
 STAGE="daily_paper_run"
 JOB_JSON="$RUNTIME_DIR/job_manifest.json"
+REGISTRY_ARGS=()
+if [ "$USE_INSTALLED_REGISTRY" = "1" ] || [ ! -d "$REPO_ROOT/strategies" ]; then
+  REGISTRY_ARGS+=(--installed-registry)
+fi
 set +e
 "$CLI_BIN" daily-paper-run \
   --config "$CONFIG" \
@@ -396,7 +419,8 @@ set +e
   --state-dir "$STATE_ROOT" \
   --report-dir "$REPORT_ROOT" \
   --parquet-root "$ACTIVE_BUNDLE" \
-  --project-root "$REPO_ROOT" > "$JOB_JSON"
+  --project-root "$REPO_ROOT" \
+  "${REGISTRY_ARGS[@]}" > "$JOB_JSON"
 RUN_RC=$?
 set -e
 

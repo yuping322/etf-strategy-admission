@@ -1,0 +1,16 @@
+{
+  "accounting_status": "PASS",
+  "cash_sha256": "8d2f297d0d0ba5c7ec7e60ade929df66a1787a1f496983a529a9c74259008e7a",
+  "corporate_actions": [],
+  "created_at": "2026-12-25T17:00:10.923075+00:00",
+  "daily_pnl_sha256": "59bfe31f694a39fb14b0a0fb0cbbd351fcd0b65a7277cb8686672f2ddef35e0a",
+  "execution_sha256": "2e1cfa82b035c26cbbbdae632cea070514eb8b773f616aaeaf668e2f0be8f10d",
+  "holdings_sha256": "5c81ffb9b7f47ad193af20eca21298d34f979be885c9ff4e66a6ca48afb7e170",
+  "operational_timeliness": "ON_TIME",
+  "plan_manifest_sha256": "11f09f24b976cbc000f797b7143610b2b587e6360a4bb5376e58a9f0d585ce26",
+  "schema_version": "paper_session/4.0",
+  "session_id": "etf_contrarian_fear_greed_v1_2026-12-24",
+  "settlement_date": "2026-12-25",
+  "settlement_status": "T1_SETTLED",
+  "split_ratios": {}
+}

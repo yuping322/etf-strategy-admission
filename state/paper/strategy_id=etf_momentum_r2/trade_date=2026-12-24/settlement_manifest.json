@@ -1,0 +1,16 @@
+{
+  "accounting_status": "PASS",
+  "cash_sha256": "fd3ccc22922fcca6a9af495f4696a16525c782394879b11f970763ebfa62e3e4",
+  "corporate_actions": [],
+  "created_at": "2026-12-25T17:00:08.409430+00:00",
+  "daily_pnl_sha256": "6ba921f2fed9af74f95dfb7e40af53990ab9ad7e66e3eb7aed6107a501d09218",
+  "execution_sha256": "2e1cfa82b035c26cbbbdae632cea070514eb8b773f616aaeaf668e2f0be8f10d",
+  "holdings_sha256": "12399fa072fbc565f2e119449f7e4d929c2a1833e0dd48238c91771b17fdba37",
+  "operational_timeliness": "ON_TIME",
+  "plan_manifest_sha256": "c012aca2bde9f1542c7f53612fbff96d577d9444cc456420fe962a5ebddad43d",
+  "schema_version": "paper_session/4.0",
+  "session_id": "etf_momentum_r2_v1_2026-12-24",
+  "settlement_date": "2026-12-25",
+  "settlement_status": "T1_SETTLED",
+  "split_ratios": {}
+}

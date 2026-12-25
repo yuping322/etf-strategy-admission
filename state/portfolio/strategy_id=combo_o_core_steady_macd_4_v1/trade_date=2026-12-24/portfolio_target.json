@@ -1,0 +1,97 @@
+{
+  "attribution_by_code": {
+    "159985.SZ": {
+      "etf_global_offensive_trend/v1": 0.09000000000000001,
+      "etf_zero_eq_defensive_parity/v1": 0.09320943756782107
+    },
+    "510880.SH": {
+      "etf_cta_donchian/v1": 0.026901747730809465,
+      "etf_multi_sleeve_macd/v1": 0.01875
+    },
+    "511010.SH": {
+      "etf_cta_donchian/v1": 0.06249999999999999,
+      "etf_global_offensive_trend/v1": 0.11000000000000001,
+      "etf_multi_sleeve_macd/v1": 0.0375,
+      "etf_zero_eq_defensive_parity/v1": 0.15339528121608947
+    },
+    "511260.SH": {
+      "etf_cta_donchian/v1": 0.06249999999999999,
+      "etf_zero_eq_defensive_parity/v1": 0.15339528121608947
+    },
+    "511880.SH": {
+      "etf_cta_donchian/v1": 0.037500000000000006,
+      "etf_multi_sleeve_macd/v1": 0.0375
+    },
+    "513100.SH": {
+      "etf_cta_donchian/v1": 0.018910472972972967,
+      "etf_multi_sleeve_macd/v1": 0.01875
+    },
+    "513500.SH": {
+      "etf_cta_donchian/v1": 0.027072916666666606
+    },
+    "518880.SH": {
+      "etf_multi_sleeve_macd/v1": 0.0375
+    }
+  },
+  "blocks": [],
+  "breaches": [],
+  "cash_weight": 0.014614862629550918,
+  "policy_sha256": "07fa54f07de40ed8ae0df5876c65ea82f100294534d363a1e68215226baa224e",
+  "portfolio_id": "combo_o_core_steady_macd_4_v1",
+  "post_cap_attribution_by_code": {
+    "159985.SZ": {
+      "etf_global_offensive_trend/v1": 0.09000000000000001,
+      "etf_zero_eq_defensive_parity/v1": 0.09320943756782107
+    },
+    "510880.SH": {
+      "etf_cta_donchian/v1": 0.026901747730809465,
+      "etf_multi_sleeve_macd/v1": 0.01875
+    },
+    "511010.SH": {
+      "etf_cta_donchian/v1": 0.06249999999999999,
+      "etf_global_offensive_trend/v1": 0.11000000000000001,
+      "etf_multi_sleeve_macd/v1": 0.0375,
+      "etf_zero_eq_defensive_parity/v1": 0.15339528121608947
+    },
+    "511260.SH": {
+      "etf_cta_donchian/v1": 0.06249999999999999,
+      "etf_zero_eq_defensive_parity/v1": 0.15339528121608947
+    },
+    "511880.SH": {
+      "etf_cta_donchian/v1": 0.037500000000000006,
+      "etf_multi_sleeve_macd/v1": 0.0375
+    },
+    "513100.SH": {
+      "etf_cta_donchian/v1": 0.018910472972972967,
+      "etf_multi_sleeve_macd/v1": 0.01875
+    },
+    "513500.SH": {
+      "etf_cta_donchian/v1": 0.027072916666666606
+    },
+    "518880.SH": {
+      "etf_multi_sleeve_macd/v1": 0.0375
+    }
+  },
+  "raw_weights": {
+    "159985.SZ": 0.1832094375678211,
+    "510880.SH": 0.04565174773080946,
+    "511010.SH": 0.36339528121608944,
+    "511260.SH": 0.21589528121608947,
+    "511880.SH": 0.07500000000000001,
+    "513100.SH": 0.037660472972972966,
+    "513500.SH": 0.027072916666666606,
+    "518880.SH": 0.0375
+  },
+  "status": "READY",
+  "target_weights": {
+    "159985.SZ": 0.1832094375678211,
+    "510880.SH": 0.04565174773080946,
+    "511010.SH": 0.36339528121608944,
+    "511260.SH": 0.21589528121608947,
+    "511880.SH": 0.07500000000000001,
+    "513100.SH": 0.037660472972972966,
+    "513500.SH": 0.027072916666666606,
+    "518880.SH": 0.0375
+  },
+  "trade_date": "2026-12-24"
+}

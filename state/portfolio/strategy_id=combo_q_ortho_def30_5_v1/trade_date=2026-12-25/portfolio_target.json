@@ -1,0 +1,103 @@
+{
+  "attribution_by_code": {
+    "159980.SZ": {
+      "etf_epo_lowcorr/v1": 0.0020645967381754
+    },
+    "159985.SZ": {
+      "etf_epo_lowcorr/v1": 0.005957219848372004,
+      "etf_global_offensive_trend/v1": 0.07875,
+      "etf_zero_eq_defensive_parity/v1": 0.019526411375126628
+    },
+    "510230.SH": {
+      "etf_epo_lowcorr/v1": 0.07075626557859632
+    },
+    "510880.SH": {
+      "etf_all_weather_trend/v1": 0.041656694089472625,
+      "etf_epo_lowcorr/v1": 0.0875
+    },
+    "511010.SH": {
+      "etf_contrarian_fear_greed/v1": 0.175,
+      "etf_global_offensive_trend/v1": 0.09625,
+      "etf_zero_eq_defensive_parity/v1": 0.14023679431243666
+    },
+    "511260.SH": {
+      "etf_all_weather_trend/v1": 0.04375,
+      "etf_zero_eq_defensive_parity/v1": 0.14023679431243666
+    },
+    "511880.SH": {
+      "etf_all_weather_trend/v1": 0.07731797985434355
+    },
+    "513030.SH": {
+      "etf_epo_lowcorr/v1": 0.005235999025706089
+    },
+    "513100.SH": {
+      "etf_all_weather_trend/v1": 0.012275326056183818,
+      "etf_epo_lowcorr/v1": 0.0034859188091501954
+    }
+  },
+  "blocks": [],
+  "breaches": [],
+  "cash_weight": 1.1102230246251565e-16,
+  "policy_sha256": "239ae3343e61a27433abc3aab3245d5bec4db377f9514b703e04c2912beccb51",
+  "portfolio_id": "combo_q_ortho_def30_5_v1",
+  "post_cap_attribution_by_code": {
+    "159980.SZ": {
+      "etf_epo_lowcorr/v1": 0.0020645967381754
+    },
+    "159985.SZ": {
+      "etf_epo_lowcorr/v1": 0.005957219848372004,
+      "etf_global_offensive_trend/v1": 0.07875,
+      "etf_zero_eq_defensive_parity/v1": 0.019526411375126628
+    },
+    "510230.SH": {
+      "etf_epo_lowcorr/v1": 0.07075626557859632
+    },
+    "510880.SH": {
+      "etf_all_weather_trend/v1": 0.041656694089472625,
+      "etf_epo_lowcorr/v1": 0.0875
+    },
+    "511010.SH": {
+      "etf_contrarian_fear_greed/v1": 0.175,
+      "etf_global_offensive_trend/v1": 0.09625,
+      "etf_zero_eq_defensive_parity/v1": 0.14023679431243666
+    },
+    "511260.SH": {
+      "etf_all_weather_trend/v1": 0.04375,
+      "etf_zero_eq_defensive_parity/v1": 0.14023679431243666
+    },
+    "511880.SH": {
+      "etf_all_weather_trend/v1": 0.07731797985434355
+    },
+    "513030.SH": {
+      "etf_epo_lowcorr/v1": 0.005235999025706089
+    },
+    "513100.SH": {
+      "etf_all_weather_trend/v1": 0.012275326056183818,
+      "etf_epo_lowcorr/v1": 0.0034859188091501954
+    }
+  },
+  "raw_weights": {
+    "159980.SZ": 0.0020645967381754,
+    "159985.SZ": 0.10423363122349863,
+    "510230.SH": 0.07075626557859632,
+    "510880.SH": 0.1291566940894726,
+    "511010.SH": 0.4114867943124367,
+    "511260.SH": 0.18398679431243664,
+    "511880.SH": 0.07731797985434355,
+    "513030.SH": 0.005235999025706089,
+    "513100.SH": 0.015761244865334013
+  },
+  "status": "READY",
+  "target_weights": {
+    "159980.SZ": 0.0020645967381754,
+    "159985.SZ": 0.10423363122349863,
+    "510230.SH": 0.07075626557859632,
+    "510880.SH": 0.1291566940894726,
+    "511010.SH": 0.4114867943124367,
+    "511260.SH": 0.18398679431243664,
+    "511880.SH": 0.07731797985434355,
+    "513030.SH": 0.005235999025706089,
+    "513100.SH": 0.015761244865334013
+  },
+  "trade_date": "2026-12-25"
+}

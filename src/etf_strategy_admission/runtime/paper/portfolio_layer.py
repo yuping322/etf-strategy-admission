@@ -196,7 +196,9 @@ def _run_portfolio_layer(
         from ...portfolio.aggregator import _coerce_bool
 
         overlay_cfg = policy.vol_target_overlay or {}
+        crash_cap_cfg = policy.offensive_sleeve_crash_vol_cap or {}
         use_vol_overlay = _coerce_bool(overlay_cfg.get("enabled", False))
+        use_crash_vol_cap = _coerce_bool(crash_cap_cfg.get("enabled", False))
         use_meta_weights = policy.allocation_mode in {"hrp", "inv_vol"}
 
         realized_ann_vol: float | None = None
@@ -237,10 +239,19 @@ def _run_portfolio_layer(
                             realized_ann_vol = vol_val
 
         strategy_returns_pit: pd.DataFrame | None = None
-        if use_meta_weights:
+        if use_meta_weights or use_crash_vol_cap:
             meta_cfg = policy.meta_weighting or {}
             raw_mlb = meta_cfg.get("lookback", 60)
             meta_lookback = max(5, int(raw_mlb)) if isinstance(raw_mlb, (int, float, str)) else 60
+            raw_cv = crash_cap_cfg.get("vol_lookback", 30)
+            raw_cm = crash_cap_cfg.get("ma_lookback", 30)
+            raw_cs = crash_cap_cfg.get("short_return_lookback", 10)
+            crash_lb = max(
+                int(raw_cv) if isinstance(raw_cv, (int, float, str)) else 30,
+                int(raw_cm) if isinstance(raw_cm, (int, float, str)) else 30,
+                (int(raw_cs) if isinstance(raw_cs, (int, float, str)) else 10) + 2,
+            )
+            meta_lookback = max(meta_lookback, crash_lb)
             paper_book_root = state_root / "paper"
             ret_cols: dict[tuple[str, str], pd.Series] = {}
             for spec in policy.strategy_weights:

@@ -16,7 +16,11 @@ from ..accounting import TargetWeightAccount
 from ..execution import execute_rebalance
 from ..execution.contracts import ExecutionResult
 from ..models import ExecutionScenario
-from .enhancements import apply_vol_target_bond_overlay, compute_meta_strategy_weights
+from .enhancements import (
+    apply_vol_target_bond_overlay,
+    compute_meta_strategy_weights,
+    compute_offensive_sleeve_crash_vol_scale,
+)
 
 SCHEMA_VERSION = "portfolio_policy/1.0"
 SUPPORTED_ALLOCATION_MODES = frozenset(
@@ -149,6 +153,7 @@ class PortfolioPolicy:
     breach_policy: str = "cap_and_park_cash"
     meta_weighting: Mapping[str, object] = field(default_factory=dict)
     vol_target_overlay: Mapping[str, object] = field(default_factory=dict)
+    offensive_sleeve_crash_vol_cap: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.schema_version != SCHEMA_VERSION:
@@ -226,6 +231,12 @@ def load_portfolio_policy(path: str | Path) -> PortfolioPolicy:
     vol_target_overlay: dict[str, object] = (
         {str(k): v for k, v in raw_overlay.items()} if isinstance(raw_overlay, Mapping) else {}
     )
+    raw_crash_cap = raw.get("offensive_sleeve_crash_vol_cap")
+    offensive_sleeve_crash_vol_cap: dict[str, object] = (
+        {str(k): v for k, v in raw_crash_cap.items()}
+        if isinstance(raw_crash_cap, Mapping)
+        else {}
+    )
     return PortfolioPolicy(
         schema_version=str(raw.get("schema_version", "")),
         portfolio_id=str(raw.get("portfolio_id", "")),
@@ -235,6 +246,7 @@ def load_portfolio_policy(path: str | Path) -> PortfolioPolicy:
         breach_policy=str(raw.get("breach_policy", "cap_and_park_cash")),
         meta_weighting=meta_weighting,
         vol_target_overlay=vol_target_overlay,
+        offensive_sleeve_crash_vol_cap=offensive_sleeve_crash_vol_cap,
     )
 
 
@@ -331,6 +343,98 @@ class PortfolioAllocator:
             return {key: val * total_budget for key, val in resolved.items()}
         return {key: (val / comp_sum) * total_budget for key, val in resolved.items()}
 
+
+    def _apply_offensive_crash_vol_cap(
+        self,
+        effective_weights: dict[tuple[str, str], float],
+        strategy_returns_pit: pd.DataFrame | None,
+    ) -> dict[tuple[str, str], float]:
+        cfg = self.policy.offensive_sleeve_crash_vol_cap or {}
+        if (
+            not _coerce_bool(cfg.get("enabled", False))
+            or strategy_returns_pit is None
+            or strategy_returns_pit.empty
+        ):
+            return effective_weights
+
+        raw_exempt = cfg.get("exempt_strategy_ids") or ()
+        exempt_ids = (
+            {str(x).strip() for x in raw_exempt}
+            if isinstance(raw_exempt, (list, tuple, set, frozenset))
+            else {str(raw_exempt).strip()}
+        )
+        off_keys = [
+            key
+            for key, w in effective_weights.items()
+            if key[0] not in exempt_ids and float(w) > 0.0
+        ]
+        if not off_keys:
+            return effective_weights
+
+        id_counts: dict[str, int] = {}
+        for spec in self.policy.strategy_weights:
+            id_counts[spec.strategy_id] = id_counts.get(spec.strategy_id, 0) + 1
+
+        available_cols = set(strategy_returns_pit.columns)
+        col_lookup: dict[tuple[str, str], object] = {}
+        for key in off_keys:
+            label = f"{key[0]}/{key[1]}"
+            if key in available_cols:
+                col_lookup[key] = key
+            elif label in available_cols:
+                col_lookup[key] = label
+            elif id_counts.get(key[0], 0) == 1 and key[0] in available_cols:
+                col_lookup[key] = key[0]
+
+        if len(col_lookup) != len(off_keys):
+            return effective_weights
+
+        off_weight_sum = sum(float(effective_weights[k]) for k in off_keys)
+        if off_weight_sum <= 1e-12:
+            return effective_weights
+
+        matched = pd.DataFrame(
+            {
+                k: pd.to_numeric(strategy_returns_pit[col_lookup[k]], errors="coerce")
+                for k in off_keys
+            },
+            index=strategy_returns_pit.index,
+        ).dropna(how="any")
+        if matched.empty:
+            return effective_weights
+
+        norm_w = pd.Series(
+            {k: float(effective_weights[k]) / off_weight_sum for k in off_keys},
+            dtype=float,
+        )
+        off_ret = matched.mul(norm_w, axis=1).sum(axis=1)
+
+        def _f(name: str, default: float) -> float:
+            val = cfg.get(name, default)
+            return float(val) if isinstance(val, (int, float, str)) else default
+
+        def _i(name: str, default: int) -> int:
+            val = cfg.get(name, default)
+            return int(val) if isinstance(val, (int, float, str)) else default
+
+        scale = compute_offensive_sleeve_crash_vol_scale(
+            off_ret,
+            target_vol=_f("target_vol", 0.09),
+            vol_lookback=_i("vol_lookback", 30),
+            ma_lookback=_i("ma_lookback", 30),
+            short_return_lookback=_i("short_return_lookback", 10),
+            min_scale=_f("min_scale", 0.20),
+            min_history=_i("min_history", 15),
+        )
+        if scale >= 1.0 - 1e-12:
+            return effective_weights
+
+        off_key_set = set(off_keys)
+        return {
+            key: (float(w) * scale if key in off_key_set else float(w))
+            for key, w in effective_weights.items()
+        }
+
     def aggregate(
         self,
         strategy_targets: Mapping[tuple[str, str], Mapping[str, float]],
@@ -342,6 +446,10 @@ class PortfolioAllocator:
     ) -> PortfolioAggregationResult:
         # Stage 1: weighted synthesis and attribution
         effective_strategy_weights = self._resolve_strategy_weights(strategy_returns_pit)
+        effective_strategy_weights = self._apply_offensive_crash_vol_cap(
+            effective_strategy_weights,
+            strategy_returns_pit,
+        )
         raw_weights: dict[str, float] = {}
         attribution: dict[str, dict[str, float]] = {}
         for spec in self.policy.strategy_weights:

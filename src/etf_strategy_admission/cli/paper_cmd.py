@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import argparse
-import json
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from ..core.io import load_strict_json
 from ..data.contracts import ETFDataProvider
 from ..forward import ForwardStateCorruptionError
 from ..registry import StrategyRegistry
@@ -290,7 +290,7 @@ def handle_forward_periodic_review(args: argparse.Namespace) -> int:
         evidence, evidence_paths = cli_attr("load_technical_evidence_set")(
             args.technical_evidence_set
         )
-        eligibility = json.loads(evidence_paths["eligibility"].read_text(encoding="utf-8"))
+        eligibility = load_strict_json(evidence_paths["eligibility"])
         id_mismatch = args.book_type == "strategy" and (
             evidence.get("strategy_id") != args.strategy_id
             or evidence.get("strategy_version") != args.version

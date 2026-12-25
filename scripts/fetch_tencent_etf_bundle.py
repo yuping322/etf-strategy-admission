@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from etf_strategy_admission.core.io import _reject_json_constant
 from etf_strategy_admission.data.bundle import verify_bundle_manifest, write_bundle_manifest
 from etf_strategy_admission.data.fetchers import (
     EastmoneyKlineFetcher,
@@ -90,7 +91,7 @@ def fetch_daily(
         url = endpoint + "?" + urllib.parse.urlencode({"param": param})
         request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(request, timeout=30) as response:
-            payload = json.load(response)
+            payload = json.load(response, parse_constant=_reject_json_constant)
         data = payload.get("data", {}).get(symbol, {})
         if adjust == "none":
             page = data.get("day") or []
@@ -183,7 +184,7 @@ def fetch_nav(
         for attempt in range(3):
             try:
                 with urllib.request.urlopen(request, timeout=10) as response:
-                    payload = json.load(response)
+                    payload = json.load(response, parse_constant=_reject_json_constant)
                 break
             except Exception as exc:
                 last_exc = exc

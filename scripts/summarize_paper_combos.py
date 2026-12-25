@@ -23,6 +23,10 @@ import numpy as np
 import pandas as pd
 import yaml
 
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"non-standard JSON constant is not allowed: {token}")
+
 DEFAULT_CATALOG_PATH = (
     Path(__file__).resolve().parents[1] / "config" / "instrument_catalog.yaml"
 )
@@ -96,7 +100,7 @@ def compute_nav_metrics(nav: pd.Series, *, ann_turnover: float | None = None) ->
             "worst_3y_ret": None,
         }
     s = s / float(s.iloc[0])
-    rets = s.pct_change().dropna()
+    rets = s.pct_change(fill_method=None).dropna()
     yrs = max(len(rets) / 242.0, 1e-6)
     cagr = float(s.iloc[-1] ** (1.0 / yrs) - 1.0)
     vol = float(rets.std(ddof=1) * np.sqrt(242.0)) if len(rets) > 1 else 0.0
@@ -164,7 +168,7 @@ def compute_asset_mix(
     h = (
         pd.read_parquet(holdings_path)
         if holdings_path.suffix == ".parquet"
-        else pd.read_csv(holdings_path)
+        else pd.read_csv(holdings_path, dtype={"security_code": str})
     )
     if h.empty or "security_code" not in h.columns:
         if not pnl_df.empty:
@@ -235,14 +239,16 @@ def build_dashboard(root: Path, *, catalog_path: Path | None = None) -> dict[str
         m["asset_mix"] = compute_asset_mix(run_dir / "holdings.parquet", pnl, sleeve_map)
         res_p = run_dir / "result.json"
         if res_p.exists():
-            rj = json.loads(res_p.read_text(encoding="utf-8"))
+            rj = json.loads(res_p.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
             m["breach_count"] = int(rj.get("breach_count", 0))
             m["fee_savings"] = float(rj.get("fee_savings", 0.0))
         rows.append(m)
 
     corr_dict: dict[str, dict[str, float | None]] = {}
     if len(nav_series) >= 2:
-        ret_df = pd.DataFrame({k: v.pct_change() for k, v in nav_series.items()}).dropna(how="all")
+        ret_df = pd.DataFrame(
+            {k: v.pct_change(fill_method=None) for k, v in nav_series.items()}
+        ).dropna(how="all")
         corr = ret_df.corr().round(3)
         corr_dict = {
             str(r): {

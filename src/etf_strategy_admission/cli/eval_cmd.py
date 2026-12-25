@@ -10,7 +10,7 @@ from typing import Any
 
 import yaml
 
-from ..core.io import atomic_write_csv
+from ..core.io import atomic_write_csv, load_strict_json
 from ..data.contracts import ETFDataProvider
 from ..registry import StrategyRegistry
 from .common import cli_attr, emit_json, emit_text, logger
@@ -132,7 +132,7 @@ def handle_periodic_review(args: argparse.Namespace) -> int:
         emit_text(run_path)
         result_path = run_path / "result.json"
         if result_path.is_file():
-            result_payload = json.loads(result_path.read_text(encoding="utf-8"))
+            result_payload = load_strict_json(result_path)
             if result_payload.get("recommendation") in {"Kill", "Degrade"}:
                 return 1
         return 0

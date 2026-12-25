@@ -147,17 +147,38 @@ def load_strict_json(path: str | Path) -> Any:
     return read_json(path, strict=True)
 
 
+CODE_COLUMN_DTYPES: dict[str, Any] = {
+    "security_code": str,
+    "symbol": str,
+    "benchmark_code": str,
+    "index_code": str,
+}
+
+
+def _csv_kwargs_with_code_dtypes(kwargs: dict[str, Any]) -> dict[str, Any]:
+    merged = dict(kwargs)
+    caller_dtype = merged.get("dtype")
+    if caller_dtype is None:
+        merged["dtype"] = dict(CODE_COLUMN_DTYPES)
+    elif isinstance(caller_dtype, dict):
+        merged["dtype"] = {**CODE_COLUMN_DTYPES, **caller_dtype}
+    return merged
+
+
 def read_table(path: str | Path, **kwargs: Any) -> pd.DataFrame:
-    """Read a tabular file (``.parquet``, ``.pq``, ``.csv``, ``.tsv``) into a DataFrame."""
+    """Read a tabular file or parquet directory while preserving leading-zero code columns."""
     target = Path(path)
+    if target.is_dir():
+        return pd.read_parquet(target, **kwargs)
     suffix = target.suffix.lower()
     if suffix in {".parquet", ".pq"}:
         return pd.read_parquet(target, **kwargs)
     if suffix == ".csv":
-        return pd.read_csv(target, **kwargs)
+        return pd.read_csv(target, **_csv_kwargs_with_code_dtypes(kwargs))
     if suffix == ".tsv":
-        kwargs.setdefault("sep", "\t")
-        return pd.read_csv(target, **kwargs)
+        csv_kwargs = _csv_kwargs_with_code_dtypes(kwargs)
+        csv_kwargs.setdefault("sep", "\t")
+        return pd.read_csv(target, **csv_kwargs)
     raise ValueError(f"unsupported table format for {target}: {suffix!r}")
 
 
@@ -176,6 +197,7 @@ def ensure_relative_path(base: str | Path, target: str | Path) -> Path:
 
 
 __all__ = [
+    "CODE_COLUMN_DTYPES",
     "atomic_write_csv",
     "atomic_write_json",
     "atomic_write_parquet",

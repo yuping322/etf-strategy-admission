@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from ...core.io import _reject_json_constant
 from .base import AdjustMode, to_eastmoney_secid, to_tencent_symbol
 from .eastmoney_parser import (
     _EASTMONEY_FQT,
@@ -64,7 +65,7 @@ class TencentFqklineFetcher:
             url = self.endpoint + "?" + urllib.parse.urlencode({"param": param})
             request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                payload = json.load(response)
+                payload = json.load(response, parse_constant=_reject_json_constant)
             data = payload.get("data", {}).get(symbol, {})
             if adjust == "none":
                 page = data.get("day") or []
@@ -179,7 +180,7 @@ class EastmoneyKlineFetcher:
             )
             try:
                 with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                    loaded = json.load(response)
+                    loaded = json.load(response, parse_constant=_reject_json_constant)
                 if not isinstance(loaded, dict):
                     raise RuntimeError("eastmoney payload is not an object")
                 data_obj = loaded.get("data")

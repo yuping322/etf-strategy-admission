@@ -11,6 +11,7 @@ from typing import Any
 import yaml
 
 from ..artifacts import sha256_json
+from ..core.io import load_strict_json
 from ..registry_capabilities import PRIMARY_DEFAULT_STRATEGY
 from .common import (
     cli_attr,
@@ -473,10 +474,10 @@ def handle_golden_forward_prepare(args: argparse.Namespace) -> int:
     )
     # Re-read the immutable persisted bytes so downstream input hashes do
     # not depend on a new wall-clock timestamp on every preparation run.
-    data_policy = json.loads(data_policy_path.read_text(encoding="utf-8"))
-    candidate = json.loads(args.candidate_report.read_text(encoding="utf-8"))
-    trial = json.loads(args.trial_census.read_text(encoding="utf-8"))
-    release = json.loads(args.release_manifest.read_text(encoding="utf-8"))
+    data_policy = load_strict_json(data_policy_path)
+    candidate = load_strict_json(args.candidate_report)
+    trial = load_strict_json(args.trial_census)
+    release = load_strict_json(args.release_manifest)
     trial_matrix = args.trial_census.parent / "trial_matrix.csv"
     ai_audit = cli_attr("build_ai_audit")(
         candidate_report=candidate,
@@ -486,7 +487,7 @@ def handle_golden_forward_prepare(args: argparse.Namespace) -> int:
         trial_matrix=trial_matrix,
     )
     ai_audit_path = cli_attr("persist_ai_audit")(ai_audit, output_root / "ai_audit")
-    ai_audit = json.loads(ai_audit_path.read_text(encoding="utf-8"))
+    ai_audit = load_strict_json(ai_audit_path)
     equivalence_audit = cli_attr("build_equivalence_audit")(
         candidate,
         ai_audit,

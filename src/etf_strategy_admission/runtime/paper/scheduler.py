@@ -22,6 +22,7 @@ import yaml
 
 from ...artifacts import sha256_json, write_json
 from ...config import StrategyAllocation
+from ...core.io import load_strict_json
 from ...core.rebalance_calendar import should_rebalance_on_date
 from ...data.bundle import verify_bundle_manifest
 from ...data.catalog import DataCatalog, DatasetSpec
@@ -202,16 +203,7 @@ def _atomic_publish_job_manifest(job_root: Path, payload: dict[str, Any]) -> Non
     """Publish a job manifest atomically via a randomized staging directory."""
     job_root.parent.mkdir(parents=True, exist_ok=True)
     if job_root.exists():
-        manifest_path = job_root / "manifest.json"
-        tmp = job_root / f".manifest.json.{os.getpid()}.{uuid.uuid4().hex[:8]}.writing"
-        try:
-            tmp.write_text(
-                json.dumps(payload, indent=2, sort_keys=True, default=str), encoding="utf-8"
-            )
-            os.replace(tmp, manifest_path)
-        except Exception:
-            tmp.unlink(missing_ok=True)
-            raise
+        write_json(job_root / "manifest.json", payload)
         return
     staging = job_root.parent / f".staging_{job_root.name}_{os.getpid()}_{uuid.uuid4().hex[:8]}"
     staging.mkdir(parents=True, exist_ok=False)
@@ -374,7 +366,7 @@ def run_daily_paper(
                 "(use daily_paper.run_daily_paper facade)"
             )
         evidence, evidence_paths = technical_evidence_loader(config.technical_evidence_set)
-        release_raw = json.loads(evidence_paths["release_manifest"].read_text(encoding="utf-8"))
+        release_raw = load_strict_json(evidence_paths["release_manifest"])
         config = DailyPaperConfig(
             **{
                 **config.__dict__,
@@ -448,7 +440,7 @@ def run_daily_paper(
                 raise ValueError(
                     f"personal forward eligibility missing for {alloc.strategy_id}/{alloc.version}"
                 )
-            eligibility = json.loads(resolved_elig.read_text(encoding="utf-8"))
+            eligibility = load_strict_json(resolved_elig)
             if eligibility.get("allowed") is not True:
                 raise ValueError(
                     f"automated forward eligibility is blocked for "
@@ -468,14 +460,14 @@ def run_daily_paper(
             strategy_eligibilities[(alloc.strategy_id, alloc.version)] = eligibility
         if config.release_sha256.startswith("pending"):
             raise ValueError("personal forward release_sha256 cannot be pending")
-        release_raw = json.loads(release_manifest_path.read_text(encoding="utf-8"))
+        release_raw = load_strict_json(release_manifest_path)
         declared_release = str(release_raw.get("release_sha256", ""))
         if declared_release and declared_release != config.release_sha256:
             raise ValueError("release manifest hash does not match configured release_sha256")
         bundle_root = config.data_bundle_root
         if bundle_root is None or not bundle_root.exists():
             raise ValueError("personal forward requires an explicit immutable data bundle path")
-        policy_raw = json.loads(policy_path.read_text(encoding="utf-8"))
+        policy_raw = load_strict_json(policy_path)
         if policy_raw.get("technical_status") != "PASS":
             raise ValueError(f"technical data policy blocked: {policy_raw.get('hard_blocks', [])}")
         bundle_manifest = bundle_root / "bundle_manifest.yaml"
@@ -548,7 +540,7 @@ def run_daily_paper(
                 raise ValueError(
                     f"official forward eligibility missing for {alloc.strategy_id}/{alloc.version}"
                 )
-            eligibility = json.loads(resolved_elig.read_text(encoding="utf-8"))
+            eligibility = load_strict_json(resolved_elig)
             if eligibility.get("allowed") is not True:
                 raise ValueError(
                     f"forward eligibility is blocked for {alloc.strategy_id}/{alloc.version}: "
@@ -566,7 +558,7 @@ def run_daily_paper(
             strategy_eligibilities[(alloc.strategy_id, alloc.version)] = eligibility
         if config.release_sha256.startswith("pending"):
             raise ValueError("official forward release_sha256 cannot be pending")
-        release_raw = json.loads(release_manifest_path.read_text(encoding="utf-8"))
+        release_raw = load_strict_json(release_manifest_path)
         declared_release = str(release_raw.get("release_sha256", ""))
         if declared_release and declared_release != config.release_sha256:
             raise ValueError("release manifest hash does not match configured release_sha256")
@@ -737,7 +729,7 @@ def _run_daily_paper_locked(
     job_id = job_id or f"daily_paper_{job_date}_{bundle_hash[:12]}_{release_token}"
     job_root = state_root / "jobs" / f"job_id={job_id}"
     if (job_root / "manifest.json").exists():
-        return json.loads((job_root / "manifest.json").read_text(encoding="utf-8"))
+        return load_strict_json(job_root / "manifest.json")
     registry_hash = sha256_json(
         [
             {"strategy_id": x.strategy_id, "version": x.version, "card": str(x.card_path)}
@@ -843,8 +835,8 @@ def _run_one_isolated(**kwargs: Any) -> dict[str, Any]:
             )
         elif result_file.exists():
             try:
-                result = json.loads(result_file.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
+                result = load_strict_json(result_file)
+            except (OSError, ValueError, json.JSONDecodeError) as exc:
                 result = _failed_strategy_result(
                     allocation,
                     "IPCDecodeError",
@@ -878,9 +870,17 @@ def _strategy_process_entry(result_file_path: str, kwargs: dict[str, Any]) -> No
     except Exception as exc:
         payload = _failed_strategy_result(allocation, type(exc).__name__, str(exc))
     target = Path(result_file_path)
-    tmp = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.writing")
-    tmp.write_text(json.dumps(payload, default=str), encoding="utf-8")
-    os.replace(tmp, target)
+    try:
+        write_json(target, payload)
+    except ValueError as exc:
+        write_json(
+            target,
+            _failed_strategy_result(
+                allocation,
+                type(exc).__name__,
+                f"non-finite worker payload rejected: {exc}",
+            ),
+        )
 
 
 def _failed_strategy_result(
@@ -1007,8 +1007,8 @@ def _run_one(
     )
     if existing_plan.exists():
         try:
-            existing = json.loads(existing_plan.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            existing = load_strict_json(existing_plan)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
             raise ForwardStateCorruptionError(
                 f"corrupt forward plan manifest: {existing_plan}: {exc}"
             ) from exc
@@ -1459,9 +1459,9 @@ def _artifact_id(path: Path | None) -> str:
     if path is None or not path.exists():
         return ""
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = load_strict_json(path)
         return str(raw.get("policy_id", raw.get("eligibility_id", "")))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, json.JSONDecodeError):
         return ""
 
 
@@ -1487,9 +1487,9 @@ def _eligibility_freeze_id(path: Path | None) -> str:
     if path is None or not path.exists():
         return ""
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = load_strict_json(path)
         return str(raw.get("freeze_id", ""))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, json.JSONDecodeError):
         return ""
 
 
@@ -1552,7 +1552,7 @@ def _ensure_book_config(
         ],
     }
     if path.exists():
-        existing = json.loads(path.read_text(encoding="utf-8"))
+        existing = load_strict_json(path)
         if existing != payload:
             raise ValueError(f"paper book config conflict: {path}")
         return
@@ -1575,7 +1575,7 @@ def _write_terminal_job(
     job_root = state_root / "jobs" / f"job_id={job_id}"
     manifest_path = job_root / "manifest.json"
     if manifest_path.exists():
-        return json.loads(manifest_path.read_text(encoding="utf-8"))
+        return load_strict_json(manifest_path)
     payload = {
         "schema_version": "daily_paper_job/1.0",
         "job_id": job_id,

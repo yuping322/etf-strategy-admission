@@ -361,3 +361,61 @@ def compute_absorption_ratio_zscore(
     slow_std = max(0.01, float(slow_slice.std(ddof=1)))
     z = (fast_mean - slow_mean) / slow_std
     return float(z) if math.isfinite(z) else None
+
+
+def compute_offensive_sleeve_crash_vol_scale(
+    offensive_returns: pd.Series,
+    *,
+    target_vol: float = 0.09,
+    vol_lookback: int = 30,
+    ma_lookback: int = 30,
+    short_return_lookback: int = 10,
+    min_scale: float = 0.20,
+    min_history: int = 15,
+) -> float:
+    """Compute strictly PIT asymmetric crash-only vol-cap scale for the offensive sleeve.
+
+    Applies annualized realized volatility capping (``target_vol / realized_vol``,
+    floored at ``min_scale``) ONLY when the offensive sleeve equity curve is in
+    a negative-trend stress regime (below its trailing ``ma_lookback`` mean OR
+    trailing ``short_return_lookback`` cumulative return < 0). Upside high-vol
+    surges remain unscaled (returns ``1.0``).
+    """
+    clean = pd.to_numeric(offensive_returns, errors="coerce").replace([np.inf, -np.inf], np.nan)
+    clean = clean.dropna()
+    req_min = max(2, int(min_history))
+    if len(clean) < req_min:
+        return 1.0
+
+    vlb = max(2, int(vol_lookback))
+    mlb = max(2, int(ma_lookback))
+    slb = max(1, int(short_return_lookback))
+    tail_len = max(vlb, mlb, slb + 1)
+    tail = clean.tail(tail_len)
+
+    eq = (1.0 + tail).cumprod()
+    cur_eq = float(eq.iloc[-1])
+    ma_val = float(eq.tail(min(len(eq), mlb)).mean())
+    below_ma = math.isfinite(cur_eq) and math.isfinite(ma_val) and cur_eq < ma_val
+
+    neg_short = False
+    if len(eq) > slb:
+        prev_eq = float(eq.iloc[-(slb + 1)])
+        if math.isfinite(prev_eq) and prev_eq > 0.0 and math.isfinite(cur_eq):
+            neg_short = (cur_eq / prev_eq - 1.0) < 0.0
+
+    if not (below_ma or neg_short):
+        return 1.0
+
+    vol_slice = tail.tail(min(len(tail), vlb))
+    if len(vol_slice) < 2:
+        return 1.0
+    ann_vol = float(vol_slice.std(ddof=1) * math.sqrt(float(ASHARE_TRADING_DAYS_PER_YEAR)))
+    if not math.isfinite(ann_vol) or ann_vol <= 1e-12:
+        return 1.0
+
+    tv = float(target_vol)
+    lo = float(np.clip(min_scale, 0.0, 1.0))
+    if not math.isfinite(tv) or tv <= 0.0:
+        return 1.0
+    return float(np.clip(tv / ann_vol, lo, 1.0))

@@ -1,1 +1,1 @@
-bundles/bundle_2026-12-24
+bundles/bundle_date=2026-12-25

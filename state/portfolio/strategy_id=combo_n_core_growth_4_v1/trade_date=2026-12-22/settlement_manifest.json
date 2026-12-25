@@ -1,0 +1,16 @@
+{
+  "accounting_status": "PASS",
+  "cash_sha256": "44ed7dc512482a8d7792a955e549e9e4f2033980546eb315e491e58eacaf9e20",
+  "corporate_actions": [],
+  "created_at": "2026-12-25T07:04:38.731156+00:00",
+  "daily_pnl_sha256": "96663879e6c530914a13d8c2714569255f42ad5af797b781f6433ce4fd1fda88",
+  "execution_sha256": "010015722149cc9fcb0643a61cec6d319528605e3858b665c4cf1c15e7ad9df1",
+  "holdings_sha256": "e0fcf5eba456d40948e4fd621b0e6d8080e7f4a85b6b53371064e9997b0d1727",
+  "operational_timeliness": "ON_TIME",
+  "plan_manifest_sha256": "c618c0f75f10c42b75571fd51e0b1ec2504b7aecf9822640364405ba8b72a554",
+  "schema_version": "paper_session/4.0",
+  "session_id": "combo_n_core_growth_4_v1_portfolio_v1_2026-12-22",
+  "settlement_date": "2026-12-23",
+  "settlement_status": "T1_SETTLED",
+  "split_ratios": {}
+}

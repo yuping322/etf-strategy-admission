@@ -1,0 +1,17 @@
+{
+  "avg_costs": {},
+  "cache_status": "CACHE_REBUILT",
+  "cash": 1000000.0,
+  "holding_sessions": {},
+  "holdings": {},
+  "last_plan_date": "2026-12-24",
+  "last_rebalance_date": "2026-12-24",
+  "last_settled_date": null,
+  "last_settlement_sha256": null,
+  "last_target_snapshot": "77e161d1045839c7ea49509d6efc5ba563f7fd07d3f371182e6c2cb484199779",
+  "nav": 1000000.0,
+  "peak_nav": 1000000.0,
+  "peak_prices": {},
+  "replay_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "schema_version": "paper_book_state/3.0"
+}

@@ -1,0 +1,349 @@
+{
+  "artifacts": [
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_zero_eq_defensive_parity/trade_date=2026-12-25/carried_target_portfolio_intent.parquet",
+      "sha256": "37eaae80a367a9053daab0f1042541719608b73e7de939608a753a24d16ed78b"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_zero_eq_defensive_parity/trade_date=2026-12-25/plan_manifest.json",
+      "sha256": "c240335a767a0c10b5a395adba5e739e81a743875c11b1eb5b2b64c6c03dab0e"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_zero_eq_defensive_parity/trade_date=2026-12-25/planned_orders.parquet",
+      "sha256": "b4ce9e68e1130c51fc6ae25486d7defdc9431ddde184dddf269a16af6516ec46"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_zero_eq_defensive_parity/trade_date=2026-12-25/target_portfolio_intent.parquet",
+      "sha256": "88e7f61c80b7dc36bf1f3a02d58a9d8a75132da9bb567d96dfaa41416e37ab7f"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_zero_eq_defensive_parity/trade_date=2026-12-24/carried_target_portfolio_intent.parquet",
+      "sha256": "37eaae80a367a9053daab0f1042541719608b73e7de939608a753a24d16ed78b"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_zero_eq_defensive_parity/trade_date=2026-12-24/cash.parquet",
+      "sha256": "f8f050fa361a98af0777cabf7fd8eb0b719462d92b03d76703f49038f927f0c5"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_zero_eq_defensive_parity/trade_date=2026-12-24/daily_portfolio_pnl.parquet",
+      "sha256": "1722c6061ea1c2d265069e3780e237706fadfc09128c80d26db744dbc1a9e797"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_zero_eq_defensive_parity/trade_date=2026-12-24/execution.parquet",
+      "sha256": "88e7f61c80b7dc36bf1f3a02d58a9d8a75132da9bb567d96dfaa41416e37ab7f"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_zero_eq_defensive_parity/trade_date=2026-12-24/holdings.parquet",
+      "sha256": "5540c72bdfe2c016ca1096ae7f0733708a0ac0a32a70dae539facc3c04e42bdc"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_zero_eq_defensive_parity/trade_date=2026-12-24/plan_manifest.json",
+      "sha256": "dfd91c21955f8bb826144341a38d47bdc8726edece6e91e1dc4cd34194cbf0e7"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_zero_eq_defensive_parity/trade_date=2026-12-24/planned_orders.parquet",
+      "sha256": "b4ce9e68e1130c51fc6ae25486d7defdc9431ddde184dddf269a16af6516ec46"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_zero_eq_defensive_parity/trade_date=2026-12-24/settlement_manifest.json",
+      "sha256": "cb5d33952511798820af257c856204d25411ab73a8496c19557d0313c1eeced9"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_zero_eq_defensive_parity/trade_date=2026-12-24/target_portfolio_intent.parquet",
+      "sha256": "88e7f61c80b7dc36bf1f3a02d58a9d8a75132da9bb567d96dfaa41416e37ab7f"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_uptrend_lowvol_pullback/trade_date=2026-12-25/carried_target_portfolio_intent.parquet",
+      "sha256": "f5cabc02b3ab6832b8e5df62136003f208d4dbefac4f7384804c0696caa46d0e"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_uptrend_lowvol_pullback/trade_date=2026-12-25/plan_manifest.json",
+      "sha256": "7a97c575cc462c058f2cf1ad2dc1fced33ffbdd3903377042c243ad38764ef41"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_uptrend_lowvol_pullback/trade_date=2026-12-25/planned_orders.parquet",
+      "sha256": "b4ce9e68e1130c51fc6ae25486d7defdc9431ddde184dddf269a16af6516ec46"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_uptrend_lowvol_pullback/trade_date=2026-12-25/target_portfolio_intent.parquet",
+      "sha256": "88e7f61c80b7dc36bf1f3a02d58a9d8a75132da9bb567d96dfaa41416e37ab7f"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_uptrend_lowvol_pullback/trade_date=2026-12-24/carried_target_portfolio_intent.parquet",
+      "sha256": "f5cabc02b3ab6832b8e5df62136003f208d4dbefac4f7384804c0696caa46d0e"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_uptrend_lowvol_pullback/trade_date=2026-12-24/cash.parquet",
+      "sha256": "c2bb51ddde63aa9b8bbe4d61439a8dc201e0397accc268544ec1b84940fd3593"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_uptrend_lowvol_pullback/trade_date=2026-12-24/daily_portfolio_pnl.parquet",
+      "sha256": "528ea0c817161c2b32ed90ec79ce79145671f1550bd35696f756d4659908d6f3"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_uptrend_lowvol_pullback/trade_date=2026-12-24/execution.parquet",
+      "sha256": "88e7f61c80b7dc36bf1f3a02d58a9d8a75132da9bb567d96dfaa41416e37ab7f"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_uptrend_lowvol_pullback/trade_date=2026-12-24/holdings.parquet",
+      "sha256": "dc0e85fc6f8b642e2c03b4a83acf9ca84f4f1c9218d86f69975b0ce9a3a699dc"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_uptrend_lowvol_pullback/trade_date=2026-12-24/plan_manifest.json",
+      "sha256": "64ff2bd412e360f9a959801c1a29b75edfd8bc3bd2f564a8c51a9e2406d64c3f"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_uptrend_lowvol_pullback/trade_date=2026-12-24/planned_orders.parquet",
+      "sha256": "b4ce9e68e1130c51fc6ae25486d7defdc9431ddde184dddf269a16af6516ec46"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_uptrend_lowvol_pullback/trade_date=2026-12-24/settlement_manifest.json",
+      "sha256": "673ac0d8fdc5914119a0fa69295bab502c496d90a8c7dcfa54d335ce9e3b34d6"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_uptrend_lowvol_pullback/trade_date=2026-12-24/target_portfolio_intent.parquet",
+      "sha256": "88e7f61c80b7dc36bf1f3a02d58a9d8a75132da9bb567d96dfaa41416e37ab7f"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_all_weather_es/trade_date=2026-12-25/carried_target_portfolio_intent.parquet",
+      "sha256": "4852b581c68ab182297170fba138e425fed5c3b2d9f188b94f043c34d6d7bd0c"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_all_weather_es/trade_date=2026-12-25/plan_manifest.json",
+      "sha256": "6e6b77e6b0ecd1c30edbe727c3df32fd291f6bdd3f8b87e8ef9e4feb63178dc9"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_all_weather_es/trade_date=2026-12-25/planned_orders.parquet",
+      "sha256": "b4ce9e68e1130c51fc6ae25486d7defdc9431ddde184dddf269a16af6516ec46"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_all_weather_es/trade_date=2026-12-25/target_portfolio_intent.parquet",
+      "sha256": "88e7f61c80b7dc36bf1f3a02d58a9d8a75132da9bb567d96dfaa41416e37ab7f"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_all_weather_es/trade_date=2026-12-24/carried_target_portfolio_intent.parquet",
+      "sha256": "4852b581c68ab182297170fba138e425fed5c3b2d9f188b94f043c34d6d7bd0c"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_all_weather_es/trade_date=2026-12-24/cash.parquet",
+      "sha256": "e4e1dc346981ee72b260fa6f9972ebbaa0704480063e66f8f3b92dee2c4c9969"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_all_weather_es/trade_date=2026-12-24/daily_portfolio_pnl.parquet",
+      "sha256": "bade3a006ab3c7a79ba1e5839259e604bdfc9928b63797e6760fbd3426382e4d"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_all_weather_es/trade_date=2026-12-24/execution.parquet",
+      "sha256": "88e7f61c80b7dc36bf1f3a02d58a9d8a75132da9bb567d96dfaa41416e37ab7f"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_all_weather_es/trade_date=2026-12-24/holdings.parquet",
+      "sha256": "a334cbaae5a9dde4e16e925fafbe683addbd987c0c2af54d69b209dc361ea5b9"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_all_weather_es/trade_date=2026-12-24/plan_manifest.json",
+      "sha256": "26debeb75a5ed433c6eaf3a84a05da0c246458ae68777891697a500771da8383"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_all_weather_es/trade_date=2026-12-24/planned_orders.parquet",
+      "sha256": "b4ce9e68e1130c51fc6ae25486d7defdc9431ddde184dddf269a16af6516ec46"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_all_weather_es/trade_date=2026-12-24/settlement_manifest.json",
+      "sha256": "d01fc90bb562abf8dc656733727afc2ff01af1f82bc70fc26ff3c474c55bb13d"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_all_weather_es/trade_date=2026-12-24/target_portfolio_intent.parquet",
+      "sha256": "88e7f61c80b7dc36bf1f3a02d58a9d8a75132da9bb567d96dfaa41416e37ab7f"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_commodity_cta/trade_date=2026-12-25/carried_target_portfolio_intent.parquet",
+      "sha256": "3c4ed9ea26d48b7283b4f718200f27c020051ef38da6aff119e2a9db54102bb8"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_commodity_cta/trade_date=2026-12-25/plan_manifest.json",
+      "sha256": "6f6bdb9571eea8618fdf49a452c30732a140d23b1429eb11eb13c5a95f7513cf"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_commodity_cta/trade_date=2026-12-25/planned_orders.parquet",
+      "sha256": "b4ce9e68e1130c51fc6ae25486d7defdc9431ddde184dddf269a16af6516ec46"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_commodity_cta/trade_date=2026-12-25/target_portfolio_intent.parquet",
+      "sha256": "88e7f61c80b7dc36bf1f3a02d58a9d8a75132da9bb567d96dfaa41416e37ab7f"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_commodity_cta/trade_date=2026-12-24/carried_target_portfolio_intent.parquet",
+      "sha256": "3c4ed9ea26d48b7283b4f718200f27c020051ef38da6aff119e2a9db54102bb8"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_commodity_cta/trade_date=2026-12-24/cash.parquet",
+      "sha256": "b61b69de197549868c934ec002e61351dc8056700406c6a4bea0a630487425ac"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_commodity_cta/trade_date=2026-12-24/daily_portfolio_pnl.parquet",
+      "sha256": "cddc6910f2da72ee82980f90b48fa1719068334e9dc181edebc4038abd413f84"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_commodity_cta/trade_date=2026-12-24/execution.parquet",
+      "sha256": "88e7f61c80b7dc36bf1f3a02d58a9d8a75132da9bb567d96dfaa41416e37ab7f"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_commodity_cta/trade_date=2026-12-24/holdings.parquet",
+      "sha256": "e199b3684c23da3a890da79b31a6d77718a7f13d9d198a583410449734e3ef10"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_commodity_cta/trade_date=2026-12-24/plan_manifest.json",
+      "sha256": "c78b1c89a2f2deeb1830484c013e655e7d9656d43902c2a18e7339d775d04d0b"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_commodity_cta/trade_date=2026-12-24/planned_orders.parquet",
+      "sha256": "b4ce9e68e1130c51fc6ae25486d7defdc9431ddde184dddf269a16af6516ec46"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_commodity_cta/trade_date=2026-12-24/settlement_manifest.json",
+      "sha256": "4ed78bff15a1d4e7e08392d2be6911b347455e4adec88f64f5e2b017d53c8351"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_commodity_cta/trade_date=2026-12-24/target_portfolio_intent.parquet",
+      "sha256": "88e7f61c80b7dc36bf1f3a02d58a9d8a75132da9bb567d96dfaa41416e37ab7f"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_momentum_r2/trade_date=2026-12-25/carried_target_portfolio_intent.parquet",
+      "sha256": "b051072c6dc1239de55d85a1db0e25e48ba2b48d04992646e229946bfcc8f46c"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_momentum_r2/trade_date=2026-12-25/plan_manifest.json",
+      "sha256": "421f8f730b513a7d139c110e900cf111574acf034873d69df20236d08cebca7d"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_momentum_r2/trade_date=2026-12-25/planned_orders.parquet",
+      "sha256": "b4ce9e68e1130c51fc6ae25486d7defdc9431ddde184dddf269a16af6516ec46"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_momentum_r2/trade_date=2026-12-25/target_portfolio_intent.parquet",
+      "sha256": "88e7f61c80b7dc36bf1f3a02d58a9d8a75132da9bb567d96dfaa41416e37ab7f"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_momentum_r2/trade_date=2026-12-24/carried_target_portfolio_intent.parquet",
+      "sha256": "b051072c6dc1239de55d85a1db0e25e48ba2b48d04992646e229946bfcc8f46c"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_momentum_r2/trade_date=2026-12-24/cash.parquet",
+      "sha256": "5722238ea9f5fde2f036f392045a27fcf60498ffae17129163ab084730385f20"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_momentum_r2/trade_date=2026-12-24/daily_portfolio_pnl.parquet",
+      "sha256": "c0fc3eb15f9bd7585bd5a89d1586abdbb063769854e1b9155bef796d8bc58485"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_momentum_r2/trade_date=2026-12-24/execution.parquet",
+      "sha256": "88e7f61c80b7dc36bf1f3a02d58a9d8a75132da9bb567d96dfaa41416e37ab7f"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_momentum_r2/trade_date=2026-12-24/holdings.parquet",
+      "sha256": "05787a22146d707315a18eed5b92ee8abb6873f2bae237d7e0ca27dd53884d7c"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_momentum_r2/trade_date=2026-12-24/plan_manifest.json",
+      "sha256": "d6bf012583a5ff00ee4601e14efc9700877424b416b3d071f9b2b021f63b3308"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_momentum_r2/trade_date=2026-12-24/planned_orders.parquet",
+      "sha256": "b4ce9e68e1130c51fc6ae25486d7defdc9431ddde184dddf269a16af6516ec46"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_momentum_r2/trade_date=2026-12-24/settlement_manifest.json",
+      "sha256": "aaf4b6b9328e5b22ce9810864f442058dce559ccf26e2d2ac8c4a204935dca2e"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_momentum_r2/trade_date=2026-12-24/target_portfolio_intent.parquet",
+      "sha256": "88e7f61c80b7dc36bf1f3a02d58a9d8a75132da9bb567d96dfaa41416e37ab7f"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_l_all_weather_alpha_v1/trade_date=2026-12-25/carried_target_portfolio_intent.parquet",
+      "sha256": "8d2b5b0d331d7493c6269870344737b9287b7b26fcc54b4077df957f02f699bb"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_l_all_weather_alpha_v1/trade_date=2026-12-25/plan_manifest.json",
+      "sha256": "018cde5cf56e636fd166c228149fd2a827bfbe34ebb843a8534c5af3318aaf57"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_l_all_weather_alpha_v1/trade_date=2026-12-25/planned_orders.parquet",
+      "sha256": "a69e29943bc9dade065404e09e00e29c447facae984ee520efc18eaae0db7ecc"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_l_all_weather_alpha_v1/trade_date=2026-12-25/portfolio_target.json",
+      "sha256": "1558d70f9b2908a3ae3f3c3cc4081f3791c4a8216d9561e26045d359d4aeca56"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_l_all_weather_alpha_v1/trade_date=2026-12-25/risk_breaches.json",
+      "sha256": "69a340729eb9bfe1b13de69e9a361fcfc74f443724c4a5ebcf361ad3f00d943a"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_l_all_weather_alpha_v1/trade_date=2026-12-25/target_portfolio_intent.parquet",
+      "sha256": "8d2b5b0d331d7493c6269870344737b9287b7b26fcc54b4077df957f02f699bb"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_l_all_weather_alpha_v1/trade_date=2026-12-24/carried_target_portfolio_intent.parquet",
+      "sha256": "1b3b8fb76d8bd900bd8ce7b71bb5731c02a475946040eee5d62cf45544b2878f"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_l_all_weather_alpha_v1/trade_date=2026-12-24/cash.parquet",
+      "sha256": "f13d6ca6cd1dc809b86146436a4f6dc39ff3195fd3c3827fe40a6eb751da1f39"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_l_all_weather_alpha_v1/trade_date=2026-12-24/daily_portfolio_pnl.parquet",
+      "sha256": "486255e576a5d71f02563b76d512fd808df0ad96057aadda07bf5f108ef3fca3"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_l_all_weather_alpha_v1/trade_date=2026-12-24/execution.parquet",
+      "sha256": "b5f34d5ec037b9a56c0e2441b235e8b8f89d795c0ff00873655b2a0397d120be"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_l_all_weather_alpha_v1/trade_date=2026-12-24/holdings.parquet",
+      "sha256": "71418cf3fa0a9b5238143ee1dfb4d8a1930f6aa4f00de69682293b293924e1be"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_l_all_weather_alpha_v1/trade_date=2026-12-24/plan_manifest.json",
+      "sha256": "d5cbe55e500d67feb3aa3394b524dd350e1d83918aa7b753365d753c210f1577"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_l_all_weather_alpha_v1/trade_date=2026-12-24/planned_orders.parquet",
+      "sha256": "d701dfb120d8795e5653c0e3437eeb5a7e785cbee4c1baf2c821538959cb8e15"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_l_all_weather_alpha_v1/trade_date=2026-12-24/portfolio_target.json",
+      "sha256": "c2f58dcf09b29868784f2acc9cf8765649d01d684ffe516ffb9daf9f75050580"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_l_all_weather_alpha_v1/trade_date=2026-12-24/risk_breaches.json",
+      "sha256": "7d17ce6a15d5335d9b72d72692e6b4b89fec147ee34440b0f9e2c6eca2387b61"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_l_all_weather_alpha_v1/trade_date=2026-12-24/settlement_manifest.json",
+      "sha256": "6e523e09405c372ccfcc238c9c0df91be06b9687231aab9f6641c691b272d383"
+    },
+    {
+      "path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_l_all_weather_alpha_v1/trade_date=2026-12-24/target_portfolio_intent.parquet",
+      "sha256": "1b3b8fb76d8bd900bd8ce7b71bb5731c02a475946040eee5d62cf45544b2878f"
+    }
+  ],
+  "bundle_sha256": "5156b2dcdbe73d127aaee93c7d0d4086282ace243529822e51b7f3fd1344b03a",
+  "index": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/reports/date=2026-12-25/index.html",
+  "index_sha256": "6fce167ef2a046e8304e1594ce8effdf826b2db8f0882d3c0828143355382252",
+  "job_manifest": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/jobs/job_id=daily_paper_2026-12-25_5156b2dcdbe7_a6e38c7bcaf5/manifest.json",
+  "job_manifest_sha256": "3ab3ca3ead934ea009323d7829c63e8ce1e779023c90c314be0e17c51d1924d1",
+  "release_id": "paper-combo-l-all-weather-alpha-r2",
+  "release_sha256": "a6e38c7bcaf5c5f3e835f927bf4aaf8c4f85cb2e",
+  "schema_version": "daily_paper_report/2.0",
+  "status": "PASS",
+  "strategies": [
+    "strategy_id=etf_zero_eq_defensive_parity.html",
+    "strategy_id=etf_uptrend_lowvol_pullback.html",
+    "strategy_id=etf_all_weather_es.html",
+    "strategy_id=etf_commodity_cta.html",
+    "strategy_id=etf_momentum_r2.html"
+  ],
+  "trade_date": "2026-12-25"
+}

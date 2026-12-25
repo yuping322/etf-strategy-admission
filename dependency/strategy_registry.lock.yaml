@@ -52,6 +52,18 @@ strategies:
     div_lowvol_broker_combo_v1: 5e3d911bed7299e5d46ee57900914fd47d436e809c377b572ad6af1c251271a3
     fixture_v1: 4bd99973978c862bc9cd42d1bad41c01dfe7dcb2a417aff7d7cb32d1ad76de19
   data_requirements_sha256: 412c3d01a674b1db82727d6cb70119ff79e4a56e28fcecbd05a9443f941d01f4
+- strategy_id: etf_ashare_bab_erp_quality
+  version: v1
+  distribution: etf-strategy-ashare-bab-erp-quality
+  distribution_version: 0.1.0
+  bundle: strategies/etf_ashare_bab_erp_quality
+  strategy_entrypoint: etf_ashare_bab_erp_quality:generate_intent
+  strategy_module_sha256: 8b033994b2aa8262627ce3fc0affd4d435f0b91cae96efd8e92dae946fd5594e
+  card_sha256: a3a515b0b5b6e29587d24541eb2e7fd8211c9ad2222c9fd03c3c7b66e2f41034
+  profile_sha256:
+    ashare_bab_erp_k2_monthly_v1: 9d9a6a195134c8759977ab661d629ff6da47deca22cb787a8db33dd155d010dd
+    fixture_v1: e64da9db712ebd9415d87484a0081e4a2c3520b388a3b9eb3016ac394b2e7eaa
+  data_requirements_sha256: 3cf71ac391f3388d4f00f3ae28ff0b0ecf63f848f30a06961368ddd2f06136e6
 - strategy_id: etf_bbi_broad
   version: v1
   distribution: etf-strategy-bbi-broad

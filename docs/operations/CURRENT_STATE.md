@@ -1,5 +1,12 @@
 # 当前状态
 
+## 2026-12-25 · R10：新增 `etf_ashare_bab_erp_quality`（v1）纯 A 股低波质量 + ERP 波动管理策略包
+
+基于 `origin/main`（`5b5dbb3`）合入 `31_add_etf_ashare_bab_erp_quality_on_c247b91.patch`，新增纯 2014 年前境内 A 股 ETF 低 Beta + 夏普质量 + PIT CSI300 ERP 调控策略（`strategies/etf_ashare_bab_erp_quality/`）及 `ashare_bab_erp_quality_pool`（12 只标的均在 `instrument_catalog.yaml` 与 `instrument_macro_buckets.yaml` 内）：
+
+- **审计修复**：将 `lookback` / `bond_ma_window` 下限保护分别放宽至 `10` / `5`（生产配置 `180` / `120` 完全不变），确保 `profiles/fixture_v1.yaml` 在短窗口夹具上可正常运行并返回 `READY`，补充对应单测并重生成 `dependency/strategy_registry.lock.yaml`（正式注册策略数 **34 → 35**）。
+- **准入门禁边界**：严格保持 `LEGACY_GRANDFATHERED_STRATEGIES` 为既有 33 只老策略不变，不将新策略加入祖父名单；同步将 `tests/unit/test_admission_loop.py` 中 v1.1 护照锁与 CLI 端到端测试改为隔离作用域/拷贝夹具，同时显式断言未持护照的新策略会触发 `PASSPORT_REQUIRED`。
+
 ## 2026-12-22 · R9（2/2）：仓内准入闭环（Gate 1–4、TrialLedger 与 v1.1 护照锁）合入
 
 基于 `d4a2a23`（L0–L3 模块化单体架构重构 + v3.0 门禁 + `COMBO M–P` / 假除权修复）合入并全面加固 `etf_in_repo_admission_loop_on_c247b91.patch`，完成全部 11 项审计阻断项修复（B-01–B-11）：

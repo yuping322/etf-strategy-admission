@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -41,6 +42,7 @@ from etf_strategy_admission.dependency.registry_lock import (
 )
 from etf_strategy_admission.registry import (
     RegisteredStrategy,
+    StrategyRegistry,
     discover_strategy_registry,
 )
 from etf_strategy_admission.strategy_api import StrategyRequest, make_target_portfolio
@@ -695,9 +697,26 @@ def test_registry_lock_v1_1_enforces_passport_and_hardened_combo_whitelist(
     )
     assert outcome.passport.verdict == "PASS"
 
+    # New non-grandfathered strategy (etf_ashare_bab_erp_quality) still blocks full v1.1 lock
+    with pytest.raises(ValueError, match="PASSPORT_REQUIRED"):
+        build_registry_lock(
+            registry,
+            project_root=REPO_ROOT,
+            require_passport=True,
+            passports_dir=passports_dir,
+        )
+
+    scoped_registry = StrategyRegistry()
+    for item in registry.list():
+        if (
+            item.strategy_id in LEGACY_GRANDFATHERED_STRATEGIES
+            or item.strategy_id == "etf_anchor_wide_grid"
+        ):
+            scoped_registry.register(item)
+
     lock_path = tmp_path / "strategy_registry.lock.v1_1.yaml"
     write_registry_lock(
-        registry,
+        scoped_registry,
         project_root=REPO_ROOT,
         output=lock_path,
         require_passport=True,
@@ -708,13 +727,13 @@ def test_registry_lock_v1_1_enforces_passport_and_hardened_combo_whitelist(
 
     receipt = verify_registry_lock(
         lock_path,
-        registry,
+        scoped_registry,
         project_root=REPO_ROOT,
         require_passport=True,
         verify_weights=True,
     )
     assert receipt["status"] == "PASS"
-    assert receipt["strategy_count"] >= 34
+    assert receipt["strategy_count"] == 34
 
     # B-05: combo whitelist rejects v1.0 lock, empty entries, and missing profile_id
     v1_lock = REPO_ROOT / "dependency" / "strategy_registry.lock.yaml"
@@ -756,7 +775,7 @@ def test_registry_lock_v1_1_enforces_passport_and_hardened_combo_whitelist(
     mutated_lock.write_text(yaml.safe_dump(lock_raw, sort_keys=False), encoding="utf-8")
     mut_receipt = verify_registry_lock(
         mutated_lock,
-        registry,
+        scoped_registry,
         project_root=REPO_ROOT,
         require_passport=True,
     )
@@ -803,6 +822,10 @@ def test_cli_e2e_admit_check_passport_verify_and_registry_lock(
     ledger_path = tmp_path / "etf_trial_ledger.jsonl"
     lock_path = tmp_path / "strategy_registry.lock.yaml"
 
+    mini_root = tmp_path / "mini_repo"
+    for sid in ("etf_anchor_wide_grid", "etf_momentum_r2"):
+        shutil.copytree(REPO_ROOT / "strategies" / sid, mini_root / "strategies" / sid)
+
     # B-08: missing explicit data source returns exit code 2 (no silent fixture fallback)
     rc_missing = cli_main(
         [
@@ -812,7 +835,7 @@ def test_cli_e2e_admit_check_passport_verify_and_registry_lock(
             "--profile",
             "div_lowvol_broker_combo_v1",
             "--project-root",
-            str(REPO_ROOT),
+            str(mini_root),
         ]
     )
     assert rc_missing == 2
@@ -828,7 +851,7 @@ def test_cli_e2e_admit_check_passport_verify_and_registry_lock(
             "--profile",
             "div_lowvol_broker_combo_v1",
             "--project-root",
-            str(REPO_ROOT),
+            str(mini_root),
             "--prices-parquet",
             str(prices_pq),
             "--instruments-parquet",
@@ -859,7 +882,7 @@ def test_cli_e2e_admit_check_passport_verify_and_registry_lock(
             "--passport",
             str(passport_file),
             "--project-root",
-            str(REPO_ROOT),
+            str(mini_root),
             "--verify-weights",
         ]
     )
@@ -870,7 +893,7 @@ def test_cli_e2e_admit_check_passport_verify_and_registry_lock(
         [
             "registry-lock",
             "--project-root",
-            str(REPO_ROOT),
+            str(mini_root),
             "--output",
             str(lock_path),
             "--require-passport",
@@ -885,7 +908,7 @@ def test_cli_e2e_admit_check_passport_verify_and_registry_lock(
         [
             "registry-verify",
             "--project-root",
-            str(REPO_ROOT),
+            str(mini_root),
             "--lock",
             str(lock_path),
             "--require-passport",

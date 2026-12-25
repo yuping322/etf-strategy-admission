@@ -471,3 +471,20 @@ universes:
     - 511010.SH
     source_evidence_id: etf_anchor_wide_grid_esa_v1_20261221
     effective_from: 2015-01-05
+  ashare_bab_erp_quality_pool:
+    description: Pure pre-2014 domestic A-share broad/dividend/sector ETFs (10) + 5Y CGB (511010.SH) and MMF (511880.SH) defensive assets; zero QDII/Gold/commodity
+    source_evidence_id: ashare_bab_erp_quality_v1_20261222
+    effective_from: '2014-01-02'
+    tradable_codes:
+    - 510050.SH
+    - 510300.SH
+    - 510500.SH
+    - 159915.SZ
+    - 159901.SZ
+    - 510880.SH
+    - 510230.SH
+    - 159928.SZ
+    - 512010.SH
+    - 159930.SZ
+    - 511010.SH
+    - 511880.SH

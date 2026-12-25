@@ -1,3 +1,4 @@
+import ast
 import json
 from pathlib import Path
 
@@ -5,7 +6,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from tools.verify_paper_day import digest, published, trade_day
+from tools.verify_paper_day import _load_strict_json, digest, published, trade_day
 
 
 def test_scheduled_cutoff() -> None:
@@ -90,3 +91,36 @@ def test_paper_actions_use_immutable_revisions() -> None:
                 if "uses" in step:
                     revision = step["uses"].split("@", 1)[1]
                     assert len(revision) == 40 and all(c in "0123456789abcdef" for c in revision)
+
+
+def test_verify_paper_day_legacy_import_compatibility() -> None:
+    """verify_paper_day.py runs inside older pinned release venvs lacking .core."""
+    script = Path(__file__).resolve().parents[2] / "tools" / "verify_paper_day.py"
+    tree = ast.parse(script.read_text(encoding="utf-8"), filename=str(script))
+    allowed = {"etf_strategy_admission.data.trading_calendar"}
+    pkg_imports: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            if node.module == "etf_strategy_admission" or node.module.startswith(
+                "etf_strategy_admission."
+            ):
+                pkg_imports.add(node.module)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "etf_strategy_admission" or alias.name.startswith(
+                    "etf_strategy_admission."
+                ):
+                    pkg_imports.add(alias.name)
+    assert pkg_imports <= allowed, f"Unexpected non-legacy imports: {sorted(pkg_imports - allowed)}"
+
+
+def test_verify_paper_day_strict_json_rejects_nonstandard_constants(tmp_path: Path) -> None:
+    valid = tmp_path / "valid.json"
+    valid.write_text('{"status": "PASS", "value": 1.5}', encoding="utf-8")
+    assert _load_strict_json(valid) == {"status": "PASS", "value": 1.5}
+
+    for token in ("NaN", "Infinity", "-Infinity"):
+        bad = tmp_path / f"bad_{token}.json"
+        bad.write_text(f'{{"value": {token}}}', encoding="utf-8")
+        with pytest.raises(ValueError, match="Non-standard JSON constant"):
+            _load_strict_json(bad)

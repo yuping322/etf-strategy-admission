@@ -3,16 +3,30 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sys
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import yaml
 
-from etf_strategy_admission.core.io import load_strict_json
+# Keep standalone compatibility: workflows extract this file from main and run it
+# inside older pinned release tags' venvs that predate etf_strategy_admission.core.
 from etf_strategy_admission.data.trading_calendar import sessions
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"Non-standard JSON constant is not allowed: {token}")
+
+
+def _load_strict_json(path: Path) -> Any:
+    return json.loads(
+        path.read_text(encoding="utf-8"),
+        parse_constant=_reject_json_constant,
+    )
 
 
 def trade_day(target: str, now: pd.Timestamp) -> str:
@@ -32,16 +46,16 @@ def digest(path: Path) -> str:
 def published(root: Path, day: str, portfolio: str, required: set[str]) -> bool:
     folder = root / "state" / "portfolio" / f"strategy_id={portfolio}" / f"trade_date={day}"
     for report in sorted((root / "reports").glob(f"date={day}*/manifest.json")):
-        meta = load_strict_json(report)
+        meta = _load_strict_json(report)
         if meta["status"] != "PASS" or meta["trade_date"] != day:
             continue
         job_dir = Path(meta["job_manifest"]).parent.name
         if not job_dir.startswith(f"job_id=daily_paper_{day}_"):
             raise ValueError(f"Unexpected job path in {report}")
         job_path = root / "state" / "jobs" / job_dir / "manifest.json"
-        job = load_strict_json(job_path)
+        job = _load_strict_json(job_path)
         pf = job.get("portfolio") or {}
-        plan = load_strict_json(folder / "plan_manifest.json")
+        plan = _load_strict_json(folder / "plan_manifest.json")
         passed = {r["strategy_id"] for r in job["strategies"] if r["status"] == "PASS"}
         if not (
             digest(job_path) == meta["job_manifest_sha256"]

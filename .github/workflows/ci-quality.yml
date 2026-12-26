@@ -29,11 +29,11 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
 
-      - name: Install frozen dependencies (including dev group)
+      - name: Install frozen dependencies (standalone core + dev group)
         run: uv sync --frozen --group dev --python 3.12
 
-      - name: Run pytest
-        run: .venv/bin/pytest -q
+      - name: Run standalone core pytest suite (without etf-strategy-lab)
+        run: .venv/bin/pytest -q -m "not requires_strategy_lab"
 
       - name: Run ruff check
         run: .venv/bin/ruff check src tests scripts tools
@@ -46,3 +46,15 @@ jobs:
 
       - name: Check shell scripts syntax
         run: bash -n tools/*.sh
+
+      - name: Install pinned etf-strategy-lab plugin (--no-deps)
+        run: |
+          LAB_SHA="$(.venv/bin/python -c 'import yaml; print(yaml.safe_load(open("dependency/etf_strategy_lab.lock.yaml", encoding="utf-8"))["commit_sha"])')"
+          uv pip install --python .venv/bin/python --no-deps \
+            "git+https://github.com/yuping322/etf-strategy-lab.git@${LAB_SHA}"
+
+      - name: Verify installed strategy registry lock
+        run: .venv/bin/etf-admission registry-verify --installed --lock dependency/strategy_registry.lock.yaml
+
+      - name: Run plugin integration pytest suite (requires_strategy_lab)
+        run: .venv/bin/pytest -q -m requires_strategy_lab

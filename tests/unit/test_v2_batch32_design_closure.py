@@ -264,6 +264,7 @@ def test_wp2_anchor_adj_factor_eastmoney_corp_actions_and_accounting_invariants(
     assert abs(float(board["mean_premium_discount"].iloc[0]) - 0.01) < 1e-6
 
 
+@pytest.mark.requires_strategy_lab
 def test_wp3_post_cap_attribution_cross_validation_and_portfolio_backtest(
     tmp_path: Path,
 ) -> None:
@@ -443,6 +444,7 @@ def test_wp4_multi_channel_webhook_redaction_tail_and_best_effort(
     assert rc == 0
 
 
+@pytest.mark.requires_strategy_lab
 def test_round4_e2e_evaluate_raw_with_adj_factor_and_corporate_actions(tmp_path: Path) -> None:
     """End-to-end evaluate_config on raw_with_adj_factor bundle with dividend & split events."""
     from etf_strategy_admission.config import AdmissionConfig

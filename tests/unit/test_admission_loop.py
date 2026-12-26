@@ -43,9 +43,10 @@ from etf_strategy_admission.dependency.registry_lock import (
 from etf_strategy_admission.registry import (
     RegisteredStrategy,
     StrategyRegistry,
-    discover_strategy_registry,
+    discover_installed_strategy_registry,
 )
 from etf_strategy_admission.strategy_api import StrategyRequest, make_target_portfolio
+from tests.strategy_lab_support import strategy_bundle_dir
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -191,12 +192,13 @@ def test_trial_ledger_monotonic_upstream_floor_and_persistence(tmp_path: Path) -
         )
 
 
+@pytest.mark.requires_strategy_lab
 def test_gate1_passes_causal_etf_anchor_wide_grid_and_catches_lookahead_leakage(
     tmp_path: Path,
 ) -> None:
     universe = _build_anchor_universe()
     prices = _build_mean_reverting_etf_prices(n_days=260)
-    registry = discover_strategy_registry(REPO_ROOT, universe)
+    registry = discover_installed_strategy_registry(universe)
     reg = registry.resolve("etf_anchor_wide_grid", "v1")
 
     full_w = replay_strategy_weights(
@@ -450,10 +452,11 @@ def test_b06_b09_fail_closed_edge_cases_and_tz_aware_dates() -> None:
     assert len(res_tz.daily_returns_1x) == 30
 
 
+@pytest.mark.requires_strategy_lab
 def test_gate2_gate3_gate4_statistics_and_orthogonality() -> None:
     universe = _build_anchor_universe()
     prices = _build_mean_reverting_etf_prices(n_days=340)
-    registry = discover_strategy_registry(REPO_ROOT, universe)
+    registry = discover_installed_strategy_registry(universe)
     reg = registry.resolve("etf_anchor_wide_grid", "v1")
     from etf_strategy_admission.cards import load_card
 
@@ -515,12 +518,13 @@ def test_gate2_gate3_gate4_statistics_and_orthogonality() -> None:
     assert "INFO:STANDALONE_NEW_TRACK_ONLY" in g4_standalone.soft_warnings
 
 
+@pytest.mark.requires_strategy_lab
 def test_passport_verify_detects_tampering_expiry_missing_reg_and_traversal(
     tmp_path: Path,
 ) -> None:
     universe = _build_anchor_universe()
     prices = _build_mean_reverting_etf_prices(n_days=340)
-    registry = discover_strategy_registry(REPO_ROOT, universe)
+    registry = discover_installed_strategy_registry(universe)
     reg = registry.resolve("etf_anchor_wide_grid", "v1")
 
     outcome = run_admission_check(
@@ -625,10 +629,11 @@ def test_passport_verify_detects_tampering_expiry_missing_reg_and_traversal(
     assert any("LOGIC_TAMPERED" in e for e in tampered_l.errors)
 
 
+@pytest.mark.requires_strategy_lab
 def test_b10_reject_does_not_clobber_existing_pass_passport(tmp_path: Path) -> None:
     universe = _build_anchor_universe()
     prices = _build_mean_reverting_etf_prices(n_days=340)
-    registry = discover_strategy_registry(REPO_ROOT, universe)
+    registry = discover_installed_strategy_registry(universe)
     reg = registry.resolve("etf_anchor_wide_grid", "v1")
     passports_dir = tmp_path / "passports"
     ledger_path = tmp_path / "ledger.jsonl"
@@ -666,12 +671,13 @@ def test_b10_reject_does_not_clobber_existing_pass_passport(tmp_path: Path) -> N
     assert ok.passport_path.read_text(encoding="utf-8") == orig_text
 
 
+@pytest.mark.requires_strategy_lab
 def test_registry_lock_v1_1_enforces_passport_and_hardened_combo_whitelist(
     tmp_path: Path,
 ) -> None:
     universe = _build_anchor_universe()
     prices = _build_mean_reverting_etf_prices(n_days=340)
-    registry = discover_strategy_registry(REPO_ROOT, universe)
+    registry = discover_installed_strategy_registry(universe)
     assert len(LEGACY_GRANDFATHERED_STRATEGIES) == 33
 
     with pytest.raises(ValueError, match="PASSPORT_REQUIRED"):
@@ -807,6 +813,7 @@ def test_registry_lock_v1_1_enforces_passport_and_hardened_combo_whitelist(
     )
 
 
+@pytest.mark.requires_strategy_lab
 def test_cli_e2e_admit_check_passport_verify_and_registry_lock(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -824,7 +831,7 @@ def test_cli_e2e_admit_check_passport_verify_and_registry_lock(
 
     mini_root = tmp_path / "mini_repo"
     for sid in ("etf_anchor_wide_grid", "etf_momentum_r2"):
-        shutil.copytree(REPO_ROOT / "strategies" / sid, mini_root / "strategies" / sid)
+        shutil.copytree(strategy_bundle_dir(sid), mini_root / "strategies" / sid)
 
     # B-08: missing explicit data source returns exit code 2 (no silent fixture fallback)
     rc_missing = cli_main(
@@ -918,10 +925,11 @@ def test_cli_e2e_admit_check_passport_verify_and_registry_lock(
     capsys.readouterr()
 
 
+@pytest.mark.requires_strategy_lab
 def test_pipeline_forbid_pass_reason_and_redteam_embedding(tmp_path: Path) -> None:
     prices = _build_mean_reverting_etf_prices(n_days=340)
     universe = _build_anchor_universe()
-    registry = discover_strategy_registry(REPO_ROOT, universe)
+    registry = discover_installed_strategy_registry(universe)
     registered = registry.resolve("etf_anchor_wide_grid", "v1")
 
     # 1) forbid_pass_reason must reject BEFORE writing passport to disk (no leaked PASS)

@@ -183,6 +183,7 @@ def test_combo_f_g_h_i_configs_and_workflows_valid() -> None:
     assert (ROOT / ".github/workflows/paper-combo-i-global-offensive-2.yml").is_file()
 
 
+@pytest.mark.requires_strategy_lab
 def test_v2_bond_duration_gate_and_qdii_raw_premium_gate() -> None:
     """Verify bond-duration MMF switch, inv_vol_power, and raw-price QDII premium gate."""
     from datetime import datetime, timezone
@@ -383,9 +384,10 @@ def test_v254_qfq_legacy_never_synthesizes_corporate_actions() -> None:
     assert abs(float(synth.iloc[0]["split_ratio"]) - 5.0) < 1e-9
 
 
+@pytest.mark.requires_strategy_lab
 def test_v254_global_offensive_edge_cases_bool_tz_and_no_hfq_fallback() -> None:
     """Verify safe cross_border coercion, tz-aware NAV handling, and future-date rejection."""
-    from strategies.etf_global_offensive_trend.etf_global_offensive_trend import (
+    from etf_strategy_lab.strategies.etf_global_offensive_trend.etf_global_offensive_trend import (
         _coerce_bool,
         _latest_qdii_premium,
     )
@@ -412,12 +414,16 @@ def test_v254_global_offensive_edge_cases_bool_tz_and_no_hfq_fallback() -> None:
     assert _latest_qdii_premium(nav_tz, "513100.SH", 1.65, pd.Timestamp("2026-12-09")) is None
 
 
+@pytest.mark.requires_strategy_lab
 def test_v254_zero_eq_defensive_excludes_mmf_when_anchor_healthy_without_asset_codes() -> None:
     """When asset_codes is omitted and anchor > MA120, MMF fallback must not leak in."""
-    from etf_strategy_admission.strategy_api import StrategyRequest
-    from strategies.etf_zero_eq_defensive_parity.etf_zero_eq_defensive_parity import (
-        generate_intent,
+    from etf_strategy_lab.strategies.etf_zero_eq_defensive_parity import (
+        etf_zero_eq_defensive_parity as _ze_mod,
     )
+
+    generate_intent = _ze_mod.generate_intent
+
+    from etf_strategy_admission.strategy_api import StrategyRequest
 
     dates = pd.bdate_range("2025-01-02", periods=140)
     rows = []
@@ -526,9 +532,7 @@ def test_all_combo_configs_have_unique_staggered_gha_workflows_and_sync_flags() 
         assert "steps.receipts.outputs.published != 'true'" in text
         assert 'verify_paper_day.py" verify' in text
 
-    assert wf_configs == cfg_rels, (
-        f"combos missing workflow: {sorted(cfg_rels - wf_configs)}"
-    )
+    assert wf_configs == cfg_rels, f"combos missing workflow: {sorted(cfg_rels - wf_configs)}"
 
     wf_i_txt = (
         repo_root / ".github" / "workflows" / "paper-combo-i-global-offensive-2.yml"
@@ -540,105 +544,3 @@ def test_all_combo_configs_have_unique_staggered_gha_workflows_and_sync_flags() 
     assert "--sync-macro" in wf_k_txt
     sh_txt = (repo_root / "tools" / "run_gha_combo_paper.sh").read_text(encoding="utf-8")
     assert "macro_fx_usdcny.parquet" in sh_txt
-
-
-def test_summarize_combo_horse_race_cli_end_to_end(tmp_path: Path, monkeypatch: object) -> None:
-    """Horse-race CLI reads paper_session/4.0 layout and skips sub-strategies and late runs."""
-    import importlib.util
-    import json
-    import sys
-
-    import pandas as pd
-
-    repo_root = Path(__file__).resolve().parents[2]
-    spec = importlib.util.spec_from_file_location(
-        "summarize_combo_horse_race",
-        repo_root / "tools" / "summarize_combo_horse_race.py",
-    )
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, spec.name, mod)  # type: ignore[attr-defined]
-    spec.loader.exec_module(mod)
-
-    dates = pd.bdate_range("2026-09-01", periods=25)
-    for combo_id, daily_step in (("combo_g_state", 0.0005), ("combo_i_state", 0.0012)):
-        combo_dir = tmp_path / combo_id
-        jobs_dir = combo_dir / "state" / "jobs"
-        nav = 1_000_000.0
-        for idx, dt in enumerate(dates):
-            ds = dt.date().isoformat()
-            # Real daily_paper.py job manifest path.
-            jdir = jobs_dir / f"job_id=daily_paper_{ds}_001"
-            jdir.mkdir(parents=True, exist_ok=True)
-            (jdir / "manifest.json").write_text(
-                json.dumps({"status": "PASS"}),
-                encoding="utf-8",
-            )
-            # Real portfolio session layout.
-            sdir = (
-                combo_dir / "state" / "portfolio" / f"strategy_id={combo_id}" / f"trade_date={ds}"
-            )
-            sdir.mkdir(parents=True, exist_ok=True)
-            nav *= 1.0 + daily_step * (1.0 if idx % 3 != 0 else -0.2)
-            (sdir / "settlement_manifest.json").write_text(
-                json.dumps(
-                    {
-                        "settlement_date": ds,
-                        "settlement_status": "T1_SETTLED",
-                        "accounting_status": "PASS",
-                        "operational_timeliness": "ON_TIME",
-                    }
-                ),
-                encoding="utf-8",
-            )
-            pd.DataFrame(
-                {
-                    "trade_date": [ds],
-                    "nav": [nav],
-                    "explicit_fees": [8.0],
-                    "filled_notional": [10_000.0],
-                }
-            ).to_parquet(sdir / "daily_portfolio_pnl.parquet", index=False)
-
-            # Decoy sub-strategy under state/paper/ (sorts before portfolio/!) must be ignored.
-            pdir = (
-                combo_dir / "state" / "paper" / "strategy_id=sub_strat" / f"trade_date={ds}"
-            )
-            pdir.mkdir(parents=True, exist_ok=True)
-            pd.DataFrame({"trade_date": [ds], "nav": [999.0]}).to_parquet(
-                pdir / "daily_portfolio_pnl.parquet",
-                index=False,
-            )
-
-        # Add 1 ADR-019 LATE_SETTLEMENT session; must NOT count toward valid_sessions.
-        late_ds = (dates[-1] + pd.offsets.BDay(1)).date().isoformat()
-        ldir = (
-            combo_dir / "state" / "portfolio" / f"strategy_id={combo_id}" / f"trade_date={late_ds}"
-        )
-        ldir.mkdir(parents=True, exist_ok=True)
-        (ldir / "settlement_manifest.json").write_text(
-            json.dumps(
-                {
-                    "settlement_date": late_ds,
-                    "settlement_status": "T1_SETTLED",
-                    "accounting_status": "PASS",
-                    "operational_timeliness": "LATE_SETTLEMENT",
-                }
-            ),
-            encoding="utf-8",
-        )
-        pd.DataFrame({"trade_date": [late_ds], "nav": [500_000.0]}).to_parquet(
-            ldir / "daily_portfolio_pnl.parquet",
-            index=False,
-        )
-
-    out_md = tmp_path / "horse_race.md"
-    assert mod.main(["--state-root", str(tmp_path), "--output", str(out_md)]) == 0
-    txt = out_md.read_text(encoding="utf-8")
-    assert "`combo_g_state`" in txt
-    assert "`combo_i_state`" in txt
-    assert "| 25 | WARN_20D |" in txt
-    assert "8.0 bps" in txt
-    assert "100.0%" in txt
-    assert "Pairwise Daily Return Correlations" in txt
-

@@ -1,0 +1,6 @@
+schema_version: etf_strategy_lab_lock/1.0
+repository: https://github.com/yuping322/etf-strategy-lab.git
+package: etf-strategy-lab
+version: 1.0.0
+tag: v1.0.0
+commit_sha: 57c92b6088f1ddf86dc595abd4345c6034e351c9

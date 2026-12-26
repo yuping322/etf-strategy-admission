@@ -6,15 +6,17 @@ import pytest
 from etf_strategy_admission.cards import load_card
 from etf_strategy_admission.decision.engine import build_decision_table
 from etf_strategy_admission.taxonomy import classify_card
+from tests.strategy_lab_support import strategy_bundle_dir
 
 
+@pytest.mark.requires_strategy_lab
 def test_existing_cards_map_to_distinct_evaluation_profiles() -> None:
     cases = {
-        "strategies/etf_momentum_classic/strategy.yaml": "trend_rotation",
-        "strategies/etf_momentum_rsrs/strategy.yaml": "timing_overlay",
-        "strategies/etf_bbi_broad/strategy.yaml": "timing_overlay",
-        "strategies/etf_epo_lowcorr/strategy.yaml": "diversifier",
-        "strategies/etf_premium_discount/strategy.yaml": "relative_value",
+        strategy_bundle_dir("etf_momentum_classic") / "strategy.yaml": "trend_rotation",
+        strategy_bundle_dir("etf_momentum_rsrs") / "strategy.yaml": "timing_overlay",
+        strategy_bundle_dir("etf_bbi_broad") / "strategy.yaml": "timing_overlay",
+        strategy_bundle_dir("etf_epo_lowcorr") / "strategy.yaml": "diversifier",
+        strategy_bundle_dir("etf_premium_discount") / "strategy.yaml": "relative_value",
     }
     for path, expected in cases.items():
         assert classify_card(load_card(path).raw).profile_id == expected

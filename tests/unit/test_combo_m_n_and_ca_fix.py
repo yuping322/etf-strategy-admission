@@ -5,10 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from etf_strategy_admission.daily_paper import load_daily_config
 from etf_strategy_admission.portfolio.aggregator import load_portfolio_policy
-from etf_strategy_admission.registry import discover_strategy_registry
+from etf_strategy_admission.registry import discover_installed_strategy_registry
 from etf_strategy_admission.runner import synthesize_missing_corporate_actions_from_adj_factor
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -147,9 +148,10 @@ def test_synthetic_ca_fallback_when_existing_ca_empty() -> None:
     assert abs(float(by_code["513100.SH"]["split_ratio"]) - 5.0) < 1e-9
 
 
+@pytest.mark.requires_strategy_lab
 def test_combo_m_and_n_configs_and_profiles_valid() -> None:
     """COMBO M/N/O/P must load cleanly, exclude fear_greed, sum to 1.0, and resolve profiles."""
-    registry = discover_strategy_registry(REPO_ROOT, pd.DataFrame())
+    registry = discover_installed_strategy_registry(pd.DataFrame())
     specs = [
         ("m", "combo_m_core_steady_4_v1", "combo_m_core_steady_4_paper_v1"),
         ("n", "combo_n_core_growth_4_v1", "combo_n_core_growth_4_paper_v1"),

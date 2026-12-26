@@ -1,9 +1,0 @@
-schema_version: etf_strategy_profile/1.0
-strategy_id: etf_bbi_broad
-strategy_version: v1
-profile_id: fixture_v1
-universe: broad_etf_pool
-signal: {lookback_days: 20, bbi_windows: [3, 6, 12, 24], top_n: 2}
-rebalance: {frequency: monthly, hold_days: 20}
-risk_budget: {max_single_etf_weight: 0.60, max_total_exposure: 1.0}
-execution_policy: {policy_id: etf_execution_policy, policy_version: "1.0"}

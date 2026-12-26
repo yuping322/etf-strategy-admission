@@ -16,9 +16,13 @@ from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from etf_strategy_admission.runner_support import fixture_registry
 from etf_strategy_admission.strategy_api import StrategyRequest
+from tests.strategy_lab_support import strategy_bundle_dir
+
+pytestmark = pytest.mark.requires_strategy_lab
 
 
 def _load_strategy_module(rel_path: str, mod_name: str):
@@ -122,7 +126,7 @@ def test_all_new_strategies_registered_in_fixture_registry() -> None:
 
 def test_lowvol_trend_beta_signed_r2_penalizes_downtrend_and_drops_unlisted() -> None:
     mod = _load_strategy_module(
-        "strategies/etf_lowvol_trend_beta/etf_lowvol_trend_beta.py",
+        str(strategy_bundle_dir("etf_lowvol_trend_beta") / "etf_lowvol_trend_beta.py"),
         "etf_lowvol_trend_beta_test",
     )
     dates = pd.bdate_range("2025-01-02", periods=40)
@@ -178,7 +182,7 @@ def test_lowvol_trend_beta_signed_r2_penalizes_downtrend_and_drops_unlisted() ->
 
 def test_dual_ma_gated_switches_between_risk_on_and_bond_parking() -> None:
     mod = _load_strategy_module(
-        "strategies/etf_dual_ma_gated/etf_dual_ma_gated.py",
+        str(strategy_bundle_dir("etf_dual_ma_gated") / "etf_dual_ma_gated.py"),
         "etf_dual_ma_gated_test",
     )
     dates = pd.bdate_range("2025-01-02", periods=80)
@@ -257,7 +261,7 @@ def test_dual_ma_gated_switches_between_risk_on_and_bond_parking() -> None:
 
 def test_usd_trend_gated_blocks_missing_fx_and_parks_on_usd_strength() -> None:
     mod = _load_strategy_module(
-        "strategies/etf_usd_trend_gated/etf_usd_trend_gated.py",
+        str(strategy_bundle_dir("etf_usd_trend_gated") / "etf_usd_trend_gated.py"),
         "etf_usd_trend_gated_test",
     )
     dates = pd.bdate_range("2025-01-02", periods=100)
@@ -318,11 +322,11 @@ def test_usd_trend_gated_blocks_missing_fx_and_parks_on_usd_strength() -> None:
 
 def test_dampened_rsrs_v2_and_r2_epo_monthly_v2_profiles_execute_cleanly() -> None:
     rsrs_mod = _load_strategy_module(
-        "strategies/etf_momentum_rsrs/etf_momentum_rsrs.py",
+        str(strategy_bundle_dir("etf_momentum_rsrs") / "etf_momentum_rsrs.py"),
         "etf_momentum_rsrs_v2_test",
     )
     epo_mod = _load_strategy_module(
-        "strategies/etf_epo_lowcorr/etf_epo_lowcorr.py",
+        str(strategy_bundle_dir("etf_epo_lowcorr") / "etf_epo_lowcorr.py"),
         "etf_epo_lowcorr_v2_test",
     )
     dates = pd.bdate_range("2024-01-02", periods=150)

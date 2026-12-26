@@ -7,15 +7,17 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from etf_strategy_admission.daily_paper import load_daily_config
 from etf_strategy_admission.portfolio.aggregator import PortfolioAllocator, load_portfolio_policy
 from etf_strategy_admission.portfolio.enhancements import compute_offensive_sleeve_crash_vol_scale
-from etf_strategy_admission.registry import discover_strategy_registry
+from etf_strategy_admission.registry import discover_installed_strategy_registry
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
+@pytest.mark.requires_strategy_lab
 def test_combo_r_config_policy_and_profiles_valid() -> None:
     """COMBO R must load cleanly, enable W30_T90_M30 overlay, and resolve all 5 profiles."""
     policy = load_portfolio_policy(REPO_ROOT / "config/portfolio_policy_combo_r.yaml")
@@ -36,7 +38,7 @@ def test_combo_r_config_policy_and_profiles_valid() -> None:
     assert cap_cfg["short_return_lookback"] == 10
     assert cap_cfg["min_scale"] == 0.20
 
-    registry = discover_strategy_registry(REPO_ROOT, pd.DataFrame())
+    registry = discover_installed_strategy_registry(pd.DataFrame())
     for s in cfg.strategies:
         assert s.enabled and s.required
         entry = registry.resolve(s.strategy_id, s.version)

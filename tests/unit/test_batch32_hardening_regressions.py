@@ -29,7 +29,7 @@ from etf_strategy_admission.portfolio import run_portfolio_backtest
 from etf_strategy_admission.registry import (
     RegisteredStrategy,
     StrategyRegistry,
-    discover_strategy_registry,
+    discover_installed_strategy_registry,
 )
 from etf_strategy_admission.runner import evaluate_config
 from etf_strategy_admission.strategy_api import (
@@ -37,6 +37,7 @@ from etf_strategy_admission.strategy_api import (
     StrategyRequest,
     make_target_portfolio,
 )
+from tests.strategy_lab_support import strategy_bundle_dir
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -353,6 +354,7 @@ def _make_synthetic_bundle(
     return root
 
 
+@pytest.mark.requires_strategy_lab
 def test_runner_skips_execute_rebalance_on_no_rebalance(tmp_path: Path) -> None:
     """Runner preserves drifting holdings with zero orders/fees on NO_REBALANCE sessions."""
     dates = pd.bdate_range("2026-07-01", periods=10)
@@ -386,7 +388,7 @@ def test_runner_skips_execute_rebalance_on_no_rebalance(tmp_path: Path) -> None:
         )
 
     registry = StrategyRegistry()
-    bundle_root = REPO_ROOT / "strategies" / "etf_fixed_income_plus"
+    bundle_root = strategy_bundle_dir("etf_fixed_income_plus")
     registry.register(
         RegisteredStrategy(
             strategy_id="etf_fixed_income_plus",
@@ -531,6 +533,7 @@ def test_forward_state_replays_holding_sessions_avg_cost_peak_nav(tmp_path: Path
     assert st1_again.holding_sessions == {"512100.SH": 1}
 
 
+@pytest.mark.requires_strategy_lab
 def test_daily_paper_portfolio_report_includes_settled_tables_and_hashes(tmp_path: Path) -> None:
     """Day-2 portfolio settlement surfaces settlement_artifact_path and renders in daily_report."""
     dates = pd.bdate_range("2026-08-03", periods=4)
@@ -582,7 +585,7 @@ limits:
         universe_memberships=REPO_ROOT / "config" / "universe_memberships.yaml",
         portfolio_policy=policy_path,
     )
-    registry = discover_strategy_registry(REPO_ROOT, pd.DataFrame())
+    registry = discover_installed_strategy_registry(pd.DataFrame())
 
     # Day 1: plans
     d1_bundle = _make_synthetic_bundle(
@@ -632,6 +635,7 @@ limits:
     assert any("settlement_manifest.json" in str(a.get("path", "")) for a in manifest["artifacts"])
 
 
+@pytest.mark.requires_strategy_lab
 def test_portfolio_backtest_universe_isolation_and_empty_signal_hold(tmp_path: Path) -> None:
     """Sub-strategies only see their own universe and EMPTY_SIGNAL/NO_REBALANCE holds weights."""
     dates = pd.bdate_range("2026-07-01", periods=15)
@@ -666,7 +670,7 @@ limits:
     res = run_portfolio_backtest(
         policy_path=policy_path,
         provider=ParquetETFProvider(bundle, require_manifest=True),
-        registry=discover_strategy_registry(REPO_ROOT, pd.DataFrame()),
+        registry=discover_installed_strategy_registry(pd.DataFrame()),
         output_root=tmp_path / "pf_runs",
         run_id="iso_pf_run",
         start_date=dates[0].date().isoformat(),
@@ -774,6 +778,7 @@ def test_parse_eastmoney_per_10_shares_dividend_and_align_split_ex_date() -> Non
     assert pd.Timestamp("2026-01-19") in div_dates
 
 
+@pytest.mark.requires_strategy_lab
 def test_portfolio_backtest_supports_versioned_profile_map_key(tmp_path: Path) -> None:
     """profile_map accepts 'strategy_id/version' keys for multi-version strategies."""
     dates = pd.bdate_range("2026-06-01", periods=35)
@@ -807,7 +812,7 @@ limits:
     res = run_portfolio_backtest(
         policy_path=policy_path,
         provider=ParquetETFProvider(bundle, require_manifest=True),
-        registry=discover_strategy_registry(REPO_ROOT, pd.DataFrame()),
+        registry=discover_installed_strategy_registry(pd.DataFrame()),
         output_root=tmp_path / "pf_v2_runs",
         run_id="pf_v2_run",
         start_date=dates[0].date().isoformat(),

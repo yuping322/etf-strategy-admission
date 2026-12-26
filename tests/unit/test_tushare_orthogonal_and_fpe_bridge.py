@@ -27,15 +27,6 @@ from etf_strategy_admission.runner_support import fixture_registry
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _load_tushare_script():
-    script_path = REPO_ROOT / "scripts" / "fetch_orthogonal_datasets_tushare.py"
-    spec = importlib.util.spec_from_file_location("fetch_orthogonal_datasets_tushare", script_path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def test_orthogonal_optional_tables_registered_and_manifest_verified(tmp_path: Path) -> None:
     for table in ("etf_share_flow", "etf_nav_premium", "etf_option_iv_surface"):
         assert table in PLATFORM_OPTIONAL_DATASETS
@@ -147,15 +138,7 @@ def test_orthogonal_optional_tables_registered_and_manifest_verified(tmp_path: P
     assert opt_df is not None and len(opt_df) == 5
 
 
-def test_bs_iv_solver_recovers_exact_sigma() -> None:
-    mod = _load_tushare_script()
-    s, k, t, r, true_sigma = 4.0, 4.05, 30.0 / 365.0, 0.02, 0.24
-    c_px = mod._bs_price(s, k, t, r, true_sigma, True)
-    p_px = mod._bs_price(s, k, t, r, true_sigma, False)
-    assert mod.solve_bs_iv(c_px, s, k, t, r, True) == pytest.approx(true_sigma, abs=1e-4)
-    assert mod.solve_bs_iv(p_px, s, k, t, r, False) == pytest.approx(true_sigma, abs=1e-4)
-
-
+@pytest.mark.requires_strategy_lab
 def test_fpe_descriptors_and_lookthrough_risk_caps_and_qdii_circuit_breaker() -> None:
     reg = fixture_registry(REPO_ROOT)
     descs = build_etf_fpe_descriptors(reg)

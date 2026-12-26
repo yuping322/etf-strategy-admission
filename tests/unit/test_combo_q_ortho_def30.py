@@ -5,14 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from etf_strategy_admission.daily_paper import load_daily_config
 from etf_strategy_admission.portfolio.aggregator import load_portfolio_policy
-from etf_strategy_admission.registry import discover_strategy_registry
+from etf_strategy_admission.registry import discover_installed_strategy_registry
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
+@pytest.mark.requires_strategy_lab
 def test_combo_q_config_policy_and_profiles_valid() -> None:
     """COMBO Q (ORTHO_5_DEF30) must load cleanly, sum to 1.0, and resolve all 5 profiles."""
     policy = load_portfolio_policy(REPO_ROOT / "config/portfolio_policy_combo_q.yaml")
@@ -37,7 +39,7 @@ def test_combo_q_config_policy_and_profiles_valid() -> None:
     }
     assert len(cfg.strategies) == len(expected_profiles)
 
-    registry = discover_strategy_registry(REPO_ROOT, pd.DataFrame())
+    registry = discover_installed_strategy_registry(pd.DataFrame())
     for s in cfg.strategies:
         assert s.enabled and s.required
         exp_prof, exp_alloc = expected_profiles[s.strategy_id]

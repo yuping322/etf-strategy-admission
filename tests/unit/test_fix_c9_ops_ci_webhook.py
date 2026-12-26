@@ -193,12 +193,6 @@ def test_all_shell_scripts_pass_bash_syntax_check() -> None:
         assert proc.returncode == 0, f"bash -n failed for {script.name}: {proc.stderr}"
 
 
-def test_refresh_strategy_wheels_uses_shanghai_timezone() -> None:
-    content = (REPO_ROOT / "tools" / "refresh_strategy_wheels.sh").read_text(encoding="utf-8")
-    assert "$(TZ=Asia/Shanghai date +%Y%m%d)" in content
-    assert "$(date +%Y%m%d)" not in content
-
-
 # ---------------------------------------------------------------------------
 # 3. tools/run_gha_combo_paper.sh: trade_date, action, ERR/EXIT trap, env pass-through
 # ---------------------------------------------------------------------------

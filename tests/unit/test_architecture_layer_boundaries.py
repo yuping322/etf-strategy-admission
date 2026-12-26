@@ -374,7 +374,6 @@ def test_no_deprecated_pct_change_default_fill_method() -> None:
         PACKAGE_ROOT,
         repo_root / "tools",
         repo_root / "scripts",
-        repo_root / "strategies_candidates",
     )
     violations: list[str] = []
     for root in scan_roots:
@@ -438,3 +437,22 @@ def test_no_implicit_encoding_in_text_io() -> None:
         "All read_text()/write_text() calls must specify encoding='utf-8':\n"
         + "\n".join(violations)
     )
+
+
+def test_core_never_imports_etf_strategy_lab() -> None:
+    """Core package must stay strictly independent of etf_strategy_lab."""
+    violations: list[str] = []
+    for py_file in sorted(p for p in PACKAGE_ROOT.rglob("*.py") if "__pycache__" not in p.parts):
+        rel = py_file.relative_to(PACKAGE_ROOT).as_posix()
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                if node.module == "etf_strategy_lab" or node.module.startswith("etf_strategy_lab."):
+                    violations.append(f"{rel}:{node.lineno}: {node.module}")
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "etf_strategy_lab" or alias.name.startswith(
+                        "etf_strategy_lab."
+                    ):
+                        violations.append(f"{rel}:{node.lineno}: {alias.name}")
+    assert violations == [], "Core must not import etf_strategy_lab:\n" + "\n".join(violations)

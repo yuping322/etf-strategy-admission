@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from etf_strategy_admission.config import load_config
 from etf_strategy_admission.runner import evaluate_config
@@ -50,6 +51,7 @@ def test_fixture_run_produces_immutable_outputs(tmp_path: Path) -> None:
     assert decision_row["hard_block_codes"] == "empty_evaluation_rule_board"
 
 
+@pytest.mark.requires_strategy_lab
 def test_registry_discovers_strategy_bundles_without_core_strategy_list() -> None:
     source = Path(__file__).parents[2]
     registry = fixture_registry(source)
@@ -99,6 +101,7 @@ def test_multiscenario_run_keeps_accounts_separate(tmp_path: Path) -> None:
     assert not base["nav"].equals(stress["nav"])
 
 
+@pytest.mark.requires_strategy_lab
 def test_six_strategy_bundles_run_end_to_end(tmp_path: Path) -> None:
     source = Path(__file__).parents[2]
     raw = load_config(source / "config" / "admission.six_families.fixture.yaml")

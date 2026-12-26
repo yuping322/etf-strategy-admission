@@ -23,6 +23,7 @@ from etf_strategy_admission.intent.validation import validate_intents
 from etf_strategy_admission.models import DecisionContext
 from etf_strategy_admission.runtime_spec import build_runtime_spec
 from etf_strategy_admission.strategy_api import StrategyRequest
+from tests.strategy_lab_support import strategy_bundle_dir
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NEW_STRATS = (
@@ -170,17 +171,18 @@ def test_r8_01_bundle_symlink_escape_is_blocked(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("sid", NEW_STRATS)
 @pytest.mark.parametrize("mode", ["bull", "bear"])
+@pytest.mark.requires_strategy_lab
 def test_r8_02_03_novel_strategies_respect_max_sleeve_weight(sid: str, mode: str) -> None:
     dates, inst, px, nav = _build_panel(mode)
     as_of = dates[-1]
     ctx = _make_ctx(as_of)
-    card = load_card(REPO_ROOT / "strategies" / sid / "strategy.yaml")
+    card = load_card(strategy_bundle_dir(sid) / "strategy.yaml")
     rt = replace(
         build_runtime_spec(card, allocation=1.0, profile_id="default", mode="admission"),
         max_single_etf_weight=0.25,
         max_sleeve_weight=0.35,
     )
-    mod = importlib.import_module(f"strategies.{sid}.{sid}")
+    mod = importlib.import_module(f"etf_strategy_lab.strategies.{sid}.{sid}")
     view = StrategyDataView(
         px, inst, as_of, ctx.known_cutoff, _dataset_frames={"etf_nav_iopv": nav}
     )
@@ -199,13 +201,14 @@ def test_r8_02_03_novel_strategies_respect_max_sleeve_weight(sid: str, mode: str
 
 
 @pytest.mark.parametrize("sid", NEW_STRATS)
+@pytest.mark.requires_strategy_lab
 def test_r8_04_novel_strategies_guard_inf_without_runtime_warning(sid: str) -> None:
     dates, inst, px, nav = _build_panel("inf")
     as_of = dates[-1]
     ctx = _make_ctx(as_of)
-    card = load_card(REPO_ROOT / "strategies" / sid / "strategy.yaml")
+    card = load_card(strategy_bundle_dir(sid) / "strategy.yaml")
     rt = build_runtime_spec(card, allocation=1.0, profile_id="default", mode="admission")
-    mod = importlib.import_module(f"strategies.{sid}.{sid}")
+    mod = importlib.import_module(f"etf_strategy_lab.strategies.{sid}.{sid}")
     view = StrategyDataView(
         px, inst, as_of, ctx.known_cutoff, _dataset_frames={"etf_nav_iopv": nav}
     )
@@ -215,13 +218,16 @@ def test_r8_04_novel_strategies_guard_inf_without_runtime_warning(sid: str) -> N
     assert res.status == "NO_REBALANCE"
 
 
+@pytest.mark.requires_strategy_lab
 def test_r8_05_qdii_rejects_nonpositive_nav_and_returns_no_rebalance() -> None:
     dates, inst, px, nav = _build_panel("bad_nav")
     as_of = dates[-1]
     ctx = _make_ctx(as_of)
-    card = load_card(REPO_ROOT / "strategies/etf_qdii_premium_guard/strategy.yaml")
+    card = load_card(strategy_bundle_dir("etf_qdii_premium_guard") / "strategy.yaml")
     rt = build_runtime_spec(card, allocation=1.0, profile_id="default", mode="admission")
-    mod = importlib.import_module("strategies.etf_qdii_premium_guard.etf_qdii_premium_guard")
+    mod = importlib.import_module(
+        "etf_strategy_lab.strategies.etf_qdii_premium_guard.etf_qdii_premium_guard"
+    )
     view = StrategyDataView(
         px, inst, as_of, ctx.known_cutoff, _dataset_frames={"etf_nav_iopv": nav}
     )

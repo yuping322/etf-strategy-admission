@@ -16,8 +16,8 @@ from etf_strategy_admission.runner import _profile_history_issues, _should_rebal
 from etf_strategy_admission.runner_support import fixture_provider
 from etf_strategy_admission.runtime_spec import _merge_signal_config, build_runtime_spec
 from etf_strategy_admission.strategy_api import StrategyRequest
-from strategies.etf_momentum_r2.etf_momentum_r2 import generate_intent
-from strategies.etf_momentum_return.etf_momentum_return import rank_momentum_return
+from tests.fixtures.strategies.etf_momentum_r2_fixture import generate_intent
+from tests.strategy_lab_support import strategy_bundle_dir
 
 
 def test_catalog_fingerprint_changes_when_price_changes() -> None:
@@ -36,7 +36,7 @@ def test_r2_builder_does_not_use_future_prices(tmp_path) -> None:
     provider = fixture_provider()
     project_root = Path(__file__).parents[2]
     card = load_card(
-        project_root / "strategies/etf_momentum_r2/fixtures/etf_momentum_r2_fixture/strategy.yaml"
+        project_root / "tests/fixtures/strategies/etf_momentum_r2_fixture/strategy.yaml"
     )
     runtime = build_runtime_spec(card, allocation=1.0, profile_id="fixture", mode="admission")
     context = DecisionContext(
@@ -70,7 +70,11 @@ def test_r2_builder_does_not_use_future_prices(tmp_path) -> None:
     assert before["security_code"].tolist() == after["security_code"].tolist()
 
 
+@pytest.mark.requires_strategy_lab
 def test_plain_momentum_return_ranks_return_and_low_volatility() -> None:
+    from etf_strategy_lab.strategies.etf_momentum_return.etf_momentum_return import (
+        rank_momentum_return,
+    )
     dates = pd.date_range("2026-01-01", periods=25, freq="B")
     prices = pd.DataFrame(
         {
@@ -133,7 +137,11 @@ def test_plain_momentum_return_ranks_return_and_low_volatility() -> None:
     )
 
 
+@pytest.mark.requires_strategy_lab
 def test_plain_momentum_allocation_volatility_uses_shared_calendar() -> None:
+    from etf_strategy_lab.strategies.etf_momentum_return.etf_momentum_return import (
+        rank_momentum_return,
+    )
     dates = pd.date_range("2026-01-01", periods=30, freq="B")
     prices = pd.DataFrame(
         {
@@ -164,12 +172,13 @@ def test_plain_momentum_allocation_volatility_uses_shared_calendar() -> None:
     assert ranked.loc["B", "allocation_volatility"] == pytest.approx(expected)
 
 
+@pytest.mark.requires_strategy_lab
 def test_catalog_and_profile_are_versioned() -> None:
     project_root = Path(__file__).parents[2]
     specs = load_dataset_specs(project_root / "config/data_catalog.yaml")
     assert {item.logical_name for item in specs} >= {"etf_market_daily", "etf_instrument_master"}
     profile = load_profile(
-        project_root / "strategies/etf_momentum_r2/profiles/fixture_v1.yaml",
+        strategy_bundle_dir("etf_momentum_r2") / "profiles/fixture_v1.yaml",
         strategy_id="etf_momentum_r2",
         strategy_version="v1",
         profile_id="fixture_v1",
@@ -321,11 +330,11 @@ pit: {allow_future_rows: false}
         load_data_requirements(path, strategy_id="demo", strategy_version="v1")
 
 
+@pytest.mark.requires_strategy_lab
 def test_data_requirements_report_missing_required_fields() -> None:
-    project_root = Path(__file__).parents[2]
     provider = fixture_provider()
     requirements = load_data_requirements(
-        project_root / "strategies/etf_momentum_r2/data_requirements.yaml",
+        strategy_bundle_dir("etf_momentum_r2") / "data_requirements.yaml",
         strategy_id="etf_momentum_r2",
         strategy_version="v1",
     )
@@ -353,10 +362,10 @@ def test_rebalance_hold_days_blocks_holiday_gap_shorter_than_source_interval() -
     )
 
 
+@pytest.mark.requires_strategy_lab
 def test_jk2bt_profiles_declare_non_core_data_requirements() -> None:
-    project_root = Path(__file__).parents[2]
     profile = load_profile(
-        project_root / "strategies/etf_momentum_rsrs/profiles/jk2bt_v1.yaml",
+        strategy_bundle_dir("etf_momentum_rsrs") / "profiles/jk2bt_v1.yaml",
         strategy_id="etf_momentum_rsrs",
         strategy_version="v1",
         profile_id="jk2bt_v1",

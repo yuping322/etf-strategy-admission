@@ -12,13 +12,13 @@ from etf_strategy_admission.models import DecisionContext
 from etf_strategy_admission.runner_support import fixture_provider
 from etf_strategy_admission.runtime_spec import build_runtime_spec
 from etf_strategy_admission.strategy_api import StrategyRequest
-from strategies.etf_momentum_rsrs.fixtures.etf_momentum_rsrs_fixture import generate_intent
+from tests.fixtures.strategies.etf_momentum_rsrs_fixture import generate_intent
 
 
 def _runtime_and_context():
     provider = fixture_provider()
     card = load_card(
-        "strategies/etf_momentum_rsrs/fixtures/etf_momentum_rsrs_fixture/strategy.yaml"
+        "tests/fixtures/strategies/etf_momentum_rsrs_fixture/strategy.yaml"
     )
     runtime = build_runtime_spec(card, allocation=1.0, profile_id="fixture", mode="admission")
     context = DecisionContext(
@@ -56,7 +56,7 @@ def test_fixture_card_and_intent_are_valid() -> None:
 
 def test_card_rejects_invalid_risk_budget_bounds() -> None:
     card = load_card(
-        "strategies/etf_momentum_rsrs/fixtures/etf_momentum_rsrs_fixture/strategy.yaml"
+        "tests/fixtures/strategies/etf_momentum_rsrs_fixture/strategy.yaml"
     )
     raw = dict(card.raw)
     raw["risk_budget"] = dict(card.risk_budget)

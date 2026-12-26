@@ -19,7 +19,8 @@ from etf_strategy_admission.daily_report import render_daily_report
 from etf_strategy_admission.data.fixture_provider import FixtureProvider
 from etf_strategy_admission.forward import load_forward_daily_pnl
 from etf_strategy_admission.models import ExecutionScenario
-from etf_strategy_admission.runner_support import fixture_provider, fixture_registry
+from etf_strategy_admission.registry import discover_installed_strategy_registry
+from etf_strategy_admission.runner_support import fixture_provider
 
 
 def _config(tmp_path: Path, source: Path) -> DailyPaperConfig:
@@ -69,12 +70,13 @@ def _provider_through(date: str) -> FixtureProvider:
     )
 
 
+@pytest.mark.requires_strategy_lab
 def test_two_session_forward_settles_at_real_next_open_and_renders_ledgers(
     tmp_path: Path,
 ) -> None:
     source = Path(__file__).parents[2]
     config = _config(tmp_path, source)
-    registry = fixture_registry(source)
+    registry = discover_installed_strategy_registry(fixture_provider().instrument_master())
     first = run_daily_paper(
         config,
         provider=_provider_through("2026-08-03"),
@@ -135,7 +137,7 @@ def test_two_session_forward_settles_at_real_next_open_and_renders_ledgers(
 def test_exchange_closed_and_stale_data_do_not_mutate_book(tmp_path: Path) -> None:
     source = Path(__file__).parents[2]
     config = _config(tmp_path, source)
-    registry = fixture_registry(source)
+    registry = discover_installed_strategy_registry(fixture_provider().instrument_master())
     closed = run_daily_paper(
         config,
         provider=_provider_through("2026-07-31"),
@@ -156,7 +158,7 @@ def test_exchange_closed_and_stale_data_do_not_mutate_book(tmp_path: Path) -> No
 
 def test_terminal_job_isolated_by_release_hash(tmp_path: Path) -> None:
     source = Path(__file__).parents[2]
-    registry = fixture_registry(source)
+    registry = discover_installed_strategy_registry(fixture_provider().instrument_master())
     first = run_daily_paper(
         replace(_config(tmp_path, source), release_sha256="a" * 64),
         provider=_provider_through("2026-07-31"),
@@ -173,6 +175,7 @@ def test_terminal_job_isolated_by_release_hash(tmp_path: Path) -> None:
     assert first["release_sha256"] != second["release_sha256"]
 
 
+@pytest.mark.requires_strategy_lab
 def test_forward_rejects_legacy_v3_book_root(tmp_path: Path) -> None:
     source = Path(__file__).parents[2]
     config = _config(tmp_path, source)
@@ -182,7 +185,7 @@ def test_forward_rejects_legacy_v3_book_root(tmp_path: Path) -> None:
     result = run_daily_paper(
         config,
         provider=_provider_through("2026-08-03"),
-        registry=fixture_registry(source),
+        registry=discover_installed_strategy_registry(fixture_provider().instrument_master()),
         target_date="2026-08-03",
     )
     assert result["status"] == "FAILED"
@@ -252,6 +255,7 @@ def test_post_bundle_known_at_decision_timing_waits_for_capture() -> None:
         )
 
 
+@pytest.mark.requires_strategy_lab
 def test_automated_forward_accepts_utc_eligibility_window(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -323,7 +327,7 @@ def test_automated_forward_accepts_utc_eligibility_window(
     result = run_daily_paper(
         config,
         provider=pit_provider,
-        registry=fixture_registry(source),
+        registry=discover_installed_strategy_registry(fixture_provider().instrument_master()),
         target_date="2026-08-03",
     )
 
@@ -333,6 +337,7 @@ def test_automated_forward_accepts_utc_eligibility_window(
     assert "intent_rejected:PIT_LEAK" not in result["strategies"][0]["blocks"]
 
 
+@pytest.mark.requires_strategy_lab
 def test_recovery_marks_previous_execution_late_and_never_backdates_evidence(
     tmp_path: Path,
 ) -> None:
@@ -342,7 +347,7 @@ def test_recovery_marks_previous_execution_late_and_never_backdates_evidence(
         run = run_daily_paper(
             config,
             provider=_provider_through(day),
-            registry=fixture_registry(source),
+            registry=discover_installed_strategy_registry(fixture_provider().instrument_master()),
             target_date=day,
         )
         assert run["status"] == "PASS"

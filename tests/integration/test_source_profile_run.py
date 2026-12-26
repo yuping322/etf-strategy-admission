@@ -4,15 +4,17 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from etf_strategy_admission.config import AdmissionConfig, StrategyAllocation
 from etf_strategy_admission.data.bundle import write_bundle_manifest
 from etf_strategy_admission.data.parquet_provider import ParquetETFProvider
 from etf_strategy_admission.models import ExecutionScenario
-from etf_strategy_admission.registry import discover_strategy_registry
+from etf_strategy_admission.registry import discover_installed_strategy_registry
 from etf_strategy_admission.runner import evaluate_config
 
 
+@pytest.mark.requires_strategy_lab
 def test_source_profiles_run_through_parquet_catalog(tmp_path: Path) -> None:
     root = Path(__file__).parents[2]
     bundle = tmp_path / "bundle"
@@ -106,7 +108,7 @@ def test_source_profiles_run_through_parquet_catalog(tmp_path: Path) -> None:
         config,
         project_root=root,
         provider=provider,
-        registry=discover_strategy_registry(root, provider.instrument_master()),
+        registry=discover_installed_strategy_registry(provider.instrument_master()),
     )
     decisions = pd.read_csv(result / "decision_table.csv")
     assert set(decisions["strategy_id"]) == {

@@ -2,6 +2,8 @@
 
 > 当前仓库已包含可运行的 fixture admission core、三十四个独立 ETF 策略 bundle（含 COMBO A–L 全量 12 套例行纸盘组合）、analysis_v2 wheel 锁、真实 ETF 技术验证 bundle、多策略组合账本与个人 paper forward 全自动技术证据链；不提供法律授权判断、券商连接或 production 批准。
 
+> **v3.0.0 架构冻结说明**：本仓核心引擎（`src/etf_strategy_admission/`）已进入 **Bug-only 维护冻结期**，并保留全部 18 套 `COMBO A–R` 例行模拟盘调度与历史账本；全部 ETF 策略包、候选实验、叠加器与调研压测套件已拆出至 [`etf-strategy-lab`](https://github.com/yuping322/etf-strategy-lab)（通过 `dependency/etf_strategy_lab.lock.yaml` 与 `entry_points` 按锁装入）。例行纸盘数据脚本暂留过渡，后续统一并回 `quant-data-platform` (`qdata`)。
+
 [查看 12 套 ETF 模拟盘的调度、独立版本、策略权重与运行凭证](docs/operations/PAPER_RELEASES.md)
 
 ## 1. 项目定位

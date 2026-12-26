@@ -43,6 +43,7 @@ testpaths = ["tests"]
 addopts = "-q"
 markers = [
   "canary: poison-strategy framework self-test invariants",
+  "requires_strategy_lab: tests requiring installed etf-strategy-lab strategy plugins",
 ]
 filterwarnings = [
   "error::FutureWarning:etf_strategy_admission.*",

@@ -30,7 +30,8 @@ from etf_strategy_admission.data.trading_calendar import (
     sessions,
 )
 from etf_strategy_admission.models import ExecutionScenario
-from etf_strategy_admission.runner_support import fixture_provider, fixture_registry
+from etf_strategy_admission.registry import discover_installed_strategy_registry
+from etf_strategy_admission.runner_support import fixture_provider
 
 
 # ---------------------------------------------------------------------------
@@ -196,7 +197,7 @@ def test_f02_multi_strategy_automated_forward_without_hardcoded_golden_or_date(
     result = run_daily_paper(
         config,
         provider=_provider_through("2026-08-03"),
-        registry=fixture_registry(source),
+        registry=discover_installed_strategy_registry(fixture_provider().instrument_master()),
         target_date="2026-08-03",
     )
     strategy_ids = {item["strategy_id"] for item in result["strategies"]}
@@ -207,7 +208,7 @@ def test_f02_multi_strategy_automated_forward_without_hardcoded_golden_or_date(
     filtered = run_daily_paper(
         replace(config, state_dir=tmp_path / "state2", report_dir=tmp_path / "reports2"),
         provider=_provider_through("2026-08-03"),
-        registry=fixture_registry(source),
+        registry=discover_installed_strategy_registry(fixture_provider().instrument_master()),
         target_date="2026-08-03",
         strategy_filter=("etf_momentum_return",),
     )
@@ -313,6 +314,7 @@ def test_f03_price_continuity_flags_abnormal_jump() -> None:
     assert "price_jump_exceeds_25pct" in warnings[0]
 
 
+@pytest.mark.requires_strategy_lab
 def test_f01_f02_daily_paper_runs_on_2027_trading_session(tmp_path: Path) -> None:
     source = Path(__file__).parents[2]
     prov = fixture_provider()
@@ -352,7 +354,7 @@ def test_f01_f02_daily_paper_runs_on_2027_trading_session(tmp_path: Path) -> Non
     res = run_daily_paper(
         cfg,
         provider=prov_2027,
-        registry=fixture_registry(source),
+        registry=discover_installed_strategy_registry(fixture_provider().instrument_master()),
         target_date="2027-06-01",
     )
     assert res["status"] == "PASS"

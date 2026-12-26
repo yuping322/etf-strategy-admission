@@ -1,9 +1,0 @@
-schema_version: etf_strategy_profile/1.0
-strategy_id: etf_momentum_r2
-strategy_version: v1
-profile_id: fixture_v1
-universe: fixture_etf_pool
-signal: {lookback_days: 40, top_n: 2, min_r2: 0.05}
-rebalance: {frequency: monthly, hold_days: 20}
-risk_budget: {max_single_etf_weight: 0.60, max_total_exposure: 1.0}
-execution_policy: {policy_id: etf_execution_policy, policy_version: "1.0"}

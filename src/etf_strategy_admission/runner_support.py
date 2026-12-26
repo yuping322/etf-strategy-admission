@@ -81,12 +81,17 @@ def fixture_registry(project_root: Path) -> StrategyRegistry:
     strategies_dir = project_root / "strategies"
     if strategies_dir.is_dir() and any(strategies_dir.rglob("strategy.yaml")):
         return discover_strategy_registry(project_root, instruments)
+    merged = StrategyRegistry()
     installed = discover_installed_strategy_registry(instruments)
-    if installed.list():
-        return installed
+    for item in installed.list():
+        merged.register(item)
     fixtures_dir = project_root / "tests" / "fixtures" / "strategies"
     if fixtures_dir.is_dir():
-        return discover_strategy_registry(
+        existing = {(item.strategy_id, item.version) for item in merged.list()}
+        local_fixtures = discover_strategy_registry(
             project_root, instruments, strategy_root=fixtures_dir
         )
-    return StrategyRegistry()
+        for item in local_fixtures.list():
+            if (item.strategy_id, item.version) not in existing:
+                merged.register(item)
+    return merged

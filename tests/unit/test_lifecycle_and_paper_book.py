@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib.util
 from datetime import datetime
 from pathlib import Path
 
@@ -217,18 +216,3 @@ def test_cli_exposes_immutable_run_id_override() -> None:
         ["evaluate", "--config", "/tmp/admission.yaml", "--run-id", "rerun_20260731"]
     )
     assert args.run_id == "rerun_20260731"
-
-
-def test_jk2bt_source_frequency_preflight_is_fail_closed(tmp_path: Path) -> None:
-    script_path = Path(__file__).parents[2] / "scripts" / "extract_jk2bt_source_signals.py"
-    spec = importlib.util.spec_from_file_location("jk2bt_source_extract", script_path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    daily = {"510300.XSHG": pd.DataFrame(index=pd.to_datetime(["2026-01-02"]))}
-    intraday = {"510300.XSHG": pd.DataFrame(index=pd.to_datetime(["2026-01-02 09:30"]))}
-    assert module._input_frequency(daily) == "daily"
-    assert module._input_frequency(intraday) == "intraday"
-    source_file = tmp_path / "strategy.txt"
-    source_file.write_text("g.unit = '30m'\n", encoding="utf-8")
-    assert module._declared_source_frequency(source_file) == "30m"

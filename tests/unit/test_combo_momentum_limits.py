@@ -7,14 +7,16 @@ from etf_strategy_admission.cards import load_card
 from etf_strategy_admission.profiles import load_profile
 from etf_strategy_admission.runtime_spec import build_runtime_spec
 from etf_strategy_admission.strategy_api import cap_weights_with_cash
+from tests.strategy_lab_support import strategy_bundle_dir
 
 
 @pytest.mark.parametrize("combo", "abc")
+@pytest.mark.requires_strategy_lab
 def test_momentum_sizing_respects_index_limit(combo: str) -> None:
     root = Path(__file__).resolve().parents[2]
     cfg = yaml.safe_load((root / f"config/daily_paper_combo_{combo}.yaml").read_text())
     (row,) = [r for r in cfg["strategies"] if r["strategy_id"] == "etf_momentum_return"]
-    base = root / "strategies/etf_momentum_return"
+    base = strategy_bundle_dir("etf_momentum_return")
     profile = load_profile(
         base / "profiles" / (row["profile_id"] + ".yaml"),
         strategy_id=row["strategy_id"],

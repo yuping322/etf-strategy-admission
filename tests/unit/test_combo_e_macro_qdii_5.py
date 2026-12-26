@@ -22,6 +22,7 @@ from etf_strategy_admission.runner_support import fixture_registry
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
+@pytest.mark.requires_strategy_lab
 def test_combo_e_config_policy_and_registry_resolution() -> None:
     daily_path = REPO_ROOT / "config" / "daily_paper_combo_e.yaml"
     policy_path = REPO_ROOT / "config" / "portfolio_policy_combo_e.yaml"
@@ -90,6 +91,7 @@ def test_combo_e_workflow_staggered_cron_and_sync_flags() -> None:
     assert "if: failure()" in raw
 
 
+@pytest.mark.requires_strategy_lab
 def test_combo_e_end_to_end_daily_paper_run_with_macro_and_nav_datasets(tmp_path: Path) -> None:
     """Run all 5 COMBO E strategies (Macro Rate, ERP, QDII, HRP, Commodity CTA) end-to-end."""
     plan = resolve_universe_symbols(REPO_ROOT / "config" / "universe_memberships.yaml")
@@ -221,7 +223,9 @@ def test_combo_e_end_to_end_daily_paper_run_with_macro_and_nav_datasets(tmp_path
 
     cfg = load_daily_config(tmp_cfg_path)
     provider = ParquetETFProvider(bundle_dir)
-    registry = fixture_registry(REPO_ROOT)
+    from etf_strategy_admission.registry import discover_installed_strategy_registry
+
+    registry = discover_installed_strategy_registry(provider.instrument_master())
 
     target_date = dates[-1].date().isoformat()
     result = run_daily_paper(

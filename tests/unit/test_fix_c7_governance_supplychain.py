@@ -841,15 +841,19 @@ def test_registry_isolated_loading_does_not_pollute_sys_path(tmp_path: Path) -> 
     project_root = Path(__file__).resolve().parents[2]
     before_sys_path = list(sys.path)
     meta = pd.DataFrame({"security_code": ["510300.SH"]})
-    registry = discover_strategy_registry(project_root, meta)
+    registry = discover_strategy_registry(
+        project_root, meta, strategy_root=project_root / "tests" / "fixtures" / "strategies"
+    )
     after_sys_path = list(sys.path)
 
     assert after_sys_path == before_sys_path
-    assert len(registry.list()) >= 12
+    assert len(registry.list()) >= 2
 
     # Also test atomic write in write_registry_lock
     lock_file = tmp_path / "registry.lock.yaml"
-    write_registry_lock(registry, project_root=project_root, output=lock_file)
+    write_registry_lock(
+        registry, project_root=project_root, output=lock_file, include_fixtures=True
+    )
     assert lock_file.is_file()
     assert not list(tmp_path.glob("*.tmp"))
 

@@ -52,7 +52,8 @@ from etf_strategy_admission.paper_book import (
     write_forward_plan,
     write_t_session,
 )
-from etf_strategy_admission.runner_support import fixture_provider, fixture_registry
+from etf_strategy_admission.registry import discover_installed_strategy_registry
+from etf_strategy_admission.runner_support import fixture_provider
 
 
 def _scenario() -> ExecutionScenario:
@@ -533,6 +534,7 @@ def test_isolated_worker_timeout_terminates_and_kills(
 # ---------------------------------------------------------------------------
 # 4. DATA_BLOCKED interception, hard_risk_blocks=True, [F2-1], [F1-5], [F1-2]
 # ---------------------------------------------------------------------------
+@pytest.mark.requires_strategy_lab
 def test_data_blocked_result_intercepted_and_overall_is_failed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -560,7 +562,7 @@ def test_data_blocked_result_intercepted_and_overall_is_failed(
         config=config,
         allocation=config.strategies[0],
         provider=provider,
-        registry=fixture_registry(source),
+        registry=discover_installed_strategy_registry(fixture_provider().instrument_master()),
         instruments=provider.instruments,
         frames={"etf_market_daily": prices},
         as_of=pd.Timestamp("2026-08-03"),
@@ -579,7 +581,7 @@ def test_data_blocked_result_intercepted_and_overall_is_failed(
         config=config,
         allocation=config.strategies[0],
         provider=provider,
-        registry=fixture_registry(source),
+        registry=discover_installed_strategy_registry(fixture_provider().instrument_master()),
         instruments=provider.instruments,
         frames={"etf_market_daily": prices},
         as_of=pd.Timestamp("2026-08-03"),
@@ -593,6 +595,7 @@ def test_data_blocked_result_intercepted_and_overall_is_failed(
     assert res2["health"]["plan_status"] == "BLOCKED_SIGNAL"
 
 
+@pytest.mark.requires_strategy_lab
 def test_strategy_explicit_cash_snapshot_maps_to_liquidate_to_cash(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -668,7 +671,7 @@ def test_strategy_explicit_cash_snapshot_maps_to_liquidate_to_cash(
         config=config,
         allocation=config.strategies[0],
         provider=provider,
-        registry=fixture_registry(source),
+        registry=discover_installed_strategy_registry(fixture_provider().instrument_master()),
         instruments=provider.instruments,
         frames={"etf_market_daily": prices},
         as_of=pd.Timestamp("2026-08-03"),
@@ -1009,7 +1012,7 @@ def test_personal_paper_cross_day_bundle_allows_new_manifest_sha256_and_checks_m
     res = run_daily_paper(
         config,
         provider=_provider_through("2026-07-31"),
-        registry=fixture_registry(source),
+        registry=discover_installed_strategy_registry(fixture_provider().instrument_master()),
         target_date="2026-08-01",  # weekend -> quick NO_NEW_SESSION after passing governance checks
     )
     assert res["status"] == "NO_NEW_SESSION"
@@ -1023,7 +1026,7 @@ def test_personal_paper_cross_day_bundle_allows_new_manifest_sha256_and_checks_m
         run_daily_paper(
             config,
             provider=_provider_through("2026-07-31"),
-            registry=fixture_registry(source),
+            registry=discover_installed_strategy_registry(fixture_provider().instrument_master()),
             target_date="2026-08-01",
         )
 
@@ -1043,7 +1046,7 @@ def test_personal_paper_cross_day_bundle_allows_new_manifest_sha256_and_checks_m
         run_daily_paper(
             config,
             provider=_provider_through("2026-07-31"),
-            registry=fixture_registry(source),
+            registry=discover_installed_strategy_registry(fixture_provider().instrument_master()),
             target_date="2026-08-01",
         )
 
@@ -1061,7 +1064,7 @@ def test_run_daily_paper_enforces_exclusive_flock(tmp_path: Path) -> None:
             run_daily_paper(
                 config,
                 provider=_provider_through("2026-07-31"),
-                registry=fixture_registry(source),
+                registry=discover_installed_strategy_registry(fixture_provider().instrument_master()),
                 target_date="2026-08-01",
             )
     finally:

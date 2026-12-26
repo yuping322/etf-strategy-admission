@@ -26,6 +26,7 @@ from etf_strategy_admission.strategy_api import (
     make_target_portfolio,
 )
 from etf_strategy_admission.taxonomy import classify_card, contract_to_row
+from tests.strategy_lab_support import strategy_bundle_dir
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -175,6 +176,7 @@ def test_intent_id_includes_version_and_profile_and_distinguishes_liquidation_fr
     assert nosig.snapshot is None
 
 
+@pytest.mark.requires_strategy_lab
 def test_runtime_spec_freezes_nested_configs_and_blocks_profile_relaxation() -> None:
     rt = _runtime(signal_config={"nested": {"a": 1}, "windows": [5, 10]})
     assert isinstance(rt.signal_config, dict)
@@ -187,7 +189,7 @@ def test_runtime_spec_freezes_nested_configs_and_blocks_profile_relaxation() -> 
     with pytest.raises(TypeError, match="immutable"):
         rt.universe_config["pool"] = "hacked"
 
-    card = load_card(REPO_ROOT / "strategies/etf_epo_lowcorr/strategy.yaml")
+    card = load_card(strategy_bundle_dir("etf_epo_lowcorr") / "strategy.yaml")
     relaxed_profile = StrategyProfile(
         strategy_id=card.strategy_id,
         strategy_version=card.version,
@@ -205,8 +207,9 @@ def test_runtime_spec_freezes_nested_configs_and_blocks_profile_relaxation() -> 
         )
 
 
+@pytest.mark.requires_strategy_lab
 def test_taxonomy_evidence_status_and_strict_unknown_field_validation(tmp_path: Path) -> None:
-    card = load_card(REPO_ROOT / "strategies/etf_momentum_classic/strategy.yaml")
+    card = load_card(strategy_bundle_dir("etf_momentum_classic") / "strategy.yaml")
     row = contract_to_row(
         strategy_id=card.strategy_id,
         strategy_version=card.version,
@@ -252,8 +255,11 @@ def test_taxonomy_evidence_status_and_strict_unknown_field_validation(tmp_path: 
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.requires_strategy_lab
 def test_etf_momentum_rsrs_f2_7_and_zero_variance_and_truncation() -> None:
-    rsrs = importlib.import_module("etf_momentum_rsrs")
+    rsrs = importlib.import_module(
+        "etf_strategy_lab.strategies.etf_momentum_rsrs.etf_momentum_rsrs"
+    )
     dates = pd.bdate_range("2025-01-02", periods=30)
     u = _universe(["510300.SH", "510500.SH"])
     # Mid-window zero price in 510300.SH (F2-7), clean uptrend in 510500.SH
@@ -290,9 +296,12 @@ def test_etf_momentum_rsrs_f2_7_and_zero_variance_and_truncation() -> None:
     assert bad_rank.empty
 
 
+@pytest.mark.requires_strategy_lab
 def test_industry_rotation_and_bbi_broad_fixed_window_and_finite_guard() -> None:
-    ind = importlib.import_module("etf_industry_rotation")
-    bbi = importlib.import_module("etf_bbi_broad")
+    ind = importlib.import_module(
+        "etf_strategy_lab.strategies.etf_industry_rotation.etf_industry_rotation"
+    )
+    bbi = importlib.import_module("etf_strategy_lab.strategies.etf_bbi_broad.etf_bbi_broad")
 
     # Full history is up (+50%), but last 20 sessions are down (-10%) -> fixed gate_window must be
     # RISK_OFF
@@ -326,8 +335,9 @@ def test_industry_rotation_and_bbi_broad_fixed_window_and_finite_guard() -> None
     assert r_orig.iloc[0]["score_raw"] == pytest.approx(r_shuf.iloc[0]["score_raw"])
 
 
+@pytest.mark.requires_strategy_lab
 def test_etf_momentum_r2_exp_clip_strict_bool_and_tiebreak() -> None:
-    r2 = importlib.import_module("etf_momentum_r2")
+    r2 = importlib.import_module("etf_strategy_lab.strategies.etf_momentum_r2.etf_momentum_r2")
     dates = pd.bdate_range("2026-01-05", periods=30)
     u = _universe(["510500.SH", "510300.SH"])
     # Identical explosive prices -> no exp overflow, deterministic tie-break picks 510300.SH
@@ -369,8 +379,11 @@ def test_etf_momentum_r2_exp_clip_strict_bool_and_tiebreak() -> None:
         r2.generate_intent(StrategyRequest(rt_bad, ctx, view))
 
 
+@pytest.mark.requires_strategy_lab
 def test_etf_momentum_classic_window_alignment_and_exit_threshold() -> None:
-    classic = importlib.import_module("etf_momentum_classic")
+    classic = importlib.import_module(
+        "etf_strategy_lab.strategies.etf_momentum_classic.etf_momentum_classic"
+    )
     # Exact 24 sessions = lookback(21) + reference_days(3)
     dates = pd.bdate_range("2026-01-05", periods=24)
     u = _universe(["510300.SH"])
@@ -413,10 +426,15 @@ def test_etf_momentum_classic_window_alignment_and_exit_threshold() -> None:
     assert "WITHIN_EXIT_HYSTERESIS_BAND" in res_hold.reason_codes
 
 
+@pytest.mark.requires_strategy_lab
 def test_etf_momentum_return_max_weight_no_warning_and_profiles() -> None:
-    ret_mod = importlib.import_module("etf_momentum_return")
-    card = load_card(REPO_ROOT / "strategies/etf_momentum_return/strategy.yaml")
-    for prof_file in sorted((REPO_ROOT / "strategies/etf_momentum_return/profiles").glob("*.yaml")):
+    ret_mod = importlib.import_module(
+        "etf_strategy_lab.strategies.etf_momentum_return.etf_momentum_return"
+    )
+    card = load_card(strategy_bundle_dir("etf_momentum_return") / "strategy.yaml")
+    for prof_file in sorted(
+        (strategy_bundle_dir("etf_momentum_return") / "profiles").glob("*.yaml")
+    ):
         prof = load_profile(
             prof_file,
             strategy_id="etf_momentum_return",
@@ -468,8 +486,11 @@ def test_etf_momentum_return_max_weight_no_warning_and_profiles() -> None:
     assert res.snapshot.cash_target_weight == pytest.approx(0.2, abs=1e-6)
 
 
+@pytest.mark.requires_strategy_lab
 def test_etf_multi_sleeve_macd_min_months_and_suspension_filter() -> None:
-    macd = importlib.import_module("etf_multi_sleeve_macd")
+    macd = importlib.import_module(
+        "etf_strategy_lab.strategies.etf_multi_sleeve_macd.etf_multi_sleeve_macd"
+    )
     # Only 3 completed months -> must return False for MACD(12, 26, 9)
     short_dates = pd.bdate_range("2026-01-02", periods=90)
     short_s = pd.Series(np.linspace(1.0, 2.0, len(short_dates)), index=short_dates)
@@ -511,13 +532,16 @@ def test_etf_multi_sleeve_macd_min_months_and_suspension_filter() -> None:
     assert "511010.SH" not in set(res.intents["security_code"].astype(str))
 
 
+@pytest.mark.requires_strategy_lab
 def test_etf_premium_discount_raw_price_mode_and_missing_dataset_blocked() -> None:
-    prem = importlib.import_module("etf_premium_discount")
-    card = load_card(REPO_ROOT / "strategies/etf_premium_discount/strategy.yaml")
+    prem = importlib.import_module(
+        "etf_strategy_lab.strategies.etf_premium_discount.etf_premium_discount"
+    )
+    card = load_card(strategy_bundle_dir("etf_premium_discount") / "strategy.yaml")
     assert card.raw["signal_definition"]["price_mode"] == "raw"
     for pid in ("jk2bt_v1", "fixture_v1"):
         prof = load_profile(
-            REPO_ROOT / f"strategies/etf_premium_discount/profiles/{pid}.yaml",
+            strategy_bundle_dir("etf_premium_discount") / f"profiles/{pid}.yaml",
             strategy_id="etf_premium_discount",
             strategy_version="v1",
             profile_id=pid,
@@ -537,8 +561,9 @@ def test_etf_premium_discount_raw_price_mode_and_missing_dataset_blocked() -> No
     assert "NAV_IOPV_UNAVAILABLE" in res.reason_codes
 
 
+@pytest.mark.requires_strategy_lab
 def test_etf_epo_lowcorr_zero_variance_svd_guard_and_cap_boundary() -> None:
-    epo = importlib.import_module("etf_epo_lowcorr")
+    epo = importlib.import_module("etf_strategy_lab.strategies.etf_epo_lowcorr.etf_epo_lowcorr")
     # Constant (zero-variance) columns -> singular covariance/NaN corr must not crash
     returns = pd.DataFrame({"A": [0.0] * 20, "B": [0.0] * 20, "C": [0.01, -0.01] * 10})
     w_anc = epo.epo_anchored_weights(returns, lambda_=10.0, anchor_weight=0.2)
@@ -553,9 +578,14 @@ def test_etf_epo_lowcorr_zero_variance_svd_guard_and_cap_boundary() -> None:
     assert all(v <= 0.4 + 1e-12 for v in capped.values())
 
 
+@pytest.mark.requires_strategy_lab
 def test_all_weather_es_and_fixed_income_plus_zero_vol_and_missing_base_to_cash() -> None:
-    es_mod = importlib.import_module("etf_all_weather_es")
-    fi_mod = importlib.import_module("etf_fixed_income_plus")
+    es_mod = importlib.import_module(
+        "etf_strategy_lab.strategies.etf_all_weather_es.etf_all_weather_es"
+    )
+    fi_mod = importlib.import_module(
+        "etf_strategy_lab.strategies.etf_fixed_income_plus.etf_fixed_income_plus"
+    )
 
     dates = pd.bdate_range("2026-01-05", periods=50)
     u = _universe(["511010.SH", "518880.SH", "510880.SH"])
@@ -637,8 +667,11 @@ def test_all_weather_es_and_fixed_income_plus_zero_vol_and_missing_base_to_cash(
     assert float(res_es.intents["target_weight"].iloc[0]) == pytest.approx(0.60, abs=1e-6)
 
 
+@pytest.mark.requires_strategy_lab
 def test_contrarian_fear_greed_standard_gate_states_only() -> None:
-    fg = importlib.import_module("etf_contrarian_fear_greed")
+    fg = importlib.import_module(
+        "etf_strategy_lab.strategies.etf_contrarian_fear_greed.etf_contrarian_fear_greed"
+    )
     dates = pd.bdate_range("2026-06-20", periods=5)
     u = _universe(["511010.SH", "512100.SH"])
     prices = pd.DataFrame(
@@ -703,9 +736,10 @@ def test_universe_memberships_canonical_sh_sz_suffixes() -> None:
         "etf_premium_discount",
     ],
 )
+@pytest.mark.requires_strategy_lab
 def test_all_12_strategies_survive_extreme_dirty_data_without_crash(strategy_id: str) -> None:
-    mod = importlib.import_module(strategy_id)
-    card = load_card(REPO_ROOT / "strategies" / strategy_id / "strategy.yaml")
+    mod = importlib.import_module(f"etf_strategy_lab.strategies.{strategy_id}.{strategy_id}")
+    card = load_card(strategy_bundle_dir(strategy_id) / "strategy.yaml")
     rt = build_runtime_spec(card, allocation=1.0, profile_id="dirty_test", mode="research")
 
     dates = pd.bdate_range("2026-01-05", periods=40)

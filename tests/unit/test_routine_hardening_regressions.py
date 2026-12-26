@@ -12,6 +12,7 @@ import yaml
 
 from etf_strategy_admission.data.bundle import write_bundle_manifest
 from etf_strategy_admission.data.fetchers.failover import FailoverMarketDataFetcher
+from tests.strategy_lab_support import strategy_bundle_dir
 
 REPO_ROOT = Path(__file__).parents[2]
 
@@ -333,15 +334,19 @@ def test_fetch_bundle_survives_tracking_index_failure_and_partial_ca_failure(
     assert set(tb["security_code"]) == {"510300.SH"}
 
 
+@pytest.mark.requires_strategy_lab
 def test_s3_all_bearish_respects_single_weight_cap_and_overflows_to_cash() -> None:
+    from etf_strategy_lab.strategies.etf_multi_sleeve_macd.etf_multi_sleeve_macd import (
+        generate_intent,
+    )
+
     from etf_strategy_admission.cards import load_card
     from etf_strategy_admission.data.views import StrategyDataView
     from etf_strategy_admission.models import DecisionContext
     from etf_strategy_admission.runtime_spec import build_runtime_spec
     from etf_strategy_admission.strategy_api import StrategyRequest
-    from strategies.etf_multi_sleeve_macd.etf_multi_sleeve_macd import generate_intent
 
-    card = load_card(REPO_ROOT / "strategies/etf_multi_sleeve_macd/strategy.yaml")
+    card = load_card(strategy_bundle_dir("etf_multi_sleeve_macd") / "strategy.yaml")
     runtime = build_runtime_spec(card, allocation=1.0, profile_id="default", mode="admission")
     dates = pd.bdate_range("2022-01-03", periods=700)
     codes = ["159949.SZ", "513100.SH", "510880.SH", "518880.SH", "511010.SH", "511880.SH"]
@@ -416,8 +421,9 @@ def test_s3_all_bearish_respects_single_weight_cap_and_overflows_to_cash() -> No
     assert sum(by_code.values()) <= 1.0 + 1e-9
 
 
+@pytest.mark.requires_strategy_lab
 def test_s4_non_psd_correlation_clamped_safely() -> None:
-    from strategies.etf_epo_lowcorr.etf_epo_lowcorr import epo_simple_weights
+    from etf_strategy_lab.strategies.etf_epo_lowcorr.etf_epo_lowcorr import epo_simple_weights
 
     rng = np.random.default_rng(42)
     idx = pd.bdate_range("2025-01-02", periods=60)
@@ -442,8 +448,9 @@ def test_s4_non_psd_correlation_clamped_safely() -> None:
     assert pytest.approx(sum(float(v) for v in weights.values()), abs=1e-6) == 1.0
 
 
+@pytest.mark.requires_strategy_lab
 def test_s5_switch_buffer_sign_safe_for_negative_scores() -> None:
-    from strategies.etf_momentum_r2 import etf_momentum_r2 as s5
+    from etf_strategy_lab.strategies.etf_momentum_r2 import etf_momentum_r2 as s5
 
     src = Path(s5.__file__).read_text(encoding="utf-8")
     assert "else held_score * (1.0 - switch_buffer_ratio)" in src
@@ -471,15 +478,19 @@ def test_cron_scripts_pass_bash_syntax_check() -> None:
         assert res.returncode == 0, f"{rel}: {res.stderr}"
 
 
+@pytest.mark.requires_strategy_lab
 def test_premium_discount_uses_raw_close_against_raw_nav_and_handles_missing_nav() -> None:
+    from etf_strategy_lab.strategies.etf_premium_discount.etf_premium_discount import (
+        generate_intent,
+    )
+
     from etf_strategy_admission.cards import load_card
     from etf_strategy_admission.data.views import StrategyDataView
     from etf_strategy_admission.models import DecisionContext
     from etf_strategy_admission.runtime_spec import build_runtime_spec
     from etf_strategy_admission.strategy_api import StrategyRequest
-    from strategies.etf_premium_discount.etf_premium_discount import generate_intent
 
-    card = load_card(REPO_ROOT / "strategies/etf_premium_discount/strategy.yaml")
+    card = load_card(strategy_bundle_dir("etf_premium_discount") / "strategy.yaml")
     runtime = build_runtime_spec(card, allocation=1.0, profile_id="default", mode="admission")
     dates = pd.to_datetime(["2026-09-01", "2026-09-02", "2026-09-03"])
     codes = ["510300.SH", "510880.SH"]
@@ -538,8 +549,9 @@ def test_premium_discount_uses_raw_close_against_raw_nav_and_handles_missing_nav
     assert "NAV_IOPV_UNAVAILABLE" in res_missing.reason_codes
 
 
+@pytest.mark.requires_strategy_lab
 def test_rsrs_gate_survives_nan_and_flat_low_windows() -> None:
-    from strategies.etf_momentum_rsrs.etf_momentum_rsrs import rsrs_gate
+    from etf_strategy_lab.strategies.etf_momentum_rsrs.etf_momentum_rsrs import rsrs_gate
 
     dates = pd.bdate_range("2025-01-02", periods=80)
     lows = np.linspace(3000.0, 3400.0, len(dates))
@@ -553,8 +565,13 @@ def test_rsrs_gate_survives_nan_and_flat_low_windows() -> None:
     assert np.isfinite(float(res["rsrs_score"]))
 
 
+@pytest.mark.requires_strategy_lab
 def test_industry_rotation_broad_market_gate_rejects_inf() -> None:
-    from strategies.etf_industry_rotation.etf_industry_rotation import broad_market_gate
+    from etf_strategy_lab.strategies.etf_industry_rotation import (
+        etf_industry_rotation as _ind_mod,
+    )
+
+    broad_market_gate = _ind_mod.broad_market_gate
 
     frame = pd.DataFrame(
         {
@@ -565,52 +582,6 @@ def test_industry_rotation_broad_market_gate_rejects_inf() -> None:
     )
     gate = broad_market_gate(frame)
     assert gate["risk_on"] is False
-
-
-def test_historical_pit_bundle_preserves_raw_with_adj_factor_price_basis(
-    tmp_path: Path, monkeypatch: Any
-) -> None:
-    monkeypatch.syspath_prepend(str(REPO_ROOT / "scripts"))
-    pit_mod = importlib.import_module("build_historical_pit_bundle")
-
-    src = tmp_path / "src_bundle"
-    src.mkdir()
-    pd.DataFrame(
-        {
-            "security_code": ["510300.SH"],
-            "listing_date": ["2015-01-01"],
-            "delisting_date": [None],
-            "asset_type": ["etf"],
-            "sleeve": ["broad_style"],
-            "tracking_index_id": ["CSI300"],
-            "clone_group_id": ["510300.SH"],
-        }
-    ).to_parquet(src / "instrument_master.parquet", index=False)
-    pd.DataFrame(
-        {
-            "trade_date": [pd.Timestamp("2026-09-02")],
-            "security_code": ["510300.SH"],
-            "open": [4.0],
-            "close": [4.0],
-            "amount": [1e7],
-            "adj_factor": [1.0],
-            "known_at": [pd.Timestamp("2026-09-02 20:30", tz="Asia/Shanghai")],
-        }
-    ).to_parquet(src / "etf_market_daily.parquet", index=False)
-    pd.DataFrame(
-        columns=["ex_date", "security_code", "action_type", "cash_per_share", "split_ratio"]
-    ).to_parquet(src / "corporate_actions.parquet", index=False)
-    write_bundle_manifest(
-        src,
-        source_provider="fixture",
-        source_version="1",
-        price_basis="raw_with_adj_factor",
-    )
-
-    dst = tmp_path / "pit_bundle"
-    out = pit_mod.build_historical_pit_bundle(src, dst)
-    manifest = yaml.safe_load((out / "bundle_manifest.yaml").read_text(encoding="utf-8"))
-    assert manifest["price_basis"] == "raw_with_adj_factor"
 
 
 def test_notify_webhook_handles_corrupt_manifest_and_release_integrity_invalid_json(
@@ -633,16 +604,18 @@ def test_notify_webhook_handles_corrupt_manifest_and_release_integrity_invalid_j
     assert "release_manifest_invalid_json" in receipt["issues"]
 
 
+@pytest.mark.requires_strategy_lab
 def test_epo_lowcorr_duplicate_dates_and_jk2bt_single_weight_cap() -> None:
+    from etf_strategy_lab.strategies.etf_epo_lowcorr.etf_epo_lowcorr import generate_intent
+
     from etf_strategy_admission.cards import load_card
     from etf_strategy_admission.data.views import StrategyDataView
     from etf_strategy_admission.models import DecisionContext
     from etf_strategy_admission.profiles import load_profile
     from etf_strategy_admission.runtime_spec import build_runtime_spec
     from etf_strategy_admission.strategy_api import StrategyRequest
-    from strategies.etf_epo_lowcorr.etf_epo_lowcorr import generate_intent
 
-    card = load_card(REPO_ROOT / "strategies/etf_epo_lowcorr/strategy.yaml")
+    card = load_card(strategy_bundle_dir("etf_epo_lowcorr") / "strategy.yaml")
     dates = pd.bdate_range("2025-01-02", periods=90)
     codes = ["510300.SH", "510880.SH", "518880.SH"]
     rng = np.random.default_rng(123)
@@ -696,7 +669,7 @@ def test_epo_lowcorr_duplicate_dates_and_jk2bt_single_weight_cap() -> None:
 
     # jk2bt_v1 path respects max_single_etf_weight even when EPO concentrates into 1 ETF.
     prof = load_profile(
-        REPO_ROOT / "strategies/etf_epo_lowcorr/profiles/jk2bt_v1.yaml",
+        strategy_bundle_dir("etf_epo_lowcorr") / "profiles/jk2bt_v1.yaml",
         strategy_id="etf_epo_lowcorr",
         strategy_version=card.version,
         profile_id="jk2bt_v1",

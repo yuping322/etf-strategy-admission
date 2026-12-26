@@ -37,7 +37,8 @@ from etf_strategy_admission.data.parquet_provider import ParquetETFProvider
 from etf_strategy_admission.data.views import StrategyDataView
 from etf_strategy_admission.forward import load_forward_state, write_forward_plan_v4
 from etf_strategy_admission.models import ExecutionScenario
-from etf_strategy_admission.runner_support import fixture_provider, fixture_registry
+from etf_strategy_admission.registry import discover_installed_strategy_registry
+from etf_strategy_admission.runner_support import fixture_provider
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -450,9 +451,10 @@ def test_wp2_strategy_data_view_hfq_vs_raw_and_daily_paper_dividend(tmp_path: Pa
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.requires_strategy_lab
 def test_wp3_portfolio_layer_wired_into_daily_paper_and_report(tmp_path: Path) -> None:
     provider = fixture_provider()
-    registry = fixture_registry(REPO_ROOT)
+    registry = discover_installed_strategy_registry(fixture_provider().instrument_master())
     prices = provider.prices("2018-01-01", "2099-12-31")
     trade_dates = sorted(pd.to_datetime(prices["trade_date"]).unique())
     t1 = pd.Timestamp(trade_dates[-2]).date().isoformat()

@@ -63,6 +63,42 @@ def test_package_identity_resolves_dotted_top_level_package(tmp_path: Path) -> N
     assert version == "1.2.3"
 
 
+def test_package_identity_falls_back_to_entry_point_dist(tmp_path: Path) -> None:
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+
+    class _FakeDist:
+        name = "etf-strategy-lab"
+        version = "1.0.0"
+        metadata = {"Name": "etf-strategy-lab"}
+
+    class _FakeEP:
+        module = "etf_strategy_lab.strategies.etf_alpha.etf_alpha"
+        value = "etf_strategy_lab.strategies.etf_alpha.etf_alpha:generate_intent"
+        dist = _FakeDist()
+
+    class _FakeEPS:
+        def select(self, group: str) -> list[_FakeEP]:
+            return [_FakeEP()] if group == "etf_strategy_admission.intent_builders" else []
+
+    with (
+        patch(
+            "etf_strategy_admission.dependency.registry_lock.importlib.metadata.packages_distributions",
+            return_value={},
+        ),
+        patch(
+            "etf_strategy_admission.dependency.registry_lock.importlib.metadata.entry_points",
+            return_value=_FakeEPS(),
+        ),
+    ):
+        name, version = _package_identity(
+            bundle,
+            "etf_strategy_lab.strategies.etf_alpha.etf_alpha:generate_intent",
+        )
+    assert name == "etf-strategy-lab"
+    assert version == "1.0.0"
+
+
 def test_discover_strategy_registry_accepts_explicit_strategy_root(tmp_path: Path) -> None:
     strat_root = tmp_path / "custom_strats"
     bundle = strat_root / "my_dummy"

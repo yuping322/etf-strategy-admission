@@ -517,6 +517,18 @@ def _package_identity(bundle: Path, entrypoint: str = "") -> tuple[str, str]:
                     return name, importlib.metadata.version(name)
                 except importlib.metadata.PackageNotFoundError:
                     pass
+        if entrypoint:
+            selected = importlib.metadata.entry_points().select(
+                group="etf_strategy_admission.intent_builders"
+            )
+            for ep in selected:
+                if ep.value == entrypoint or (module_name and ep.module == module_name):
+                    dist = getattr(ep, "dist", None)
+                    if dist is not None:
+                        dist_name = str(dist.metadata.get("Name") or dist.name or "")
+                        dist_ver = str(dist.version or "")
+                        if dist_name:
+                            return dist_name, dist_ver
         return "", ""
     raw = tomllib.loads(path.read_text(encoding="utf-8"))
     project = raw.get("project", {})

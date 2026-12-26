@@ -30,6 +30,7 @@ from etf_strategy_admission.portfolio.enhancements import (
 )
 from etf_strategy_admission.runtime_spec import build_runtime_spec
 from etf_strategy_admission.strategy_api import StrategyRequest
+from tests.strategy_lab_support import strategy_bundle_dir
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -189,9 +190,9 @@ def test_r9_23_bundle_rejects_partitioned_symlink_escape(tmp_path: Path) -> None
             "active_flag": [True],
         }
     ).to_parquet(bdir / "instrument_master.parquet", index=False)
-    pd.DataFrame(
-        {"trade_date": [pd.Timestamp("2026-01-05")], "is_open": [True]}
-    ).to_parquet(bdir / "trading_calendar.parquet", index=False)
+    pd.DataFrame({"trade_date": [pd.Timestamp("2026-01-05")], "is_open": [True]}).to_parquet(
+        bdir / "trading_calendar.parquet", index=False
+    )
     local_part = part_dir / "part-0.parquet"
     pd.read_parquet(outside).to_parquet(local_part, index=False)
     write_bundle_manifest(bdir, price_basis="raw_with_adj_factor")
@@ -230,6 +231,7 @@ def test_r9_24_corporate_action_duplicate_rejected_and_deduped() -> None:
     assert acct.cash == pytest.approx(10.0)
 
 
+@pytest.mark.requires_strategy_lab
 def test_r9_12_lowvol_max_quality_caps_custom_defensive() -> None:
     dates = pd.bdate_range("2024-01-01", periods=160)
     codes = ["510300.SH", "511090.SH", "518880.SH"]
@@ -280,14 +282,16 @@ def test_r9_12_lowvol_max_quality_caps_custom_defensive() -> None:
         mode="admission",
         data_snapshot_id="r9_snap",
     )
-    card = load_card(REPO_ROOT / "strategies/etf_lowvol_max_quality/strategy.yaml")
+    card = load_card(strategy_bundle_dir("etf_lowvol_max_quality") / "strategy.yaml")
     rt = build_runtime_spec(card, allocation=1.0, profile_id="default", mode="admission")
     rt = replace(
         rt,
         max_single_etf_weight=0.40,
         signal_config={**rt.signal_config, "defensive_security_code": "511090.SH"},
     )
-    mod = importlib.import_module("strategies.etf_lowvol_max_quality.etf_lowvol_max_quality")
+    mod = importlib.import_module(
+        "etf_strategy_lab.strategies.etf_lowvol_max_quality.etf_lowvol_max_quality"
+    )
     res = mod.generate_intent(
         StrategyRequest(
             runtime=rt, context=ctx, data=StrategyDataView(px_df, inst, as_of, ctx.known_cutoff)
@@ -298,6 +302,7 @@ def test_r9_12_lowvol_max_quality_caps_custom_defensive() -> None:
         assert float(res.intents["target_weight"].max()) <= 0.40 + 1e-12
 
 
+@pytest.mark.requires_strategy_lab
 def test_r9_44_45_delayed_decision_clamp_avoids_pit_leak() -> None:
     as_of = pd.Timestamp("2026-12-16")
     next_sess = pd.Timestamp("2026-12-17")
@@ -309,7 +314,7 @@ def test_r9_44_45_delayed_decision_clamp_avoids_pit_leak() -> None:
         timing_version="post_bundle_known_at/v1",
     )
     known_cutoff = min(known_at, decision_at)
-    card = load_card(REPO_ROOT / "strategies/etf_hrp_global/strategy.yaml")
+    card = load_card(strategy_bundle_dir("etf_hrp_global") / "strategy.yaml")
     rt = build_runtime_spec(card, allocation=1.0, profile_id="default", mode="paper")
     ctx = DecisionContext(
         run_id="r9_pit",
@@ -480,9 +485,9 @@ def test_r9_28_verify_manifest_catches_tampered_columns(tmp_path: Path) -> None:
             "amount": [4050.0],
         }
     ).to_parquet(bdir / "etf_market_daily.parquet", index=False)
-    pd.DataFrame(
-        {"trade_date": [pd.Timestamp("2026-01-05")], "is_open": [True]}
-    ).to_parquet(bdir / "trading_calendar.parquet", index=False)
+    pd.DataFrame({"trade_date": [pd.Timestamp("2026-01-05")], "is_open": [True]}).to_parquet(
+        bdir / "trading_calendar.parquet", index=False
+    )
 
     manifest_path = write_bundle_manifest(bdir, price_basis="raw_with_adj_factor")
     raw = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
@@ -676,9 +681,9 @@ def test_r9_pass2_verify_manifest_rejects_null_columns_and_dates(tmp_path: Path)
             "amount": [4050.0],
         }
     ).to_parquet(bdir / "etf_market_daily.parquet", index=False)
-    pd.DataFrame(
-        {"trade_date": [pd.Timestamp("2026-01-05")], "is_open": [True]}
-    ).to_parquet(bdir / "trading_calendar.parquet", index=False)
+    pd.DataFrame({"trade_date": [pd.Timestamp("2026-01-05")], "is_open": [True]}).to_parquet(
+        bdir / "trading_calendar.parquet", index=False
+    )
 
     manifest_path = write_bundle_manifest(bdir, price_basis="raw_with_adj_factor")
     raw = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))

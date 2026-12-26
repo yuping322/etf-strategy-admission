@@ -1,5 +1,11 @@
 # 当前状态
 
+## 2026-12-25 · v3.0.0：策略与调研代码拆分至 `etf-strategy-lab`，核心进入 Bug-only 冻结期
+
+- **双仓解耦架构**：将 35 个正式策略包、5 个候选策略（`strategies_candidates/`）、实验性叠加器（`overlays_v4.py`）、调研/压测/诊断/赛马与 JK2BT 工具及对应测试拆出至独立仓库 [`yuping322/etf-strategy-lab`](https://github.com/yuping322/etf-strategy-lab)（`v1.0.0` @ `57c92b6`）；本仓（`v3.0.0`）保留 L0–L3 稳定引擎内核、通用组合回测、准入门禁、Schema、18 套 `COMBO A–R` 例行模拟盘工作流及 `paper-state/*` 历史账本。
+- **插件化发现与锁**：修复 `_installed_bundle_root` 支持单包多策略 `entry_points` 发现、`_package_identity` 支持可编辑与点分层级包元数据解析，为 `admit-check` / `passport-verify` 补齐 `--installed-registry` 与 `--strategy-root`，为 `portfolio-backtest` 补齐 `--strategy-root` 与 `--universe-config`，为 `tools/run_gha_combo_paper.sh` 补齐 `--installed-registry`（缺失 `strategies/` 时自动启用）与 `--macro-mode`；新增 [`dependency/etf_strategy_lab.lock.yaml`](../../dependency/etf_strategy_lab.lock.yaml) 并以已安装插件模式重新生成 [`dependency/strategy_registry.lock.yaml`](../../dependency/strategy_registry.lock.yaml)（35/35 `PASS`）。
+- **零中断原则与数据过渡**：既有 18 个 `.github/workflows/paper-combo-*.yml`、`paper-health.yml`、`paper-state/*` 与全部历史 tag（含 `v3.0.0-prep`）保持原样未改动。`scripts/{fetch_tencent_etf_bundle,update_tencent_etf_bundle,fetch_macro_datasets_akshare}.py` 暂留作例行纸盘过渡脚本，后续统一并回 `quant-data-platform` (`qdata`)。
+
 ## 2026-12-25 · R12：跨版本收据修复、2027 正式日历核准与全量工作流加固
 
 - **修复旧 tag 跨版本收据校验兼容**（[`6419d4a`](https://github.com/yuping322/etf-strategy-admission/commit/6419d4a)）：`tools/verify_paper_day.py` 移除对 `etf_strategy_admission.core.io` 的导入并内联带 `parse_constant=` 的 `_load_strict_json`（补齐 AST 导入边界与非标准 JSON 拒绝回归测试）；按序补齐 `COMBO A–P` 的 `2026-12-23 / 12-24` 并完成 `COMBO Q / R` 首跑，`ETF paper daily audit`（`#51746689365`）18/18 `PASS`。

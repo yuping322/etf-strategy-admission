@@ -7,12 +7,14 @@ import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import pandas as pd
 
 from ...accounting import TargetWeightAccount
 from ...artifacts import sha256_json
 from ...config import StrategyAllocation
 from ...core.io import load_strict_json
+from ...core.parsing import require_trade_date
 from ...data.corporate_actions import (
     synthesize_missing_corporate_actions_from_adj_factor,
 )
@@ -146,7 +148,7 @@ def _settle_pending_and_recover_gaps(
     metrics: dict[str, Any] = {}
     current = state
     while current.last_plan_date:
-        plan_date = pd.Timestamp(current.last_plan_date)
+        plan_date = require_trade_date(current.last_plan_date, "last_plan_date")
         plan_session = session_path(root, allocation.strategy_id, plan_date.date().isoformat())
         plan_path = plan_session / "plan_manifest.json"
         if not plan_path.exists():
@@ -155,11 +157,11 @@ def _settle_pending_and_recover_gaps(
             )
         try:
             plan = load_strict_json(plan_path)
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
             raise ForwardStateCorruptionError(
                 f"corrupt forward plan manifest: {plan_path}: {exc}"
             ) from exc
-        expected = pd.Timestamp(plan["expected_execution_date"])
+        expected = require_trade_date(plan["expected_execution_date"], "expected_execution_date")
         settlement_path = plan_session / "settlement_manifest.json"
         if expected > as_of:
             break
@@ -240,7 +242,7 @@ def _settle_one_v4(
     corporate_actions: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
     plan = load_strict_json(plan_session / "plan_manifest.json")
-    planned_date = pd.Timestamp(plan["plan_date"])
+    planned_date = require_trade_date(plan["plan_date"], "plan_date")
     target_frame = read_forward_target(plan_session)
     target = {
         str(row.security_code): float(row.target_weight)
@@ -272,7 +274,7 @@ def _settle_one_v4(
         valid_hist = hist_prices.copy()
         valid_hist["_close_num"] = pd.to_numeric(valid_hist["close"], errors="coerce")
         valid_hist = valid_hist.loc[
-            valid_hist["_close_num"].gt(0) & valid_hist["_close_num"].notna()
+            np.isfinite(valid_hist["_close_num"]) & valid_hist["_close_num"].gt(0)
         ]
         if not valid_hist.empty:
             for sec_code, px in (

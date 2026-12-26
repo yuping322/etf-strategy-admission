@@ -158,6 +158,18 @@ def handle_admit_check(args: argparse.Namespace) -> int:
         )
         return 2
 
+    selected_sources = sum(
+        [
+            bool(has_prices or has_inst),
+            args.parquet_root is not None,
+            bool(args.fixture),
+        ]
+    )
+    if selected_sources > 1:
+        raise SystemExit(
+            "--parquet-root, --prices-parquet/--instruments-parquet, and --fixture "
+            "are mutually exclusive"
+        )
     parquet_prov: ParquetETFProvider | None = None
     data_snapshot_sha = ""
     if has_prices and has_inst:

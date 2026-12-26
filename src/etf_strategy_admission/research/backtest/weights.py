@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from ...accounting import TargetWeightAccount
@@ -58,7 +59,13 @@ def _target_df_to_weights(frame: pd.DataFrame) -> dict[str, float]:
     out: dict[str, float] = {}
     for row in frame.itertuples(index=False):
         code = str(getattr(row, "security_code"))
-        w = float(getattr(row, "target_weight")) * float(getattr(row, "exposure_multiplier", 1.0))
+        raw_w = float(getattr(row, "target_weight"))
+        raw_m = float(getattr(row, "exposure_multiplier", 1.0))
+        if not (math.isfinite(raw_w) and math.isfinite(raw_m)):
+            raise ValueError(
+                f"non-finite target weight for {code}: weight={raw_w}, multiplier={raw_m}"
+            )
+        w = raw_w * raw_m
         if w > 0:
             out[code] = out.get(code, 0.0) + w
     return out
@@ -123,7 +130,7 @@ def _load_sub_universe(
         return None, None
     for dcol in ("effective_from", "effective_to"):
         if dcol in uni_frame.columns and uni_frame[dcol].notna().any():
-            uni_frame[dcol] = pd.to_datetime(uni_frame[dcol], errors="coerce")
+            uni_frame[dcol] = normalize_trade_date(uni_frame[dcol])
     return raw_uni, uni_frame
 
 
@@ -281,6 +288,22 @@ def evaluate_sub_strategy_signal(
     return w_map
 
 
+def _dedup_positive_pit_navs(
+    nav_history: list[tuple[pd.Timestamp, float]],
+    dt_norm: pd.Timestamp,
+) -> list[tuple[pd.Timestamp, float]]:
+    by_date: dict[pd.Timestamp, float] = {}
+    for d, raw_nav in nav_history:
+        d_norm = normalize_trade_date(d)
+        if pd.isna(d_norm) or d_norm >= dt_norm:
+            continue
+        nav_val = float(raw_nav)
+        if not math.isfinite(nav_val) or nav_val <= 0.0:
+            continue
+        by_date[d_norm] = nav_val
+    return sorted(by_date.items(), key=lambda item: item[0])
+
+
 def compute_realized_ann_vol(
     portfolio_nav_history: list[tuple[pd.Timestamp, float]],
     dt: pd.Timestamp,
@@ -288,20 +311,16 @@ def compute_realized_ann_vol(
 ) -> float | None:
     """Compute trailing annualized portfolio volatility strictly prior to dt."""
     dt_norm = normalize_trade_date(dt)
-    prior_pairs = sorted(
-        (
-            (d_norm, nav)
-            for d, nav in portfolio_nav_history
-            if pd.notna(d_norm := normalize_trade_date(d)) and d_norm < dt_norm
-        ),
-        key=lambda item: item[0],
-    )
+    if pd.isna(dt_norm):
+        return None
+    prior_pairs = _dedup_positive_pit_navs(portfolio_nav_history, dt_norm)
     prior_navs = [nav for _, nav in prior_pairs]
     if len(prior_navs) < 3:
         return None
     rets = (
         pd.Series(prior_navs, dtype=float)
         .pct_change(fill_method=None)
+        .replace([np.inf, -np.inf], np.nan)
         .dropna()
         .tail(vol_lookback)
     )
@@ -318,20 +337,20 @@ def build_strategy_returns_pit(
 ) -> pd.DataFrame | None:
     """Build point-in-time component return matrix strictly prior to dt."""
     dt_norm = normalize_trade_date(dt)
+    if pd.isna(dt_norm):
+        return None
     ret_cols: dict[tuple[str, str], pd.Series] = {}
     for state in states:
-        prior_sub = sorted(
-            (
-                (d_norm, nav)
-                for d, nav in state.nav_history
-                if pd.notna(d_norm := normalize_trade_date(d)) and d_norm < dt_norm
-            ),
-            key=lambda item: item[0],
-        )
+        prior_sub = _dedup_positive_pit_navs(state.nav_history, dt_norm)
         if len(prior_sub) >= 3:
             idx_dates = pd.DatetimeIndex([d for d, _ in prior_sub])
             sub_s = pd.Series([nav for _, nav in prior_sub], index=idx_dates, dtype=float)
-            sub_r = sub_s.pct_change(fill_method=None).dropna().tail(meta_lookback)
+            sub_r = (
+                sub_s.pct_change(fill_method=None)
+                .replace([np.inf, -np.inf], np.nan)
+                .dropna()
+                .tail(meta_lookback)
+            )
             if not sub_r.empty:
                 ret_cols[state.key] = sub_r
     return pd.DataFrame(ret_cols).sort_index() if ret_cols else None
@@ -343,10 +362,14 @@ def weights_changed_significantly(
     tol: float = 1e-9,
 ) -> bool:
     """Return True if any security weight differs by more than tol."""
-    return any(
-        abs(float(new_weights.get(c, 0.0)) - float(prev_weights.get(c, 0.0))) > tol
-        for c in (set(new_weights) | set(prev_weights))
-    )
+    for c in set(new_weights) | set(prev_weights):
+        nv = float(new_weights.get(c, 0.0))
+        pv = float(prev_weights.get(c, 0.0))
+        if not (math.isfinite(nv) and math.isfinite(pv)):
+            raise ValueError(f"non-finite weight comparison for {c}: new={nv}, prev={pv}")
+        if abs(nv - pv) > tol:
+            return True
+    return False
 
 
 def aggregate_day_weights(

@@ -28,6 +28,7 @@ import pandas as pd
 
 from ..cards import load_card
 from ..core.metrics import TRADING_DAYS_PER_YEAR
+from ..core.parsing import normalize_trade_date
 from ..portfolio.enhancements import compute_absorption_ratio_zscore
 from ..registry import StrategyRegistry
 from ..taxonomy import classify_card
@@ -309,7 +310,7 @@ def run_fpe_strategy_budget(
             role=role,
         )
 
-    dates = tuple(pd.to_datetime(clean_rets.index).strftime("%Y-%m-%d").tolist())
+    dates = tuple(normalize_trade_date(clean_rets.index).strftime("%Y-%m-%d").tolist())
     dataset = StrategyDataset(
         strategy_ids=tuple(cols),
         dates=dates,

@@ -370,7 +370,9 @@ STAGE="bundle_verify"
 
 # Persist relative pointer and prune older bundle snapshots to keep state branch compact
 ACTIVE_NAME="$(basename "$ACTIVE_BUNDLE")"
-printf 'bundles/%s\n' "$ACTIVE_NAME" > "$BUNDLE_POINTER"
+_tmp_ptr="${BUNDLE_POINTER}.tmp.$$"
+printf 'bundles/%s\n' "$ACTIVE_NAME" > "$_tmp_ptr"
+mv -f "$_tmp_ptr" "$BUNDLE_POINTER"
 for d in "$BUNDLE_ROOT"/*; do
   [ -d "$d" ] || continue
   if [ "$(basename "$d")" != "$ACTIVE_NAME" ]; then
@@ -387,8 +389,9 @@ if [ "$TARGET_DATE" = "latest_closed" ] || [ "$TARGET_DATE" = "auto" ]; then
   BUNDLE_MAX_DATE="$("$PYTHON_BIN" - "$ACTIVE_BUNDLE" <<'PY'
 import sys, pandas as pd
 from pathlib import Path
+from etf_strategy_admission.core.parsing import normalize_trade_date
 df = pd.read_parquet(Path(sys.argv[1]) / "etf_market_daily.parquet", columns=["trade_date"])
-max_dt = pd.to_datetime(df["trade_date"], errors="coerce").max()
+max_dt = normalize_trade_date(df["trade_date"]).max()
 if pd.isna(max_dt):
     sys.stderr.write("ERROR: etf_market_daily.parquet has no valid trade_date rows\n")
     sys.exit(1)
@@ -436,8 +439,10 @@ from pathlib import Path
 
 combo, tag, sha, job_path, out_path, date_out = sys.argv[1:7]
 raw = Path(job_path).read_text(encoding="utf-8").strip()
+def _reject(tok):
+    raise ValueError(f"non-standard JSON constant: {tok}")
 try:
-    m = json.loads(raw) if raw else {}
+    m = json.loads(raw, parse_constant=_reject) if raw else {}
 except Exception:
     m = {"status": "PARSE_ERROR", "raw": raw[:500]}
 

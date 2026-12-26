@@ -32,6 +32,8 @@ def _load_strict_json(path: Path) -> Any:
 def trade_day(target: str, now: pd.Timestamp) -> str:
     if target not in {"auto", "latest_closed"}:
         return date.fromisoformat(target).isoformat()
+    if now.tzinfo is not None:
+        now = now.tz_convert("Asia/Shanghai")
     end = now.normalize().tz_localize(None)
     for day in reversed(sessions(end - pd.Timedelta(days=20), end)):
         if day.date() < now.date() or (now.hour, now.minute) >= (15, 5):

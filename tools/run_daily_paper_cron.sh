@@ -29,10 +29,13 @@ LOCK_MODE=""
 mkdir -p "$STATE_ROOT/logs" "$ALERT_DIR"
 
 alert() {
-  reason="$1"
-  code="$2"
+  local reason="$1"
+  local code="$2"
+  local alert_file="$ALERT_DIR/$(date +%Y-%m-%dT%H%M%S)-daily-paper.json"
+  local tmp_file="${alert_file}.tmp.$$"
   printf '{"status":"INFRA_OR_DATA_FAILED","reason":"%s","exit_code":%s,"at":"%s"}\n' \
-    "$reason" "$code" "$(date -Iseconds)" > "$ALERT_DIR/$(date +%Y-%m-%dT%H%M%S)-daily-paper.json"
+    "$reason" "$code" "$(date -Iseconds)" > "$tmp_file"
+  mv -f "$tmp_file" "$alert_file"
 }
 
 cleanup_lock() {
@@ -81,8 +84,20 @@ if ! "$PYTHON" "$RELEASE_ROOT/source/tools/release_integrity.py" verify "$RELEAS
   alert "release_integrity_failed" 2
   exit 2
 fi
-export ETF_ADMISSION_RELEASE_ID="$(sed -n 's/.*"release_id": "\([^"]*\)".*/\1/p' "$RELEASE_ROOT/release_manifest.json")"
-export ETF_ADMISSION_RELEASE_SHA256="$(sed -n 's/.*"release_sha256": "\([^"]*\)".*/\1/p' "$RELEASE_ROOT/release_manifest.json")"
+_rel_meta="$("$PYTHON" - "$RELEASE_ROOT/release_manifest.json" <<'PY'
+import json, sys
+def _reject(tok):
+    raise ValueError(f"non-standard JSON constant: {tok}")
+raw = json.loads(open(sys.argv[1], encoding="utf-8").read(), parse_constant=_reject)
+rid = str(raw.get("release_id") or "").strip()
+rsha = str(raw.get("release_sha256") or "").strip()
+if not rid or not rsha:
+    raise SystemExit("release_manifest.json missing release_id or release_sha256")
+print(f"{rid}\t{rsha}")
+PY
+)"
+IFS=$'\t' read -r ETF_ADMISSION_RELEASE_ID ETF_ADMISSION_RELEASE_SHA256 <<< "$_rel_meta"
+export ETF_ADMISSION_RELEASE_ID ETF_ADMISSION_RELEASE_SHA256
 
 ANALYSIS_V2_WHEEL="$(find "$RELEASE_ROOT/wheels/core" -maxdepth 1 -type f -name 'analysis_v2-*.whl' -print | sed -n '1p')"
 ANALYSIS_V2_WHEEL_COUNT="$(find "$RELEASE_ROOT/wheels/core" -maxdepth 1 -type f -name 'analysis_v2-*.whl' -print | wc -l | tr -d ' ')"
@@ -101,7 +116,7 @@ BUNDLE_POINTER="${ETF_ADMISSION_BUNDLE_POINTER:-${ADMISSION_HOME}/data/current_b
 BUNDLE_ROOT="${ETF_ADMISSION_BUNDLE_ROOT:-${ADMISSION_HOME}/data/bundles}"
 BOOTSTRAP_BUNDLE="${ETF_ADMISSION_BOOTSTRAP_BUNDLE:-${ETF_ADMISSION_PARQUET_ROOT:-}}"
 if [ -f "$BUNDLE_POINTER" ]; then
-  ACTIVE_BUNDLE="$(sed -n '1p' "$BUNDLE_POINTER")"
+  ACTIVE_BUNDLE="$(sed -n '1p' "$BUNDLE_POINTER" | tr -d '\r\n')"
 else
   ACTIVE_BUNDLE="$BOOTSTRAP_BUNDLE"
 fi
@@ -145,7 +160,7 @@ if [ "${ETF_ADMISSION_FETCH_DAILY:-1}" = "1" ]; then
   if [ "$fetch_code" -ne 0 ]; then
     echo "daily bundle update not ready; controller will fail closed on the prior bundle" >&2
   elif [ -f "$BUNDLE_POINTER" ]; then
-    ACTIVE_BUNDLE="$(sed -n '1p' "$BUNDLE_POINTER")"
+    ACTIVE_BUNDLE="$(sed -n '1p' "$BUNDLE_POINTER" | tr -d '\r\n')"
   fi
 fi
 

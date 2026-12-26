@@ -137,19 +137,36 @@ def execute_rebalance(
     renormalize rejected buys unless the scenario explicitly permits it.
     """
     _validate_scenario(scenario)
-    holdings = {
-        str(key): float(value) for key, value in current_holdings.items() if float(value) > 0
-    }
+    if not math.isfinite(float(cash)) or float(cash) < -1e-9:
+        raise ValueError(f"execute_rebalance requires finite non-negative cash, got {cash}")
+    if not math.isfinite(float(nav)) or float(nav) < 0.0:
+        raise ValueError(f"execute_rebalance requires finite non-negative nav, got {nav}")
+    holdings: dict[str, float] = {}
+    for key, value in current_holdings.items():
+        sh = float(value)
+        if not math.isfinite(sh) or sh < -1e-9:
+            raise ValueError(
+                f"execute_rebalance requires finite non-negative holdings for {key}, got {value}"
+            )
+        if sh > 0:
+            holdings[str(key)] = sh
     current_prices = {
         str(key): float(value)
         for key, value in current_prices.items()
-        if pd.notna(value) and float(value) > 0
+        if pd.notna(value) and math.isfinite(float(value)) and float(value) > 0
     }
     bars = execution_bars.set_index("security_code") if not execution_bars.empty else pd.DataFrame()
-    target_value = {
-        code: float(weight) * nav for code, weight in target_weights.items() if float(weight) > 0
-    }
-    total_target_weight = sum(float(weight) for weight in target_weights.values())
+    clean_targets: dict[str, float] = {}
+    for code, weight in target_weights.items():
+        w = float(weight)
+        if not math.isfinite(w) or w < 0.0:
+            raise ValueError(
+                f"execute_rebalance requires finite non-negative target_weight "
+                f"for {code}, got {weight}"
+            )
+        clean_targets[str(code)] = w
+    target_value = {code: w * nav for code, w in clean_targets.items() if w > 0}
+    total_target_weight = sum(clean_targets.values())
     max_invested_weight = 1.0 - scenario.cash_buffer
     if total_target_weight > max_invested_weight + 1e-12:
         if not scenario.allow_renormalize_after_reject or total_target_weight <= 0:

@@ -17,6 +17,8 @@ def metrics(
     *,
     risk_free_rate: float = 0.0,
 ) -> dict[str, float]:
+    if periods_per_year <= 0:
+        raise ValueError(f"periods_per_year must be > 0, got {periods_per_year}")
     if daily.empty or "net_return" not in daily:
         return {
             "total_return": 0.0,
@@ -44,11 +46,13 @@ def metrics(
     nav = pd.Series((1.0 + returns).cumprod())
     total_raw = float(nav.iloc[-1] - 1.0) if not nav.empty else 0.0
     total = total_raw if math.isfinite(total_raw) else 0.0
-    annual_raw = (
-        -1.0
-        if 1.0 + total <= 0.0
-        else float((1.0 + total) ** (periods_per_year / max(len(returns), 1)) - 1.0)
-    )
+    if 1.0 + total <= 0.0:
+        annual_raw = -1.0
+    else:
+        try:
+            annual_raw = float((1.0 + total) ** (periods_per_year / max(len(returns), 1)) - 1.0)
+        except OverflowError:
+            annual_raw = float("inf")
     annual = annual_raw if math.isfinite(annual_raw) else 0.0
     vol_raw = float(returns.std(ddof=1) * np.sqrt(periods_per_year)) if len(returns) > 1 else 0.0
     volatility = vol_raw if math.isfinite(vol_raw) else 0.0
@@ -78,47 +82,71 @@ def metrics(
         "mean_cash_weight": (
             float(val)
             if "cash_weight" in daily
-            and pd.notna(val := pd.to_numeric(daily["cash_weight"], errors="coerce").mean())
+            and pd.notna(
+                val := pd.to_numeric(daily["cash_weight"], errors="coerce")
+                .replace([np.inf, -np.inf], np.nan)
+                .mean()
+            )
+            and math.isfinite(float(val))
             else 0.0
         ),
-        "turnover": float(
-            pd.to_numeric(daily.get("gross_turnover", pd.Series(dtype=float)), errors="coerce")
-            .fillna(0.0)
-            .sum()
-        )
-        if "gross_turnover" in daily
-        else 0.0,
+        "turnover": (
+            float(tv)
+            if "gross_turnover" in daily
+            and math.isfinite(
+                tv := float(
+                    pd.to_numeric(daily["gross_turnover"], errors="coerce")
+                    .replace([np.inf, -np.inf], np.nan)
+                    .fillna(0.0)
+                    .sum()
+                )
+            )
+            else 0.0
+        ),
         "fill_ratio": (
             float(fr)
             if "fill_ratio" in daily
-            and pd.notna(fr := pd.to_numeric(daily["fill_ratio"], errors="coerce").mean())
+            and pd.notna(
+                fr := pd.to_numeric(daily["fill_ratio"], errors="coerce")
+                .replace([np.inf, -np.inf], np.nan)
+                .mean()
+            )
+            and math.isfinite(float(fr))
             else 1.0
         ),
-        "cost_drag": float(
-            daily[
-                [
+        "cost_drag": (
+            float(cd)
+            if all(
+                column in daily
+                for column in (
                     "commission_return",
                     "exchange_fee_return",
                     "tax_return",
                     "slippage_return",
                     "impact_return",
                     "premium_discount_return",
-                ]
-            ]
-            .abs()
-            .sum(axis=1)
-            .sum()
-        )
-        if all(
-            column in daily
-            for column in (
-                "commission_return",
-                "exchange_fee_return",
-                "tax_return",
-                "slippage_return",
-                "impact_return",
-                "premium_discount_return",
+                )
             )
-        )
-        else 0.0,
+            and math.isfinite(
+                cd := float(
+                    daily[
+                        [
+                            "commission_return",
+                            "exchange_fee_return",
+                            "tax_return",
+                            "slippage_return",
+                            "impact_return",
+                            "premium_discount_return",
+                        ]
+                    ]
+                    .apply(pd.to_numeric, errors="coerce")
+                    .replace([np.inf, -np.inf], np.nan)
+                    .fillna(0.0)
+                    .abs()
+                    .sum(axis=1)
+                    .sum()
+                )
+            )
+            else 0.0
+        ),
     }

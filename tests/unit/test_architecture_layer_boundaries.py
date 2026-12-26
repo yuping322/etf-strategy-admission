@@ -678,3 +678,85 @@ def test_shell_scripts_do_not_unconditionally_copy_removed_v3_paths() -> None:
     assert violations == [], "Unconditional references to removed v3.0.0 paths:\n" + "\n".join(
         violations
     )
+
+
+def test_no_raw_to_datetime_on_effective_date_columns_in_src() -> None:
+    """Forbid raw pd.to_datetime() on effective_from/effective_to/as_of_date columns in src/."""
+    repo_root = Path(__file__).resolve().parents[2]
+    target_cols = {"effective_from", "effective_to", "as_of_date"}
+    violations: list[str] = []
+    for path in sorted(PACKAGE_ROOT.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        rel = path.relative_to(repo_root).as_posix()
+        if rel == "src/etf_strategy_admission/core/parsing.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "to_datetime"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id in {"pd", "pandas"}
+                and node.args
+            ):
+                arg_src = ast.unparse(node.args[0])
+                if any(f'"{col}"' in arg_src or f"'{col}'" in arg_src for col in target_cols):
+                    violations.append(f"{rel}:{node.lineno}: {ast.unparse(node)}")
+    assert violations == [], (
+        "Production modules must use core.parsing.normalize_trade_date on "
+        "effective_from/effective_to/as_of_date columns:\n" + "\n".join(violations)
+    )
+
+
+def test_shell_scripts_use_strict_json_and_no_fragile_sed_manifest_parsing() -> None:
+    """Ensure tools/*.sh and scripts/*.sh use strict JSON (allow_nan=False/parse_constant)
+    and avoid fragile sed extraction of release_manifest.json fields."""
+    repo_root = Path(__file__).resolve().parents[2]
+    violations: list[str] = []
+    for folder in ("tools", "scripts"):
+        for sh_path in sorted((repo_root / folder).glob("*.sh")):
+            rel = sh_path.relative_to(repo_root).as_posix()
+            for idx, line in enumerate(sh_path.read_text(encoding="utf-8").splitlines(), 1):
+                stripped = line.strip()
+                if stripped.startswith("#"):
+                    continue
+                if ("json.load(" in stripped or "json.loads(" in stripped) and (
+                    "parse_constant" not in stripped
+                ):
+                    violations.append(f"{rel}:{idx}: json.load(s) missing parse_constant")
+                if ("json.dump(" in stripped or "json.dumps(" in stripped) and (
+                    "allow_nan=False" not in stripped
+                ):
+                    violations.append(f"{rel}:{idx}: json.dump(s) missing allow_nan=False")
+                if 'export ETF_ADMISSION_RELEASE_ID="$(sed ' in stripped:
+                    violations.append(f"{rel}:{idx}: fragile sed parsing of release_manifest.json")
+    assert violations == [], "Shell script JSON/manifest guard violations:\n" + "\n".join(
+        violations
+    )
+
+
+def test_no_non_atomic_state_or_replay_writes_outside_staging() -> None:
+    """Forbid direct non-atomic .to_parquet()/.write_text() in runtime/state/ and replay export."""
+    repo_root = Path(__file__).resolve().parents[2]
+    targets = list(sorted((PACKAGE_ROOT / "runtime" / "state").rglob("*.py"))) + [
+        repo_root / "scripts" / "build_paper_book_from_run.py"
+    ]
+    violations: list[str] = []
+    for path in targets:
+        if "__pycache__" in path.parts or not path.is_file():
+            continue
+        rel = path.relative_to(repo_root).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                if node.func.attr == "to_parquet":
+                    arg_src = ast.unparse(node.args[0]) if node.args else ""
+                    if "staging" not in arg_src:
+                        violations.append(f"{rel}:{node.lineno}: non-atomic to_parquet({arg_src})")
+                elif node.func.attr == "write_text":
+                    recv_src = ast.unparse(node.func.value)
+                    if "temporary" not in recv_src and "staging" not in recv_src:
+                        violations.append(f"{rel}:{node.lineno}: non-atomic {recv_src}.write_text")
+    assert violations == [], "Non-atomic persistence writes found:\n" + "\n".join(violations)

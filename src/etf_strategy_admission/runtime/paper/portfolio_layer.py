@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import pandas as pd
 
 from ...artifacts import sha256_file, write_json
@@ -224,7 +225,10 @@ def _run_portfolio_layer(
                 td_series = normalize_trade_date(port_pnl["trade_date"])
                 nav_series = pd.to_numeric(port_pnl["nav"], errors="coerce")
                 pit_mask = (
-                    td_series.notna() & td_series.lt(as_of) & nav_series.notna() & nav_series.gt(0)
+                    td_series.notna()
+                    & td_series.lt(as_of)
+                    & np.isfinite(nav_series)
+                    & nav_series.gt(0)
                 )
                 pit_df = (
                     pd.DataFrame({"trade_date": td_series[pit_mask], "nav": nav_series[pit_mask]})
@@ -272,7 +276,7 @@ def _run_portfolio_layer(
                     continue
                 sub_td = normalize_trade_date(sub_pnl["trade_date"])
                 sub_nav = pd.to_numeric(sub_pnl["nav"], errors="coerce")
-                sub_mask = sub_td.notna() & sub_td.lt(as_of) & sub_nav.notna() & sub_nav.gt(0)
+                sub_mask = sub_td.notna() & sub_td.lt(as_of) & np.isfinite(sub_nav) & sub_nav.gt(0)
                 sub_pit = (
                     pd.DataFrame({"trade_date": sub_td[sub_mask], "nav": sub_nav[sub_mask]})
                     .sort_values("trade_date", kind="mergesort")

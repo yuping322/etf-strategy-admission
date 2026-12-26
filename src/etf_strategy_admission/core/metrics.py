@@ -23,7 +23,7 @@ def annualized_volatility(
 ) -> float:
     """Return annualized sample volatility from a periodic return series."""
     periods = _validate_trading_days(trading_days_per_year)
-    values = pd.to_numeric(returns, errors="coerce").dropna()
+    values = pd.to_numeric(returns, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
     if len(values) <= max(ddof, 1):
         return 0.0
     vol = float(values.std(ddof=ddof) * np.sqrt(periods))
@@ -39,7 +39,7 @@ def sharpe_ratio(
 ) -> float:
     """Return annualized Sharpe ratio from a periodic return series."""
     periods = _validate_trading_days(trading_days_per_year)
-    values = pd.to_numeric(returns, errors="coerce").dropna()
+    values = pd.to_numeric(returns, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
     if len(values) <= max(ddof, 1):
         return 0.0
     rf_per_period = float(risk_free_rate) / periods
@@ -53,7 +53,7 @@ def sharpe_ratio(
 
 def max_drawdown(nav: pd.Series) -> float:
     """Return maximum peak-to-trough drawdown (<= 0.0) from a NAV series anchored at 1.0."""
-    values = pd.to_numeric(nav, errors="coerce").dropna()
+    values = pd.to_numeric(nav, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
     if values.empty:
         return 0.0
     if (values <= 0.0).any():

@@ -113,7 +113,11 @@ def validate_instrument_master(frame: pd.DataFrame, *, version: str = "1.0") -> 
     if normalize_trade_date(frame["listing_date"]).isna().any():
         raise ValueError("instrument master contains invalid listing_date")
     if "delisting_date" in frame:
-        delisting = normalize_trade_date(frame["delisting_date"])
+        raw_delist = frame["delisting_date"]
+        non_empty = raw_delist.notna() & raw_delist.astype(str).str.strip().ne("")
+        delisting = normalize_trade_date(raw_delist)
+        if (non_empty & delisting.isna()).any():
+            raise ValueError("instrument master contains invalid delisting_date")
         listing = normalize_trade_date(frame["listing_date"])
         invalid = delisting.notna() & (delisting < listing)
         if invalid.any():

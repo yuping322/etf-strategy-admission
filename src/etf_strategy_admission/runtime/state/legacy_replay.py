@@ -16,7 +16,7 @@ import pandas as pd
 
 from ...artifacts import sha256_json, write_json
 from ...core.hashing import hash_frame_canonical as _hash_frame
-from ...core.io import load_strict_json
+from ...core.io import atomic_write_parquet, load_strict_json
 from ...core.parsing import normalize_trade_date
 
 
@@ -429,14 +429,7 @@ def _session_path(root: Path, trade_date: str, strategy_id: str) -> Path:
 
 
 def _atomic_frame(frame: pd.DataFrame, path: Path) -> None:
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.writing")
-    try:
-        frame.to_parquet(temporary, index=False)
-        os.replace(temporary, path)
-    except Exception:
-        if temporary.exists():
-            temporary.unlink(missing_ok=True)
-        raise
+    atomic_write_parquet(path, frame, index=False)
 
 
 # Forward paper uses a separate schema and state machine.  The historical

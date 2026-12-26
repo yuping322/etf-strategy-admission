@@ -825,3 +825,289 @@ def test_c19_pit_views_and_metrics_resist_tz_leakage_unsorted_and_inf() -> None:
     vol_u = compute_realized_ann_vol(list(reversed(hist_sorted)), pd.Timestamp("2025-01-08"), 10)
     assert vol_s is not None and vol_u is not None
     assert abs(vol_s - vol_u) < 1e-12
+
+
+def test_c20_release_integrity_1to1_reconciliation_empty_dir_and_yaml_nan(tmp_path: Path) -> None:
+    """Canary C-20: release_integrity must enforce 1-to-1 config digest reconciliation,
+    reject empty/missing release roots, and reject YAML .nan/.inf combo policy weights."""
+    import importlib.util
+    import json
+
+    repo_root = Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location(
+        "release_integrity_c20", repo_root / "tools" / "release_integrity.py"
+    )
+    assert spec is not None and spec.loader is not None
+    ri = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ri)
+
+    with pytest.raises(FileNotFoundError):
+        ri.release_hash(tmp_path / "does_not_exist")
+
+    empty_rel = tmp_path / "empty_rel"
+    empty_rel.mkdir()
+    empty_hash = ri.release_hash(empty_rel)
+    (empty_rel / "release_manifest.json").write_text(
+        json.dumps({"release_id": "empty", "release_sha256": empty_hash}, allow_nan=False),
+        encoding="utf-8",
+    )
+    empty_res = ri.verify(empty_rel)
+    assert empty_res["status"] == "BLOCK"
+    assert "release_empty" in empty_res["issues"]
+
+    rel = tmp_path / "valid_rel"
+    cfg_dir = rel / "source" / "config"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "period_spec.yaml").write_text(
+        "schema_version: etf_period_spec/1.0\nperiods: {}\n", encoding="utf-8"
+    )
+    rhash = ri.release_hash(rel)
+    digests = ri.config_digests(rel)
+    assert "period_spec_sha256" in digests
+
+    (rel / "release_manifest.json").write_text(
+        json.dumps({"release_id": "r1", "release_sha256": rhash}, allow_nan=False),
+        encoding="utf-8",
+    )
+    omitted_res = ri.verify(rel)
+    assert omitted_res["status"] == "BLOCK"
+    assert "period_spec_sha256_missing" in omitted_res["issues"]
+
+    extra_manifest = {
+        "release_id": "r1",
+        "release_sha256": rhash,
+        **digests,
+        "forged_extra_sha256": "0" * 64,
+    }
+    (rel / "release_manifest.json").write_text(
+        json.dumps(extra_manifest, allow_nan=False), encoding="utf-8"
+    )
+    extra_res = ri.verify(rel)
+    assert extra_res["status"] == "BLOCK"
+    assert "forged_extra_sha256_unexpected" in extra_res["issues"]
+
+    exact_manifest = {"release_id": "r1", "release_sha256": rhash, **digests}
+    (rel / "release_manifest.json").write_text(
+        json.dumps(exact_manifest, allow_nan=False), encoding="utf-8"
+    )
+    assert ri.verify(rel)["status"] == "PASS"
+
+    (cfg_dir / "daily_paper_combo_z.yaml").write_text(
+        "schema_version: etf_daily_paper/1.0\n"
+        "portfolio_policy: portfolio_policy_combo_z.yaml\n"
+        "strategies:\n"
+        "  - strategy_id: s1\n"
+        "    version: v1\n"
+        "    allocation: .nan\n",
+        encoding="utf-8",
+    )
+    (cfg_dir / "portfolio_policy_combo_z.yaml").write_text(
+        "schema_version: portfolio_policy/1.0\n"
+        "strategy_weights:\n"
+        "  - strategy_id: s1\n"
+        "    version: v1\n"
+        "    weight: .nan\n",
+        encoding="utf-8",
+    )
+    issues = ri.check_combo_policy_consistency(rel)
+    assert "combo_z_policy_entries_invalid" in issues
+
+
+def test_c21_metrics_and_weights_zero_runtime_warning_and_finite_outputs() -> None:
+    """Canary C-21: core.metrics, review.metrics, and backtest weights must never emit
+    RuntimeWarning, raise OverflowError, or leak non-finite floats on extreme inputs."""
+    import math
+
+    from etf_strategy_admission.core.metrics import (
+        annualized_volatility,
+        max_drawdown,
+        sharpe_ratio,
+    )
+    from etf_strategy_admission.research.backtest.weights import (
+        _target_df_to_weights,
+        compute_realized_ann_vol,
+        weights_changed_significantly,
+    )
+    from etf_strategy_admission.review.metrics import metrics as review_metrics
+
+    assert annualized_volatility(pd.Series([0.01, float("inf"), -0.01])) >= 0.0
+    assert math.isfinite(sharpe_ratio(pd.Series([0.01, float("inf"), -0.01])))
+    assert max_drawdown(pd.Series([1.0, float("inf"), 1.0])) == 0.0
+
+    huge = review_metrics(pd.DataFrame({"trade_date": ["2026-08-01"], "net_return": [100.0]}))
+    assert all(math.isfinite(v) for v in huge.values())
+
+    inf_aux = review_metrics(
+        pd.DataFrame(
+            {
+                "trade_date": ["2026-08-01", "2026-08-02"],
+                "net_return": [0.01, -0.01],
+                "cash_weight": [0.5, float("inf")],
+                "gross_turnover": [0.1, float("inf")],
+                "fill_ratio": [1.0, float("inf")],
+                "commission_return": [0.0, float("inf")],
+                "exchange_fee_return": [0.0, 0.0],
+                "tax_return": [0.0, 0.0],
+                "slippage_return": [0.0, 0.0],
+                "impact_return": [0.0, 0.0],
+                "premium_discount_return": [0.0, 0.0],
+            }
+        )
+    )
+    assert all(math.isfinite(v) for v in inf_aux.values())
+
+    with pytest.raises(ValueError, match="periods_per_year"):
+        review_metrics(
+            pd.DataFrame({"trade_date": ["2026-08-01"], "net_return": [0.01]}),
+            periods_per_year=0,
+        )
+
+    assert (
+        compute_realized_ann_vol(
+            [
+                (pd.Timestamp("2026-08-01"), 1.0),
+                (pd.Timestamp("2026-08-02"), 0.0),
+                (pd.Timestamp("2026-08-03"), float("inf")),
+                (pd.Timestamp("2026-08-04"), 1.05),
+            ],
+            pd.Timestamp("2026-08-05"),
+            20,
+        )
+        is None
+    )
+    assert (
+        compute_realized_ann_vol(
+            [
+                (pd.Timestamp("2026-08-01"), 1.0),
+                (pd.Timestamp("2026-08-01"), 1.05),
+                (pd.Timestamp("2026-08-02"), 1.05),
+            ],
+            pd.Timestamp("2026-08-03"),
+            20,
+        )
+        is None
+    )
+
+    with pytest.raises(ValueError, match="non-finite"):
+        _target_df_to_weights(
+            pd.DataFrame(
+                [
+                    {
+                        "security_code": "510300.SH",
+                        "target_weight": float("inf"),
+                        "exposure_multiplier": 1.0,
+                    }
+                ]
+            )
+        )
+    with pytest.raises(ValueError, match="non-finite"):
+        weights_changed_significantly({"510300.SH": float("nan")}, {"510300.SH": 0.5})
+
+
+def test_c22_pit_views_execution_and_cli_mutually_exclusive_fail_closed(tmp_path: Path) -> None:
+    """Canary C-22: StrategyDataView, validate_instrument_master, execute_rebalance,
+    and CLI data-source flags must fail closed on invalid prices, bad dates, and conflicts."""
+    from etf_strategy_admission.cli import main as cli_main
+    from etf_strategy_admission.data.contracts import validate_instrument_master
+    from etf_strategy_admission.data.views import StrategyDataView
+    from etf_strategy_admission.execution.simulator import execute_rebalance
+    from etf_strategy_admission.models import ExecutionScenario
+
+    inst_tz = pd.DataFrame(
+        [
+            {
+                "security_code": "510300.SH",
+                "listing_date": "2020-01-01T00:00:00+08:00",
+                "effective_from": "2020-01-01T00:00:00+08:00",
+                "asset_type": "etf",
+                "sleeve": "equity",
+                "tracking_index_id": "hs300",
+                "clone_group_id": "hs300",
+            }
+        ]
+    )
+    px_bad = pd.DataFrame(
+        {
+            "trade_date": ["2026-08-01"],
+            "security_code": ["510300.SH"],
+            "open": [4.0],
+            "close": [0.0],
+            "amount": [1e7],
+        }
+    )
+    view_bad = StrategyDataView(
+        px_bad,
+        inst_tz,
+        pd.Timestamp("2026-08-01"),
+        pd.Timestamp("2026-08-01 16:00:00+08:00"),
+    )
+    assert len(view_bad.instrument_master()) == 1
+    with pytest.raises(ValueError, match="invalid close"):
+        view_bad.prices(price_mode="raw")
+
+    inst_bad_delist = inst_tz.copy()
+    inst_bad_delist["delisting_date"] = ["not-a-date"]
+    with pytest.raises(ValueError, match="invalid delisting_date"):
+        validate_instrument_master(inst_bad_delist)
+
+    scenario = ExecutionScenario(scenario_id="base", scenario_role="primary")
+    bars = pd.DataFrame(
+        [{"security_code": "510300.SH", "open": 4.0, "close": 4.1, "amount": 1e7}]
+    )
+    for bad_w in (float("nan"), float("inf"), -0.2):
+        with pytest.raises(ValueError, match="target_weight"):
+            execute_rebalance(
+                run_id="r1",
+                strategy_id="s1",
+                strategy_version="v1",
+                intent_id="i1",
+                trade_date=pd.Timestamp("2026-08-01"),
+                current_prices={"510300.SH": 4.0},
+                execution_bars=bars,
+                target_weights={"510300.SH": bad_w},
+                current_holdings={},
+                cash=100_000.0,
+                scenario=scenario,
+                nav=100_000.0,
+                instrument_master=inst_tz,
+            )
+
+    dummy_cfg = tmp_path / "dummy.yaml"
+    dummy_cfg.write_text("schema_version: etf_daily_paper/1.0\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="mutually exclusive"):
+        cli_main(
+            [
+                "daily-paper-run",
+                "--config",
+                str(dummy_cfg),
+                "--fixture",
+                "--parquet-root",
+                str(tmp_path),
+            ]
+        )
+    with pytest.raises(SystemExit, match="mutually exclusive"):
+        cli_main(
+            [
+                "evaluate",
+                "--config",
+                str(dummy_cfg),
+                "--fixture",
+                "--parquet-root",
+                str(tmp_path),
+            ]
+        )
+    with pytest.raises(SystemExit, match="mutually exclusive"):
+        cli_main(
+            [
+                "admit-check",
+                "--strategy",
+                "demo",
+                "--version",
+                "v1",
+                "--profile",
+                "default",
+                "--fixture",
+                "--parquet-root",
+                str(tmp_path),
+            ]
+        )

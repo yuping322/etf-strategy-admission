@@ -10,7 +10,13 @@ if [[ ! "$RELEASE_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || [[ "$RELEASE_I
   exit 2
 fi
 TARGET="$RELEASE_ROOT/$RELEASE_ID"
-LATEST_WHEEL_DIR="$(ls -1d "$REPO_ROOT"/var/evidence/strategy_wheels_release_* 2>/dev/null | sort -r | sed -n '1p' || true)"
+LATEST_WHEEL_DIR=""
+shopt -s nullglob
+_wheel_candidates=("$REPO_ROOT"/var/evidence/strategy_wheels_release_*)
+shopt -u nullglob
+if [ "${#_wheel_candidates[@]}" -gt 0 ]; then
+  LATEST_WHEEL_DIR="$(printf '%s\n' "${_wheel_candidates[@]}" | sort -r | sed -n '1p')"
+fi
 STRATEGY_WHEEL_SOURCE="${ETF_ADMISSION_STRATEGY_WHEEL_DIR:-${LATEST_WHEEL_DIR:-$REPO_ROOT/var/evidence/strategy_wheels_release_20260801}}"
 RUNTIME_BASE_VENV="${ETF_ADMISSION_RUNTIME_BASE_VENV:-}"
 
@@ -81,7 +87,19 @@ fi
   --lock "$BUILD_ROOT/source/dependency/strategy_wheels.lock.yaml" >/dev/null
 rm -rf "$BUILD_ROOT/venv"
 
-mv "$BUILD_ROOT" "$TARGET"
+if [ -e "$TARGET" ]; then
+  echo "release already exists: $TARGET" >&2
+  exit 2
+fi
+if mv -T "$BUILD_ROOT" "$TARGET" 2>/dev/null; then
+  :
+else
+  if [ -e "$TARGET" ]; then
+    echo "release already exists: $TARGET" >&2
+    exit 2
+  fi
+  mv "$BUILD_ROOT" "$TARGET"
+fi
 cleanup_target() {
   rm -rf "$TARGET"
 }
@@ -91,13 +109,24 @@ if [ -n "$RUNTIME_BASE_VENV" ]; then
 else
   uv venv "$TARGET/venv" >/dev/null
 fi
-uv pip install --python "$TARGET/venv/bin/python" "$TARGET/wheels/core"/etf_strategy_admission-*.whl >/dev/null
-uv pip install --python "$TARGET/venv/bin/python" --no-deps "$TARGET/wheels/core"/analysis_v2-*.whl >/dev/null
-uv pip install --python "$TARGET/venv/bin/python" --no-deps "$TARGET/wheels/strategies"/*.whl >/dev/null
+shopt -s nullglob
+core_wheels=("$TARGET/wheels/core"/etf_strategy_admission-*.whl)
+analysis_wheels=("$TARGET/wheels/core"/analysis_v2-*.whl)
+strategy_wheels=("$TARGET/wheels/strategies"/*.whl)
+shopt -u nullglob
+if [ "${#core_wheels[@]}" -ne 1 ] || [ "${#analysis_wheels[@]}" -ne 1 ] || [ "${#strategy_wheels[@]}" -eq 0 ]; then
+  echo "expected 1 core wheel, 1 analysis_v2 wheel, and >=1 strategy wheel in $TARGET/wheels" >&2
+  exit 2
+fi
+uv pip install --python "$TARGET/venv/bin/python" "${core_wheels[0]}" >/dev/null
+uv pip install --python "$TARGET/venv/bin/python" --no-deps "${analysis_wheels[0]}" >/dev/null
+uv pip install --python "$TARGET/venv/bin/python" --no-deps "${strategy_wheels[@]}" >/dev/null
 
 "$TARGET/venv/bin/python" - "$TARGET" "$RELEASE_ID" <<'PY'
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 target = Path(sys.argv[1]).resolve()
@@ -115,10 +144,19 @@ payload = {
     "venv": str(target / "venv"),
 }
 payload.update(release_integrity.config_digests(target))
-(target / "release_manifest.json").write_text(
-    json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n",
-    encoding="utf-8",
-)
+serialized = json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n"
+manifest_path = target / "release_manifest.json"
+fd, tmp_name = tempfile.mkstemp(dir=target, prefix=".release_manifest.json.", suffix=".tmp")
+tmp_path = Path(tmp_name)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(serialized)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp_path, manifest_path)
+except BaseException:
+    tmp_path.unlink(missing_ok=True)
+    raise
 PY
 "$TARGET/venv/bin/python" "$TARGET/source/tools/release_integrity.py" verify "$TARGET" >/dev/null
 trap - EXIT

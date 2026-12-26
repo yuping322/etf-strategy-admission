@@ -173,6 +173,10 @@ def handle_daily_paper_run(args: argparse.Namespace) -> int:
     daily_provider: ETFDataProvider
     daily_registry: StrategyRegistry
     configured_bundle_root = daily_config.data_bundle_root
+    if args.fixture and args.parquet_root is not None:
+        raise SystemExit("--fixture and --parquet-root are mutually exclusive")
+    if args.fixture and args.installed_registry:
+        raise SystemExit("--fixture and --installed-registry are mutually exclusive")
     if args.fixture:
         daily_provider = cli_attr("fixture_provider")()
         daily_registry = cli_attr("fixture_registry")(project_root)

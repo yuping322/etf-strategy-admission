@@ -73,7 +73,7 @@ def _normalize_instrument_dates(instruments: pd.DataFrame) -> pd.DataFrame:
     normalized = instruments.copy()
     for dcol in ("listing_date", "delisting_date", "effective_from", "effective_to"):
         if dcol in normalized.columns and normalized[dcol].notna().any():
-            normalized[dcol] = pd.to_datetime(normalized[dcol], errors="coerce")
+            normalized[dcol] = normalize_trade_date(normalized[dcol])
     return normalized
 
 
@@ -218,7 +218,7 @@ def build_point_in_time_frames(
             ex_dt = normalize_trade_date(opt_df["ex_date"])
             cur_opt = opt_df.loc[ex_dt.le(dt)]
         elif "effective_from" in opt_df.columns:
-            eff_dt = pd.to_datetime(opt_df["effective_from"], errors="coerce")
+            eff_dt = normalize_trade_date(opt_df["effective_from"])
             cur_opt = opt_df.loc[eff_dt.le(dt)]
         else:
             cur_opt = opt_df

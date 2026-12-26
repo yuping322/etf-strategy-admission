@@ -45,7 +45,7 @@ TRIAL_CENSUS="${ETF_ADMISSION_TRIAL_CENSUS:-}"
 BASELINE_RUN="${ETF_ADMISSION_BASELINE_RUN:-}"
 mkdir -p "$STATE_ROOT/logs" "$ALERT_DIR" "$TECHNICAL_ROOT"
 if [ -z "$PREVIOUS_BUNDLE" ] && [ -f "$BUNDLE_POINTER" ]; then
-  PREVIOUS_BUNDLE="$(sed -n '1p' "$BUNDLE_POINTER")"
+  PREVIOUS_BUNDLE="$(sed -n '1p' "$BUNDLE_POINTER" | tr -d '\r\n')"
 fi
 
 ALERT_SENT=0
@@ -80,7 +80,7 @@ alert() {
   local alert_file="$ALERT_DIR/$(date +%Y-%m-%dT%H%M%S)-personal-forward.json"
   if [ -x "$PYTHON" ]; then
     "$PYTHON" - "$reason" "$code" "$ts" "$STAGE" "$alert_file" <<'PY' || true
-import json, sys
+import json, os, pathlib, sys, tempfile
 payload = {
     "status": "AUTOMATED_FORWARD_BLOCKED",
     "reason": sys.argv[1],
@@ -88,9 +88,19 @@ payload = {
     "stage": sys.argv[4],
     "at": sys.argv[3],
 }
-with open(sys.argv[5], "w", encoding="utf-8") as fh:
-    json.dump(payload, fh, ensure_ascii=False)
-    fh.write("\n")
+target = pathlib.Path(sys.argv[5])
+fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+tmp_path = pathlib.Path(tmp_name)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, ensure_ascii=False, allow_nan=False)
+        fh.write("\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp_path, target)
+except BaseException:
+    tmp_path.unlink(missing_ok=True)
+    raise
 PY
   else
     printf '{"status":"AUTOMATED_FORWARD_BLOCKED","reason":"%s","exit_code":%s,"stage":"%s","at":"%s"}\n' \
@@ -161,8 +171,20 @@ if ! "$PYTHON" "$RELEASE_ROOT/source/tools/release_integrity.py" verify "$RELEAS
   alert "release_integrity_failed" 2
   exit 2
 fi
-export ETF_ADMISSION_RELEASE_ID="$(sed -n 's/.*"release_id": "\([^"]*\)".*/\1/p' "$RELEASE_ROOT/release_manifest.json")"
-export ETF_ADMISSION_RELEASE_SHA256="$(sed -n 's/.*"release_sha256": "\([^"]*\)".*/\1/p' "$RELEASE_ROOT/release_manifest.json")"
+_rel_meta="$("$PYTHON" - "$RELEASE_ROOT/release_manifest.json" <<'PY'
+import json, sys
+def _reject(tok):
+    raise ValueError(f"non-standard JSON constant: {tok}")
+raw = json.loads(open(sys.argv[1], encoding="utf-8").read(), parse_constant=_reject)
+rid = str(raw.get("release_id") or "").strip()
+rsha = str(raw.get("release_sha256") or "").strip()
+if not rid or not rsha:
+    raise SystemExit("release_manifest.json missing release_id or release_sha256")
+print(f"{rid}\t{rsha}")
+PY
+)"
+IFS=$'\t' read -r ETF_ADMISSION_RELEASE_ID ETF_ADMISSION_RELEASE_SHA256 <<< "$_rel_meta"
+export ETF_ADMISSION_RELEASE_ID ETF_ADMISSION_RELEASE_SHA256
 
 STAGE="data_source_verify"
 if ! "$CLI" data-source-verify --config "$SOURCE_CONFIG"; then
@@ -233,7 +255,7 @@ if [ ! -f "$BUNDLE_POINTER" ]; then
   alert "immutable_bundle_pointer_missing" 2
   exit 2
 fi
-ACTIVE_BUNDLE="$(sed -n '1p' "$BUNDLE_POINTER")"
+ACTIVE_BUNDLE="$(sed -n '1p' "$BUNDLE_POINTER" | tr -d '\r\n')"
 if [ -z "$ACTIVE_BUNDLE" ] || [ ! -d "$ACTIVE_BUNDLE" ]; then
   alert "immutable_bundle_missing" 2
   exit 2
@@ -276,7 +298,7 @@ if ! "$CLI" golden-forward-prepare \
   alert "automated_evidence_blocked" 1
   exit 1
 fi
-EVIDENCE_SET="$($PYTHON -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["evidence_set"])' "$PREP_OUTPUT")"
+EVIDENCE_SET="$($PYTHON -c 'import json,sys; _r=lambda k: (_ for _ in ()).throw(ValueError(k)); print(json.load(open(sys.argv[1], encoding="utf-8"), parse_constant=_r)["evidence_set"])' "$PREP_OUTPUT")"
 if [ ! -f "$EVIDENCE_SET" ]; then
   alert "technical_evidence_set_missing" 2
   exit 2
@@ -305,7 +327,7 @@ manifests = list(root.glob("job_id=*/manifest.json"))
 if manifests:
     latest = max(manifests, key=lambda p: p.stat().st_mtime)
     try:
-        print(json.load(open(latest, encoding="utf-8")).get("status", ""))
+        print(json.load(open(latest, encoding="utf-8"), parse_constant=lambda k: (_ for _ in ()).throw(ValueError(k))).get("status", ""))
     except Exception:
         print("CORRUPT_MANIFEST")
 ' "$STATE_ROOT/jobs" 2>/dev/null || printf '%s' "CORRUPT_MANIFEST")"
@@ -324,7 +346,7 @@ for item in cfg.get("strategies") or []:
 
 EVIDENCE_IDENTITY="$($PYTHON -c '
 import json, sys
-raw = json.load(open(sys.argv[1], encoding="utf-8"))
+raw = json.load(open(sys.argv[1], encoding="utf-8"), parse_constant=lambda k: (_ for _ in ()).throw(ValueError(k)))
 print(f"{raw.get(\"strategy_id\", \"\")}\t{raw.get(\"strategy_version\", \"\")}")
 ' "$EVIDENCE_SET" 2>/dev/null || true)"
 
@@ -415,7 +437,7 @@ if manifests:
     print(max(manifests, key=lambda p: p.stat().st_mtime))
 ' "$STATE_ROOT/jobs")"
   if [ -n "$LATEST_JOB_MANIFEST" ] && [ -f "$LATEST_JOB_MANIFEST" ]; then
-    JOB_STATUS="$($PYTHON -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("status", ""))' "$LATEST_JOB_MANIFEST" 2>/dev/null || true)"
+    JOB_STATUS="$($PYTHON -c 'import json,sys; _r=lambda k: (_ for _ in ()).throw(ValueError(k)); print(json.load(open(sys.argv[1], encoding="utf-8"), parse_constant=_r).get("status", ""))' "$LATEST_JOB_MANIFEST" 2>/dev/null || true)"
     if [ "$JOB_STATUS" != "NO_NEW_SESSION" ] || [ "${ETF_ADMISSION_NOTIFY_HOLIDAY:-0}" = "1" ]; then
       warn_args=()
       [ -n "$CAL_WARNING" ] && warn_args+=(--calendar-warning "$CAL_WARNING")

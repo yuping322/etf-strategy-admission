@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
-import uuid
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -23,7 +21,7 @@ import pandas as pd
 from ...accounting import assert_accounting_invariants
 from ...artifacts import sha256_json, write_json
 from ...core.hashing import sha256_file as _file_sha256
-from ...core.io import load_strict_json
+from ...core.io import atomic_write_parquet, load_strict_json
 from ...core.parsing import normalize_trade_date
 from .legacy_replay import _hash_frame
 
@@ -74,14 +72,7 @@ def session_path(root: Path, strategy_id: str, trade_date: str) -> Path:
 
 
 def _atomic_frame(frame: pd.DataFrame, path: Path) -> None:
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.writing")
-    try:
-        frame.to_parquet(temporary, index=False)
-        os.replace(temporary, path)
-    except Exception:
-        if temporary.exists():
-            temporary.unlink(missing_ok=True)
-        raise
+    atomic_write_parquet(path, frame, index=False)
 
 
 def _read_json(path: Path) -> dict[str, Any]:

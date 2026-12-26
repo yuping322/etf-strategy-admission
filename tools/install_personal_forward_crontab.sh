@@ -12,6 +12,12 @@ if [[ ! "$RELEASE_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || [[ "$RELEASE_I
 fi
 ADMISSION_HOME="${ETF_ADMISSION_HOME:-$HOME/.etf-strategy-admission}"
 RELEASE_ROOT="${ETF_ADMISSION_RELEASE_ROOT:-${ADMISSION_HOME}/releases}"
+case "$ADMISSION_HOME$RELEASE_ROOT" in
+  *[[:space:]]*)
+    echo "ADMISSION_HOME and RELEASE_ROOT must not contain whitespace for crontab installation" >&2
+    exit 2
+    ;;
+esac
 WRAPPER="${RELEASE_ROOT}/${RELEASE_ID}/source/tools/run_personal_forward_cron.sh"
 if [ ! -x "$WRAPPER" ]; then
   echo "personal release cron wrapper is missing or not executable: $WRAPPER" >&2

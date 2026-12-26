@@ -77,7 +77,7 @@ class StrategyDataView:
                 if ex_dates.gt(as_of).any():
                     raise ValueError(f"strategy data dataset contains future ex_date rows: {name}")
             if "effective_from" in current.columns and not current.empty:
-                effective_from = pd.to_datetime(current["effective_from"], errors="coerce")
+                effective_from = normalize_trade_date(current["effective_from"])
                 if effective_from.isna().any():
                     raise ValueError(
                         f"strategy data dataset contains invalid/NaT effective_from rows: {name}"
@@ -94,6 +94,14 @@ class StrategyDataView:
         mode = (price_mode or self.price_mode or "hfq").strip().lower()
         if mode not in {"hfq", "raw"}:
             raise ValueError(f"unsupported price_mode: {mode}")
+        if not frame.empty:
+            for col in ("open", "high", "low", "close"):
+                if col in frame.columns:
+                    vals = pd.to_numeric(frame[col], errors="coerce").to_numpy(
+                        dtype=float, na_value=float("nan")
+                    )
+                    if not (np.isfinite(vals).all() and (vals > 0).all()):
+                        raise ValueError(f"etf_market_daily contains invalid {col}")
         if mode == "hfq" and "adj_factor" in frame.columns:
             factor = pd.to_numeric(frame["adj_factor"], errors="coerce")
             factor_arr = factor.to_numpy(dtype=float, na_value=float("nan"))
@@ -148,9 +156,15 @@ class StrategyDataView:
 
     @staticmethod
     def _as_dt(series: pd.Series) -> pd.Series:
-        if pd.api.types.is_datetime64_any_dtype(series):
-            return series
-        return pd.to_datetime(series, errors="coerce")
+        return normalize_trade_date(series)
+
+    @classmethod
+    def _parse_optional_dt(cls, series: pd.Series, field_name: str) -> pd.Series:
+        non_empty = series.notna() & series.astype(str).str.strip().ne("")
+        parsed = cls._as_dt(series)
+        if (non_empty & parsed.isna()).any():
+            raise ValueError(f"dataset contains invalid/NaT {field_name}")
+        return parsed
 
     def instrument_master(self) -> pd.DataFrame:
         cached = getattr(self, "_cached_instrument_master", None)
@@ -163,13 +177,13 @@ class StrategyDataView:
                 raise ValueError("etf_instrument_master contains invalid/NaT effective_from")
             frame = frame.loc[effective_from.le(self.as_of)]
         if "effective_to" in frame and frame["effective_to"].notna().any():
-            effective_to = self._as_dt(frame["effective_to"])
+            effective_to = self._parse_optional_dt(frame["effective_to"], "effective_to")
             frame = frame.loc[effective_to.isna() | effective_to.gt(self.as_of)]
         if "listing_date" in frame:
             listing = self._as_dt(frame["listing_date"])
             frame = frame.loc[listing.le(self.as_of)]
         if "delisting_date" in frame and frame["delisting_date"].notna().any():
-            delisting = self._as_dt(frame["delisting_date"])
+            delisting = self._parse_optional_dt(frame["delisting_date"], "delisting_date")
             frame = frame.loc[delisting.isna() | delisting.gt(self.as_of)]
         membership = (
             self.dataset("universe_membership")
@@ -182,7 +196,7 @@ class StrategyDataView:
             if start.isna().any():
                 raise ValueError("universe_membership contains invalid/NaT effective_from")
             if "effective_to" in membership and membership["effective_to"].notna().any():
-                end = self._as_dt(membership["effective_to"])
+                end = self._parse_optional_dt(membership["effective_to"], "effective_to")
                 mask = start.le(self.as_of) & (end.isna() | end.gt(self.as_of))
             else:
                 mask = start.le(self.as_of)

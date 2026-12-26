@@ -353,7 +353,7 @@ def _intent_risk_rows(
         if runtime.max_monthly_turnover is not None and not previous.empty:
             if "as_of_date" in previous.columns:
                 history = previous.copy()
-                history["as_of_date"] = pd.to_datetime(history["as_of_date"], errors="coerce")
+                history["as_of_date"] = normalize_trade_date(history["as_of_date"])
                 dates = sorted(history["as_of_date"].dropna().unique())[-21:]
                 history = history.loc[history["as_of_date"].isin(dates)]
                 old = history.groupby("security_code", dropna=False)["target_weight"].mean()

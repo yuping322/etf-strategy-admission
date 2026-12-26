@@ -54,7 +54,11 @@ class ParquetETFProvider:
 
     def calendar(self, start: str, end: str) -> pd.DataFrame:
         frame = self.prices(start, end)
-        return pd.DataFrame({"trade_date": sorted(frame["trade_date"].unique())})
+        if frame.empty:
+            return pd.DataFrame(columns=["trade_date"])
+        return pd.DataFrame(
+            {"trade_date": sorted(normalize_trade_date(frame["trade_date"]).unique())}
+        )
 
     def dataset(self, logical_name: str, start: str, end: str) -> pd.DataFrame | None:
         """Load an explicitly catalogued non-core table from the bundle."""

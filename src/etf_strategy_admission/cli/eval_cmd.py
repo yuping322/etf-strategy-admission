@@ -202,6 +202,11 @@ def handle_activation_plan(args: argparse.Namespace) -> int:
 
 
 def handle_evaluate(args: argparse.Namespace) -> int:
+    selected_sources = sum(
+        [bool(args.fixture), args.parquet_root is not None, bool(args.analysis_v2)]
+    )
+    if selected_sources > 1:
+        raise SystemExit("--fixture, --parquet-root, and --analysis-v2 are mutually exclusive")
     project_root = args.project_root or Path.cwd()
     config = cli_attr("load_config")(args.config)
     if args.run_id:

@@ -9,6 +9,8 @@ from typing import Any
 import pandas as pd
 import yaml
 
+from ..core.parsing import normalize_trade_date
+
 SCHEMA_VERSION = "universe_membership/1.0"
 
 
@@ -94,8 +96,12 @@ def validate_membership(frame: pd.DataFrame) -> None:
         raise ValueError("universe membership has duplicate effective rows")
     if not frame["member_role"].isin({"tradable", "signal_only", "defensive"}).all():
         raise ValueError("invalid universe membership role")
-    start = pd.to_datetime(frame["effective_from"], errors="coerce")
-    end = pd.to_datetime(frame.get("effective_to"), errors="coerce")
+    start = normalize_trade_date(frame["effective_from"])
+    end = (
+        normalize_trade_date(frame["effective_to"])
+        if "effective_to" in frame.columns
+        else pd.Series(pd.NaT, index=frame.index)
+    )
     if start.isna().any() or (end.notna() & end.le(start)).any():
         raise ValueError("invalid universe membership effective interval")
 

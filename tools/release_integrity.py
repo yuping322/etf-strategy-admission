@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -112,6 +113,8 @@ def _config_dir(root: Path) -> Path:
 
 
 def release_hash(root: Path) -> str:
+    if not root.is_dir():
+        raise FileNotFoundError(f"release root directory does not exist: {root}")
     digest = hashlib.sha256()
     files = sorted(
         path
@@ -209,6 +212,7 @@ def check_combo_policy_consistency(root: Path) -> list[str]:
                 or not isinstance(ver, str)
                 or isinstance(alloc, bool)
                 or not isinstance(alloc, (int, float))
+                or not math.isfinite(float(alloc))
             ):
                 invalid = True
                 break
@@ -230,6 +234,7 @@ def check_combo_policy_consistency(root: Path) -> list[str]:
                     or not isinstance(ver, str)
                     or isinstance(weight, bool)
                     or not isinstance(weight, (int, float))
+                    or not math.isfinite(float(weight))
                 ):
                     invalid = True
                     break
@@ -264,6 +269,8 @@ def verify(root: Path) -> dict[str, object]:
     actual = release_hash(root)
     expected = str(raw.get("release_sha256", ""))
     issues: list[str] = [] if actual == expected else ["release_sha256_mismatch"]
+    if actual == hashlib.sha256(b"").hexdigest():
+        issues.append("release_empty")
     cfg_dir = _config_dir(root)
     result: dict[str, object] = {
         "status": "PASS" if not issues else "BLOCK",
@@ -273,6 +280,7 @@ def verify(root: Path) -> dict[str, object]:
         "config_dir": cfg_dir.relative_to(root).as_posix() if cfg_dir.is_dir() else "config",
         "issues": issues,
     }
+    expected_digest_keys: set[str] = set()
     for filename, expected_schema, key_prefix in _iter_config_schema_specs(cfg_dir):
         digest = _config_file_digest(cfg_dir, filename, expected_schema)
         digest_key = f"{key_prefix}_sha256"
@@ -280,6 +288,9 @@ def verify(root: Path) -> dict[str, object]:
             issues.append(f"{key_prefix}_invalid_schema")
         elif digest is not None:
             result[digest_key] = digest
+            expected_digest_keys.add(digest_key)
+            if digest_key not in raw:
+                issues.append(f"{key_prefix}_sha256_missing")
         if digest_key in raw:
             expected_digest = raw.get(digest_key)
             if (
@@ -288,6 +299,15 @@ def verify(root: Path) -> dict[str, object]:
                 or digest != expected_digest
             ):
                 issues.append(f"{key_prefix}_sha256_mismatch")
+    for raw_key in sorted(raw):
+        if (
+            isinstance(raw_key, str)
+            and raw_key.endswith("_sha256")
+            and raw_key != "release_sha256"
+            and raw_key not in expected_digest_keys
+            and f"{raw_key}_mismatch" not in issues
+        ):
+            issues.append(f"{raw_key}_unexpected")
     issues.extend(check_combo_policy_consistency(root))
     result["status"] = "PASS" if not issues else "BLOCK"
     return result

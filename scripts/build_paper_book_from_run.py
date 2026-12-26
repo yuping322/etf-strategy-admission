@@ -16,7 +16,7 @@ from typing import Any
 import pandas as pd
 
 from etf_strategy_admission.artifacts import sha256_json
-from etf_strategy_admission.core.io import load_strict_json
+from etf_strategy_admission.core.io import atomic_write_json, load_strict_json
 from etf_strategy_admission.paper_book import (
     PaperBookConfig,
     init_paper_book,
@@ -182,9 +182,7 @@ def build_paper_book(
         last_daily_frame = cur_daily
 
     result = replay_paper_book(output_root)
-    (output_root / "replay_result.json").write_text(
-        json.dumps(result, indent=2, sort_keys=True, allow_nan=False), encoding="utf-8"
-    )
+    atomic_write_json(output_root / "replay_result.json", result, indent=2, sort_keys=True)
     if result.get("status") != "PASS":
         raise RuntimeError(f"paper replay failed: {result}")
 

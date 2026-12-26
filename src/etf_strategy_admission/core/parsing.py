@@ -205,6 +205,17 @@ def normalize_trade_date(values: Any) -> pd.Series | pd.DatetimeIndex | pd.Times
     return ts.normalize()
 
 
+def require_trade_date(value: Any, field_name: str = "") -> pd.Timestamp:
+    """Parse ``value`` to tz-naive Shanghai midnight, raising ValueError on invalid input."""
+    label = field_name or "trade_date"
+    if value is None or isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"invalid {label}: {value!r}")
+    ts = normalize_trade_date(value)
+    if pd.isna(ts):
+        raise ValueError(f"invalid {label}: {value!r}")
+    return ts
+
+
 __all__ = [
     "coerce_finite_float",
     "coerce_finite_int",
@@ -212,5 +223,6 @@ __all__ = [
     "parse_strict_bool",
     "parse_strict_bool_series",
     "require_finite_float",
+    "require_trade_date",
     "resolve_data_engine",
 ]

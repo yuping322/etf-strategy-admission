@@ -7,6 +7,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from ..core.parsing import normalize_trade_date
 from ..models import DecisionContext
 from ..runtime_spec import RuntimeSpec
 from .models import INTENT_COLUMNS, IntentValidationResult, empty_intent_frame
@@ -93,7 +94,7 @@ def validate_intents(
         "decision_at must be before effective_from",
     )
 
-    as_of_timestamp = pd.Timestamp(context.as_of_date).normalize()
+    as_of_timestamp = normalize_trade_date(context.as_of_date)
     if "effective_from" in instruments:
         effective_from = _shanghai_date(instruments["effective_from"])
         instruments = instruments.loc[effective_from.isna() | effective_from.le(as_of_timestamp)]

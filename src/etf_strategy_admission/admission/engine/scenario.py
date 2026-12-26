@@ -248,7 +248,7 @@ def _run_strategy_scenario(
             as_of=as_of,
             effective=effective,
             snapshot_id=snapshot_id,
-            known_cutoff=known_cutoffs[pd.Timestamp(as_of).normalize()],
+            known_cutoff=known_cutoffs[normalize_trade_date(as_of)],
         )
         scheduled = _should_rebalance(
             runtime,
@@ -430,7 +430,7 @@ def _run_strategy_scenario(
         if "corporate_actions" in data_frames:
             ca_frame = data_frames.get("corporate_actions")
             account.apply_corporate_actions(eff_key, ca_frame)
-            day_ca = ca_by_ex_date.get(eff_key.normalize())
+            day_ca = ca_by_ex_date.get(normalize_trade_date(eff_key))
             if day_ca is not None and not day_ca.empty:
                 ca_priority = {"cash_dividend": 0, "split": 1, "reverse_split": 1}
                 ca_rows = sorted(
@@ -682,7 +682,7 @@ def _historical_known_cutoffs(
     *,
     timing_version: str,
 ) -> dict[pd.Timestamp, pd.Timestamp]:
-    sessions = pd.DatetimeIndex(calendar).normalize()
+    sessions = normalize_trade_date(pd.DatetimeIndex(calendar))
     if timing_version == HISTORICAL_T_CLOSE_TIMING_VERSION:
         return {
             pd.Timestamp(session): _shanghai_timestamp(session).replace(

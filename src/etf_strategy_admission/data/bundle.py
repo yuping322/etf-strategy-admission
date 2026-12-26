@@ -18,7 +18,7 @@ import pandas as pd
 import yaml
 
 from ..core.io import read_table
-from ..core.parsing import normalize_trade_date
+from ..core.parsing import normalize_trade_date, require_trade_date
 from ..primitives import atomic_write_text, canonical_frame_sha256, ensure_relative_path
 from .contracts import (
     validate_corporate_actions,
@@ -295,7 +295,7 @@ def _verify_dataset_readiness(
 
     issues: list[str] = []
     try:
-        target = pd.Timestamp(str(readiness["target_session"])).normalize()
+        target = require_trade_date(str(readiness["target_session"]), "target_session")
     except (KeyError, TypeError, ValueError):
         return ["dataset_readiness_target_session_invalid"]
     try:

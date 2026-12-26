@@ -7,6 +7,7 @@ from collections.abc import Mapping
 
 import pandas as pd
 
+from ..core.parsing import normalize_trade_date
 from ..models import ExecutionScenario, OrderIntent
 from .contracts import ExecutionResult
 
@@ -398,11 +399,13 @@ def _execute_one(
     instrument = instrument_master.loc[
         instrument_master["security_code"].astype(str).eq(code)
     ].iloc[0]
-    listing_date = pd.Timestamp(instrument.get("listing_date"))
-    if trade_date.normalize() < listing_date.normalize():
+    trade_day = normalize_trade_date(trade_date)
+    listing_date = normalize_trade_date(instrument.get("listing_date"))
+    if pd.notna(listing_date) and trade_day < listing_date:
         return _finish(base, "NOT_LISTED", cash)
     delisting = instrument.get("delisting_date")
-    if pd.notna(delisting) and trade_date.normalize() >= pd.Timestamp(delisting).normalize():
+    delisting_date = normalize_trade_date(delisting) if pd.notna(delisting) else pd.NaT
+    if pd.notna(delisting_date) and trade_day >= delisting_date:
         return _finish(base, "DELISTED", cash)
     if code not in bars.index:
         return _finish(base, "PRICE_MISSING", cash)

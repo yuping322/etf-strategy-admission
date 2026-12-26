@@ -133,7 +133,7 @@ def derive_corporate_actions_from_adj_factor(
             ratio = curr_f / prev_f
             if abs(ratio - 1.0) <= tol:
                 continue
-            ex_date = pd.Timestamp(dates[idx]).normalize()
+            ex_date = normalize_trade_date(dates[idx])
             if ratio <= 0.67:
                 rows.append(
                     {
@@ -298,7 +298,7 @@ def compute_multiplicative_adj_factor(
                     continue
                 ca_by_code.setdefault(norm_code, []).append(
                     (
-                        pd.Timestamp(ex_dt).normalize(),
+                        normalize_trade_date(ex_dt),
                         str(getattr(r, "action_type", "")).strip().lower(),
                         float(getattr(r, "cash_per_share", 0.0) or 0.0),
                         float(getattr(r, "split_ratio", 1.0) or 1.0),
@@ -459,7 +459,7 @@ def align_corporate_actions_ex_dates(
             prev_f = factors[idx - 1]
             curr_f = factors[idx]
             if math.isfinite(prev_f) and math.isfinite(curr_f) and prev_f > 0 and curr_f > 0:
-                ratios.append((pd.Timestamp(dates[idx]).normalize(), curr_f / prev_f))
+                ratios.append((normalize_trade_date(dates[idx]), curr_f / prev_f))
         code_jumps[str(code).strip().upper()] = ratios
 
     aligned = corporate_actions_frame.copy()
@@ -474,7 +474,7 @@ def align_corporate_actions_ex_dates(
 
     new_dates: list[pd.Timestamp] = []
     for row in aligned.itertuples(index=False):
-        ex_dt = pd.Timestamp(getattr(row, "ex_date")).normalize()
+        ex_dt = normalize_trade_date(getattr(row, "ex_date"))
         code = str(getattr(row, "security_code")).strip().upper()
         action_type = str(getattr(row, "action_type"))
         split_ratio = float(getattr(row, "split_ratio", 1.0) or 1.0)

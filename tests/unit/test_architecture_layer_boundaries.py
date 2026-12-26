@@ -427,6 +427,36 @@ def test_no_raw_to_datetime_normalize_in_src() -> None:
     )
 
 
+def test_no_raw_timestamp_or_dti_normalize_in_src() -> None:
+    """AST guard: forbid raw Timestamp/DatetimeIndex .normalize() in src/."""
+    repo_root = Path(__file__).resolve().parents[2]
+    allowed = {
+        "src/etf_strategy_admission/core/parsing.py",
+    }
+    violations: list[str] = []
+    for py_file in sorted(p for p in PACKAGE_ROOT.rglob("*.py") if "__pycache__" not in p.parts):
+        rel = py_file.relative_to(repo_root).as_posix()
+        if rel in allowed:
+            continue
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "normalize"
+                and isinstance(node.func.value, ast.Call)
+            ):
+                inner = ast.unparse(node.func.value.func)
+                if inner in ("pd.Timestamp", "Timestamp", "pd.DatetimeIndex", "DatetimeIndex"):
+                    violations.append(
+                        f"{rel}:{node.lineno}: use core.parsing.normalize_trade_date"
+                    )
+    assert not violations, (
+        "Raw pd.Timestamp(...).normalize() or pd.DatetimeIndex(...).normalize() in src/:\n"
+        + "\n".join(violations)
+    )
+
+
 def test_no_implicit_encoding_in_text_io() -> None:
     """Require explicit encoding= on Path.read_text/write_text across src/, tools/, scripts/."""
     repo_root = Path(__file__).resolve().parents[2]

@@ -19,6 +19,8 @@ import exchange_calendars as xcals
 import pandas as pd
 import yaml
 
+from ..core.parsing import require_trade_date
+
 OVERRIDE_SCHEMA_VERSION = "xshg_calendar_overrides/1.0"
 DEFAULT_OVERRIDES_PATH = (
     Path(__file__).resolve().parents[3] / "config" / "xshg_calendar_overrides.yaml"
@@ -65,15 +67,17 @@ def _load_overrides_cached(resolved_path: str) -> CalendarOverrides:
         raise ValueError(f"unsupported calendar overrides schema in {path}")
     if str(raw.get("exchange", "")) != "XSHG":
         raise ValueError(f"calendar overrides exchange must be XSHG in {path}")
-    coverage_start = pd.Timestamp(str(raw["coverage_start"])).normalize()
-    coverage_end = pd.Timestamp(str(raw["coverage_end"])).normalize()
+    coverage_start = require_trade_date(str(raw["coverage_start"]), "coverage_start")
+    coverage_end = require_trade_date(str(raw["coverage_end"]), "coverage_end")
     if coverage_start > coverage_end:
         raise ValueError("calendar overrides coverage_start must be <= coverage_end")
     extra_holidays = frozenset(
-        pd.Timestamp(str(item)).normalize() for item in (raw.get("extra_holidays") or [])
+        require_trade_date(str(item), "extra_holidays")
+        for item in (raw.get("extra_holidays") or [])
     )
     extra_sessions = frozenset(
-        pd.Timestamp(str(item)).normalize() for item in (raw.get("extra_sessions") or [])
+        require_trade_date(str(item), "extra_sessions")
+        for item in (raw.get("extra_sessions") or [])
     )
     overlap = extra_holidays & extra_sessions
     if overlap:
@@ -124,12 +128,7 @@ def calendar_coverage_bounds(
 
 
 def _normalize_ts(value: str | pd.Timestamp) -> pd.Timestamp:
-    ts = pd.Timestamp(value)
-    if pd.isna(ts):
-        raise ValueError(f"invalid calendar timestamp: {value!r}")
-    if ts.tzinfo is not None:
-        ts = ts.tz_convert("Asia/Shanghai").tz_localize(None)
-    return ts.normalize()
+    return require_trade_date(value, "calendar timestamp")
 
 
 def sessions(

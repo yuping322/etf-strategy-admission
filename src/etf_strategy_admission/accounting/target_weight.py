@@ -96,7 +96,7 @@ class TargetWeightAccount:
         """Apply ex-date cash dividends BEFORE splits on the same session (F-08)."""
         if corporate_actions is None or corporate_actions.empty:
             return 0.0
-        target = pd.Timestamp(trade_date).normalize()
+        target = normalize_trade_date(trade_date)
         ex_dates = normalize_trade_date(corporate_actions["ex_date"])
         day_actions = corporate_actions.loc[ex_dates.eq(target)].reset_index(drop=True)
         if day_actions.empty:
@@ -154,7 +154,7 @@ class TargetWeightAccount:
             or not self.holdings
         ):
             return 0.0
-        target = pd.Timestamp(trade_date).normalize()
+        target = normalize_trade_date(trade_date)
         delist_dates = normalize_trade_date(instrument_master["delisting_date"])
         delisted_mask = delist_dates.notna() & delist_dates.le(target)
         if not delisted_mask.any():

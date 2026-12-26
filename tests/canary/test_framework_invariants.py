@@ -708,3 +708,39 @@ def test_c17_utc_tz_aware_dates_normalize_to_shanghai_in_core_parsing() -> None:
     norm = normalize_trade_date(s_utc)
     assert norm.dt.tz is None
     assert [ts.strftime("%Y-%m-%d") for ts in norm] == ["2024-06-15", "2024-06-17"]
+
+
+@pytest.mark.canary
+def test_c18_tz_aware_scalar_trade_dates_do_not_crash_comparisons() -> None:
+    """C-18: tz-aware scalar trade dates normalize to Shanghai midnight across L0/accounting."""
+    from etf_strategy_admission.accounting.target_weight import TargetWeightAccount
+    from etf_strategy_admission.core.parsing import require_trade_date
+    from etf_strategy_admission.core.rebalance_calendar import should_rebalance_on_date
+
+    # 2025-01-02 18:00:00+00:00 == 2025-01-03 02:00:00 Asia/Shanghai
+    tz_scalar = pd.Timestamp("2025-01-02T18:00:00Z")
+    assert require_trade_date(tz_scalar) == pd.Timestamp("2025-01-03")
+    with pytest.raises(ValueError, match="invalid trade_date"):
+        require_trade_date("not-a-date")
+
+    cal = pd.DatetimeIndex(["2025-01-02", "2025-01-03", "2025-01-06"])
+    assert should_rebalance_on_date(
+        {"type": "daily", "hold_days": 1},
+        tz_scalar,
+        pd.Timestamp("2025-01-02"),
+        calendar=cal,
+    )
+
+    acct = TargetWeightAccount(cash=100_000.0)
+    acct.holdings["510300"] = 1000.0
+    ca = pd.DataFrame(
+        {
+            "ex_date": ["2025-01-03"],
+            "security_code": ["510300"],
+            "action_type": ["cash_dividend"],
+            "cash_per_share": [0.10],
+            "split_ratio": [1.0],
+        }
+    )
+    div = acct.apply_corporate_actions(tz_scalar, ca)
+    assert abs(div - 100.0) < 1e-9

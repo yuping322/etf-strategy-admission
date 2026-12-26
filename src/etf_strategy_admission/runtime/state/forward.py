@@ -136,7 +136,7 @@ def _normalize_corporate_actions(
         if not corporate_actions.empty:
             frame = corporate_actions
             if "ex_date" in frame.columns:
-                target_dt = pd.Timestamp(settlement_date).normalize()
+                target_dt = normalize_trade_date(settlement_date)
                 ex_dates = normalize_trade_date(frame["ex_date"])
                 frame = frame.loc[ex_dates.eq(target_dt)]
             for row in frame.itertuples(index=False):

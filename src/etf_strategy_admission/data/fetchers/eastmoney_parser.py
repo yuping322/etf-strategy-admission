@@ -6,6 +6,7 @@ import re
 
 import pandas as pd
 
+from ...core.parsing import normalize_trade_date
 from ..corporate_actions import CORPORATE_ACTION_COLUMNS
 
 DEFAULT_EASTMONEY_CORP_ACTIONS_ENDPOINT = "https://fundf10.eastmoney.com/fhsp_{code}.html"
@@ -125,7 +126,7 @@ def parse_eastmoney_corporate_actions_html(
                     continue
                 rows.append(
                     {
-                        "ex_date": pd.Timestamp(ex_dt).normalize(),
+                        "ex_date": normalize_trade_date(ex_dt),
                         "security_code": security_code,
                         "action_type": "cash_dividend",
                         "cash_per_share": round(cash_val, 6),
@@ -166,7 +167,7 @@ def parse_eastmoney_corporate_actions_html(
                     continue
                 rows.append(
                     {
-                        "ex_date": pd.Timestamp(ex_dt).normalize(),
+                        "ex_date": normalize_trade_date(ex_dt),
                         "security_code": security_code,
                         "action_type": "split" if ratio_val > 1.0 else "reverse_split",
                         "cash_per_share": 0.0,

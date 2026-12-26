@@ -23,6 +23,7 @@ import yaml
 from ...artifacts import sha256_json, write_json
 from ...config import StrategyAllocation
 from ...core.io import load_strict_json
+from ...core.parsing import normalize_trade_date
 from ...core.rebalance_calendar import should_rebalance_on_date
 from ...data.bundle import verify_bundle_manifest
 from ...data.catalog import DataCatalog, DatasetSpec
@@ -703,7 +704,7 @@ def _run_daily_paper_locked(
             if (
                 len(first_forward)
                 and not has_forward_plan
-                and as_of.normalize() != pd.Timestamp(first_forward[0]).normalize()
+                and normalize_trade_date(as_of) != normalize_trade_date(first_forward[0])
             ):
                 # A late data publication or a missed cron invocation must not
                 # silently move the official start date.  Materialize an
@@ -954,9 +955,9 @@ def _run_one(
     }
     prior_sessions = calendar[calendar < as_of]
     t_minus_1_floor = (
-        pd.Timestamp(prior_sessions[-1]).normalize()
+        normalize_trade_date(prior_sessions[-1])
         if len(prior_sessions)
-        else (as_of - pd.offsets.BDay(1)).normalize()
+        else normalize_trade_date(as_of - pd.offsets.BDay(1))
     )
     for dataset in required:
         frame = frames.get(dataset)

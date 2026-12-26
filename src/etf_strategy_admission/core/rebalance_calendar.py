@@ -8,6 +8,8 @@ from typing import Any
 
 import pandas as pd
 
+from .parsing import normalize_trade_date, require_trade_date
+
 
 def should_rebalance_on_date(
     rebalance_config: Mapping[str, Any] | None,
@@ -28,8 +30,8 @@ def should_rebalance_on_date(
       otherwise rebalances on the first observation or when ISO ``(year, week)`` changes.
     - ``monthly``: rebalances on the first observation or when ``(year, month)`` changes.
     """
-    as_of_ts = pd.Timestamp(as_of)
-    previous_ts = pd.Timestamp(previous) if previous is not None else None
+    as_of_ts = require_trade_date(as_of, "as_of")
+    previous_ts = require_trade_date(previous, "previous") if previous is not None else None
     rebalance = rebalance_config if isinstance(rebalance_config, Mapping) else {}
     cadence = str(rebalance.get("type", "daily"))
 
@@ -38,11 +40,11 @@ def should_rebalance_on_date(
         if hold_days < 1:
             raise ValueError("rebalance hold_days must be >= 1")
         if calendar is not None and len(calendar) > 0:
-            normalized_cal = pd.DatetimeIndex(calendar).normalize()
+            normalized_cal = normalize_trade_date(pd.DatetimeIndex(calendar))
             elapsed_sessions = int(
                 (
-                    (normalized_cal > previous_ts.normalize())
-                    & (normalized_cal <= as_of_ts.normalize())
+                    (normalized_cal > previous_ts)
+                    & (normalized_cal <= as_of_ts)
                 ).sum()
             )
             if elapsed_sessions < hold_days:

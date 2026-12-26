@@ -492,7 +492,7 @@ class PortfolioAllocator:
                     ]
                     if delist_cols:
                         as_of_ts = (
-                            pd.Timestamp(as_of_date).normalize() if as_of_date is not None else None
+                            normalize_trade_date(as_of_date) if as_of_date is not None else None
                         )
                         is_active = pd.Series(True, index=def_rows.index, dtype=bool)
                         for dcol in delist_cols:

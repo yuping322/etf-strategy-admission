@@ -138,7 +138,7 @@ def _run_strategy_scenario(
     rejection_path: Path | None = None,
 ) -> _ScenarioResult:
     prices = prices.copy()
-    prices["trade_date"] = pd.to_datetime(prices["trade_date"])
+    prices["trade_date"] = normalize_trade_date(prices["trade_date"])
     prices = prices.sort_values("trade_date", kind="mergesort").reset_index(drop=True)
     prices_dates_ns = prices["trade_date"].to_numpy(dtype="datetime64[ns]")
     prices_known_ns = (
@@ -160,7 +160,7 @@ def _run_strategy_scenario(
     for _name, _frame in data_frames.items():
         _cur = _frame.copy()
         if "trade_date" in _cur.columns:
-            _cur["trade_date"] = pd.to_datetime(_cur["trade_date"])
+            _cur["trade_date"] = normalize_trade_date(_cur["trade_date"])
             _cur = _cur.sort_values("trade_date", kind="mergesort").reset_index(drop=True)
             _known_ns = (
                 _parse_known_at_utc(_cur["known_at"])
@@ -177,7 +177,7 @@ def _run_strategy_scenario(
                 known_at_ns=_known_ns,
             )
         elif "ex_date" in _cur.columns:
-            _ex_dt = pd.to_datetime(_cur["ex_date"], errors="coerce")
+            _ex_dt = normalize_trade_date(_cur["ex_date"])
             _known_utc = (
                 _parse_known_at_utc(_cur["known_at"])
                 if "known_at" in _cur.columns and not _cur.empty
@@ -600,7 +600,7 @@ def _load_benchmark_returns(
     ):
         return {"status": "BLOCK", "returns": pd.DataFrame()}
     frame = frame[["trade_date", "benchmark_return"]].copy()
-    frame["trade_date"] = pd.to_datetime(frame["trade_date"])
+    frame["trade_date"] = normalize_trade_date(frame["trade_date"])
     return {
         "status": "PASS"
         if frame["benchmark_return"].notna().all()
@@ -652,11 +652,9 @@ def _historical_known_cutoffs(
     for frame in data_frames.values():
         if not {"trade_date", "known_at"}.issubset(frame.columns):
             continue
-        dates = pd.to_datetime(frame["trade_date"], errors="coerce")
+        dates = normalize_trade_date(frame["trade_date"])
         if dates.isna().any():
             raise ValueError("historical data contains invalid trade_date")
-        if dates.dt.tz is not None:
-            dates = dates.dt.tz_convert("Asia/Shanghai").dt.tz_localize(None)
         known_at = pd.to_datetime(frame["known_at"], errors="coerce")
         if known_at.isna().any():
             raise ValueError("historical data contains invalid known_at")
@@ -665,7 +663,7 @@ def _historical_known_cutoffs(
         else:
             known_at = known_at.dt.tz_convert("Asia/Shanghai")
         known_by_session = (
-            pd.DataFrame({"trade_date": dates.dt.normalize(), "known_at": known_at})
+            pd.DataFrame({"trade_date": dates, "known_at": known_at})
             .groupby("trade_date", sort=False)["known_at"]
             .max()
         )

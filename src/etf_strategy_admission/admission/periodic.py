@@ -19,6 +19,7 @@ from ..artifacts import (
 )
 from ..core.hashing import hash_frame_canonical as _hash_frame
 from ..core.io import atomic_write_csv, atomic_write_parquet, atomic_write_text
+from ..core.parsing import normalize_trade_date
 from ..review.metrics import metrics
 from ..rules import RuleSet, load_rules
 
@@ -288,7 +289,7 @@ def longitudinal_board(
             [{"period_label": cadence, "n_observations": 0, "evidence_status": "data_missing"}]
         )
     frame = daily_pnl.copy()
-    frame["trade_date"] = pd.to_datetime(frame["trade_date"])
+    frame["trade_date"] = normalize_trade_date(frame["trade_date"])
     if cadence == "day":
         frame["period_label"] = frame["trade_date"].dt.strftime("%Y-%m-%d")
     elif cadence == "week":

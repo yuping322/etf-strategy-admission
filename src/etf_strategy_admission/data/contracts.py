@@ -110,11 +110,11 @@ def validate_instrument_master(frame: pd.DataFrame, *, version: str = "1.0") -> 
         raise ValueError("instrument master has duplicate security_code")
     if not frame["asset_type"].eq("etf").all():
         raise ValueError("first implementation only supports asset_type=etf")
-    if pd.to_datetime(frame["listing_date"], errors="coerce").isna().any():
+    if normalize_trade_date(frame["listing_date"]).isna().any():
         raise ValueError("instrument master contains invalid listing_date")
     if "delisting_date" in frame:
-        delisting = pd.to_datetime(frame["delisting_date"], errors="coerce")
-        listing = pd.to_datetime(frame["listing_date"], errors="coerce")
+        delisting = normalize_trade_date(frame["delisting_date"])
+        listing = normalize_trade_date(frame["listing_date"])
         invalid = delisting.notna() & (delisting < listing)
         if invalid.any():
             raise ValueError("instrument master contains delisting_date before listing_date")
@@ -229,7 +229,7 @@ def validate_corporate_actions(frame: pd.DataFrame) -> None:
         return
     if frame[code_col].isna().any() or frame[code_col].astype(str).str.strip().eq("").any():
         raise ValueError(f"corporate_actions contains empty {code_col} values")
-    if pd.to_datetime(frame["ex_date"], errors="coerce").isna().any():
+    if normalize_trade_date(frame["ex_date"]).isna().any():
         raise ValueError("corporate_actions contains unparseable ex_date values")
     valid_types = {"cash_dividend", "split", "reverse_split"}
     action_types = frame["action_type"].astype(str).str.strip().str.lower()

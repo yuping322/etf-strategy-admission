@@ -17,6 +17,7 @@ import pandas as pd
 from ...artifacts import sha256_json, write_json
 from ...core.hashing import hash_frame_canonical as _hash_frame
 from ...core.io import load_strict_json
+from ...core.parsing import normalize_trade_date
 
 
 def write_paper_session(
@@ -327,7 +328,7 @@ def replay_paper_book(root: Path) -> dict[str, Any]:
     max_diff = 0.0
     for sid, strat_rows in sorted(rows_by_strategy.items()):
         combined = pd.concat(strat_rows, ignore_index=True)
-        combined["trade_date"] = pd.to_datetime(combined["trade_date"])
+        combined["trade_date"] = normalize_trade_date(combined["trade_date"])
         combined = combined.sort_values("trade_date", kind="mergesort").reset_index(drop=True)
         returns = pd.to_numeric(combined["net_return"], errors="coerce")
         nav_opens = pd.to_numeric(combined["nav_open"], errors="coerce")

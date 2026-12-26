@@ -7,6 +7,7 @@ from typing import Any
 import pandas as pd
 
 from ..core.metrics import TRADING_DAYS_PER_YEAR
+from ..core.parsing import normalize_trade_date, require_trade_date
 from .metrics import metrics
 
 
@@ -153,9 +154,9 @@ def execution_board(
 def period_board(daily: pd.DataFrame, periods: dict[str, tuple[str, str]]) -> pd.DataFrame:
     """Evaluate frozen named periods without changing the underlying daily ledger."""
     rows: list[dict[str, Any]] = []
-    dates = pd.to_datetime(daily.get("trade_date", pd.Series(dtype="datetime64[ns]")))
+    dates = normalize_trade_date(daily.get("trade_date", pd.Series(dtype="datetime64[ns]")))
     for label, (start, end) in periods.items():
-        mask = dates.between(pd.Timestamp(start), pd.Timestamp(end))
+        mask = dates.between(require_trade_date(start, "start"), require_trade_date(end, "end"))
         sub = daily.loc[mask]
         period_metrics = metrics(sub)
         if "full_benchmark_excess" in sub.columns:
@@ -186,7 +187,7 @@ def period_board(daily: pd.DataFrame, periods: dict[str, tuple[str, str]]) -> pd
 def yearly_board(daily: pd.DataFrame) -> pd.DataFrame:
     if daily.empty or "trade_date" not in daily:
         return pd.DataFrame(columns=["year", "n_observations", "evidence_status"])
-    dates = pd.to_datetime(daily["trade_date"])
+    dates = normalize_trade_date(daily["trade_date"])
     rows = []
     for year, sub in daily.assign(_year=dates.dt.year).groupby("_year"):
         rows.append(

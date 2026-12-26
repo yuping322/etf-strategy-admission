@@ -117,7 +117,7 @@ def derive_corporate_actions_from_adj_factor(
     if market_frame.empty or "adj_factor" not in market_frame.columns:
         return pd.DataFrame(columns=columns)
     ordered = market_frame.copy()
-    ordered["trade_date"] = pd.to_datetime(ordered["trade_date"])
+    ordered["trade_date"] = normalize_trade_date(ordered["trade_date"])
     ordered = ordered.sort_values(["security_code", "trade_date"]).reset_index(drop=True)
     rows: list[dict[str, object]] = []
     for code, grp in ordered.groupby("security_code", sort=True):
@@ -521,7 +521,7 @@ def check_unexplained_adj_factor_jumps(
             known_events.add((str(getattr(row, "security_code")).strip().upper(), ex_dt))
 
     ordered = market_frame.copy()
-    ordered["trade_date"] = pd.to_datetime(ordered["trade_date"])
+    ordered["trade_date"] = normalize_trade_date(ordered["trade_date"])
     ordered = ordered.sort_values(["security_code", "trade_date"]).reset_index(drop=True)
     warnings: list[str] = []
     for code, grp in ordered.groupby("security_code", sort=True):
@@ -652,7 +652,7 @@ def validate_adjusted_return_bounds(
     if market_frame.empty or "close" not in market_frame.columns:
         return []
     frame = market_frame.copy()
-    frame["trade_date"] = pd.to_datetime(frame["trade_date"])
+    frame["trade_date"] = normalize_trade_date(frame["trade_date"])
     if "adj_factor" not in frame.columns:
         frame["adj_factor"] = 1.0
     if "security_code" not in frame.columns:

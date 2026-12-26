@@ -11,6 +11,7 @@ import pandas as pd
 import yaml
 
 from ..artifacts import sha256_json
+from ..core.parsing import normalize_trade_date
 from ..primitives import parse_strict_bool
 
 
@@ -67,7 +68,7 @@ class DataRequirements:
                 issues.append(f"{name}:missing_fields:{','.join(missing)}")
             minimum = int(dataset.get("min_history_sessions", 0) or 0)
             if minimum > 0 and "trade_date" in frame:
-                dates = pd.to_datetime(frame["trade_date"], errors="coerce")
+                dates = normalize_trade_date(frame["trade_date"])
                 if "security_code" in frame:
                     counts = (
                         frame.assign(_requirements_trade_date=dates)

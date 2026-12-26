@@ -7,6 +7,7 @@ from typing import Any
 
 import pandas as pd
 
+from ...core.parsing import normalize_trade_date
 from ...data.contracts import ETFDataProvider, validate_price_panel
 from ...runner import _parse_known_at_utc, synthesize_missing_corporate_actions_from_adj_factor
 
@@ -87,7 +88,7 @@ def _index_optional_frames(
             if not parsed_ok.isna().any():
                 sorted_opt["known_at"] = parsed_ok
         if "trade_date" in sorted_opt.columns:
-            sorted_opt["trade_date"] = pd.to_datetime(sorted_opt["trade_date"])
+            sorted_opt["trade_date"] = normalize_trade_date(sorted_opt["trade_date"])
             sorted_opt = sorted_opt.sort_values("trade_date").reset_index(drop=True)
             optional_indexed[name] = (sorted_opt, sorted_opt["trade_date"].to_numpy())
         else:
@@ -106,7 +107,7 @@ def align_market_data(
     instruments = _normalize_instrument_dates(provider.instrument_master())
     prices = provider.prices(start_date or "2000-01-01", end_date or "2099-12-31").copy()
     validate_price_panel(prices)
-    prices["trade_date"] = pd.to_datetime(prices["trade_date"])
+    prices["trade_date"] = normalize_trade_date(prices["trade_date"])
     if start_date:
         prices = prices.loc[prices["trade_date"].ge(pd.Timestamp(start_date))]
     if end_date:
@@ -214,7 +215,7 @@ def build_point_in_time_frames(
             o_cut = int(opt_arr.searchsorted(dt.to_datetime64(), side="right"))
             cur_opt = opt_df.iloc[:o_cut]
         elif "ex_date" in opt_df.columns:
-            ex_dt = pd.to_datetime(opt_df["ex_date"], errors="coerce")
+            ex_dt = normalize_trade_date(opt_df["ex_date"])
             cur_opt = opt_df.loc[ex_dt.le(dt)]
         elif "effective_from" in opt_df.columns:
             eff_dt = pd.to_datetime(opt_df["effective_from"], errors="coerce")

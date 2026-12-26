@@ -29,7 +29,7 @@ def parse_eastmoney_kline_rows(
         parsed,
         columns=["trade_date", "open", "close", "high", "low", "volume", "amount"],
     )
-    frame["trade_date"] = pd.to_datetime(frame["trade_date"])
+    frame["trade_date"] = normalize_trade_date(frame["trade_date"])
     for column in ["open", "close", "high", "low", "volume", "amount"]:
         frame[column] = pd.to_numeric(frame[column], errors="coerce")
     frame = frame.dropna(subset=["trade_date", "open", "close", "amount"])
@@ -99,7 +99,7 @@ def parse_eastmoney_corporate_actions_html(
                 amt_idx = next((i for i, h in enumerate(headers) if "分红" in h), 3)
                 if ex_date_idx >= len(cells) or amt_idx >= len(cells):
                     continue
-                ex_dt = pd.to_datetime(cells[ex_date_idx], errors="coerce")
+                ex_dt = normalize_trade_date(cells[ex_date_idx])
                 amt_cell = cells[amt_idx]
                 amt_header = headers[amt_idx] if amt_idx < len(headers) else ""
                 m_per_n = re.search(
@@ -142,7 +142,7 @@ def parse_eastmoney_corporate_actions_html(
                 ratio_idx = next((i for i, h in enumerate(headers) if "比例" in h), 3)
                 if ex_date_idx >= len(cells) or ratio_idx >= len(cells):
                     continue
-                ex_dt = pd.to_datetime(cells[ex_date_idx], errors="coerce")
+                ex_dt = normalize_trade_date(cells[ex_date_idx])
                 ratio_cell = cells[ratio_idx]
                 m_colon = re.search(
                     r"([0-9]+(?:\.[0-9]+)?)\s*[:：]\s*([0-9]+(?:\.[0-9]+)?)",

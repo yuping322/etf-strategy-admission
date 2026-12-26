@@ -457,18 +457,16 @@ def test_no_raw_timestamp_or_dti_normalize_in_src() -> None:
     )
 
 
-def test_no_raw_to_datetime_on_trade_date_in_pit_boundaries() -> None:
-    """AST guard: PIT views, parquet provider, and paper runtime must use normalize_trade_date."""
+def test_no_raw_to_datetime_on_date_columns_in_src() -> None:
+    """AST guard: forbid raw pd.to_datetime on trade/ex/listing/delisting date cols across src/."""
     repo_root = Path(__file__).resolve().parents[2]
-    guarded_files = (
-        "src/etf_strategy_admission/data/views.py",
-        "src/etf_strategy_admission/data/parquet_provider.py",
-        "src/etf_strategy_admission/runtime/paper/scheduler.py",
-        "src/etf_strategy_admission/runtime/paper/portfolio_layer.py",
-    )
+    allowed = {"src/etf_strategy_admission/core/parsing.py"}
+    date_cols = ("trade_date", "ex_date", "listing_date", "delisting_date")
     violations: list[str] = []
-    for rel in guarded_files:
-        py_file = repo_root / rel
+    for py_file in sorted(p for p in PACKAGE_ROOT.rglob("*.py") if "__pycache__" not in p.parts):
+        rel = py_file.relative_to(repo_root).as_posix()
+        if rel in allowed:
+            continue
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and ast.unparse(node.func) in (
@@ -476,10 +474,10 @@ def test_no_raw_to_datetime_on_trade_date_in_pit_boundaries() -> None:
                 "to_datetime",
             ):
                 call_src = ast.unparse(node)
-                if "trade_date" in call_src or "ex_date" in call_src:
+                if any(col in call_src for col in date_cols):
                     violations.append(f"{rel}:{node.lineno}: use core.parsing.normalize_trade_date")
     assert not violations, (
-        "Raw pd.to_datetime on trade_date/ex_date in PIT boundary:\n"
+        "Raw pd.to_datetime on date columns in src/ (use core.parsing.normalize_trade_date):\n"
         + "\n".join(violations)
     )
 

@@ -11,6 +11,7 @@ from pathlib import Path
 import pandas as pd
 
 from ...core.io import _reject_json_constant
+from ...core.parsing import normalize_trade_date
 from .base import AdjustMode, to_eastmoney_secid, to_tencent_symbol
 from .eastmoney_parser import (
     _EASTMONEY_FQT,
@@ -100,7 +101,7 @@ class TencentFqklineFetcher:
         if not rows:
             raise RuntimeError(f"Tencent returned no daily rows for {security_code}")
         frame = pd.DataFrame(rows, columns=["trade_date", "open", "close", "high", "low", "volume"])
-        frame["trade_date"] = pd.to_datetime(frame["trade_date"])
+        frame["trade_date"] = normalize_trade_date(frame["trade_date"])
         for column in ["open", "close", "high", "low", "volume"]:
             frame[column] = pd.to_numeric(frame[column], errors="coerce")
         frame["amount"] = (frame["volume"] * 100.0 * frame["close"]).round(2)
@@ -223,7 +224,7 @@ class PurchasedExportFetcher:
         if not parquet_path.is_file():
             raise FileNotFoundError(f"purchased export parquet missing: {parquet_path}")
         frame = pd.read_parquet(parquet_path)
-        frame["trade_date"] = pd.to_datetime(frame["trade_date"])
+        frame["trade_date"] = normalize_trade_date(frame["trade_date"])
         subset = (
             frame.loc[
                 (frame["security_code"] == security_code)

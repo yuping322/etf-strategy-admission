@@ -9,7 +9,7 @@ import pandas as pd
 
 from ...config import AdmissionConfig
 from ...core.io import read_table
-from ...core.parsing import coerce_finite_float
+from ...core.parsing import coerce_finite_float, normalize_trade_date
 from ...data.contracts import ETFDataProvider
 from ...primitives import atomic_write_text
 from ...review import (
@@ -266,7 +266,7 @@ def _normalize_regime_daily(frame: pd.DataFrame | None) -> pd.DataFrame | None:
     if not {"trade_date", "regime_id"}.issubset(frame.columns):
         return None
     normalized = frame[["trade_date", "regime_id"]].copy()
-    normalized["trade_date"] = pd.to_datetime(normalized["trade_date"], errors="coerce")
+    normalized["trade_date"] = normalize_trade_date(normalized["trade_date"])
     normalized = normalized.rename(columns={"regime_id": "regime"})
     normalized = normalized.dropna(subset=["trade_date", "regime"])
     if normalized.empty or normalized["trade_date"].duplicated().any():
@@ -283,13 +283,13 @@ def _merge_nav_iopv(prices: pd.DataFrame, nav_iopv: pd.DataFrame | None) -> pd.D
     if not required.issubset(nav_iopv.columns) or not value_columns:
         return prices
     values = nav_iopv[["trade_date", "security_code", *value_columns]].copy()
-    values["trade_date"] = pd.to_datetime(values["trade_date"], errors="coerce")
+    values["trade_date"] = normalize_trade_date(values["trade_date"])
     values["security_code"] = values["security_code"].astype(str)
     values = values.dropna(subset=["trade_date", "security_code"])
     if values.duplicated(["trade_date", "security_code"]).any():
         return prices
     base = prices.copy()
-    base["trade_date"] = pd.to_datetime(base["trade_date"], errors="coerce")
+    base["trade_date"] = normalize_trade_date(base["trade_date"])
     base["security_code"] = base["security_code"].astype(str)
     for column in value_columns:
         if column in base.columns:
@@ -365,8 +365,9 @@ def _write_scenario_outputs(directory: Path, result: _ScenarioResult) -> None:
 def _write_primary_outputs(directory: Path, result: _ScenarioResult) -> None:
     _write_scenario_outputs(directory, result)
     if not result.daily.empty:
-        start = str(pd.to_datetime(result.daily["trade_date"]).min().date())
-        end = str(pd.to_datetime(result.daily["trade_date"]).max().date())
+        daily_dates = normalize_trade_date(result.daily["trade_date"])
+        start = str(daily_dates.min().date())
+        end = str(daily_dates.max().date())
         period_board(result.daily, {"research": (start, end)}).to_csv(
             directory / "period_board.csv", index=False
         )

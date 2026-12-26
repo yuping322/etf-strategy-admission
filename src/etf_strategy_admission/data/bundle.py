@@ -372,7 +372,7 @@ def _verify_dataset_readiness(
         if declared_latest != actual_latest:
             issues.append(f"dataset_readiness_latest_mismatch:{logical_name}")
         if "trade_date" in frame.columns:
-            dates = pd.to_datetime(frame["trade_date"], errors="coerce")
+            dates = normalize_trade_date(frame["trade_date"])
             if dates.isna().any() or (dates > target).any():
                 issues.append(f"dataset_readiness_future_or_invalid_date:{logical_name}")
         target_text = target.date().isoformat()
@@ -400,9 +400,9 @@ def _active_security_codes(root: Path, target: pd.Timestamp) -> list[str]:
     if path is None:
         return []
     frame = _read_table(path, root=root)
-    listing = pd.to_datetime(frame["listing_date"], errors="coerce")
+    listing = normalize_trade_date(frame["listing_date"])
     if "delisting_date" in frame.columns:
-        delisting = pd.to_datetime(frame["delisting_date"], errors="coerce")
+        delisting = normalize_trade_date(frame["delisting_date"])
     else:
         delisting = pd.Series(pd.NaT, index=frame.index)
     active = listing.le(target) & (delisting.isna() | delisting.ge(target))
@@ -416,7 +416,7 @@ def _latest_dates_by_entity(
 ) -> dict[str, str | None]:
     if "trade_date" not in frame.columns:
         return {entity: None for entity in expected_entities}
-    dates = pd.to_datetime(frame["trade_date"], errors="coerce")
+    dates = normalize_trade_date(frame["trade_date"])
     if entity_key is None:
         latest = dates.max()
         value = None if pd.isna(latest) else pd.Timestamp(latest).date().isoformat()
@@ -489,7 +489,7 @@ def _read_table(path: Path, *, root: Path | None = None) -> pd.DataFrame:
 def _date_bound(frame: pd.DataFrame, *, minimum: bool) -> str | None:
     if "trade_date" not in frame.columns or frame.empty:
         return None
-    values = pd.to_datetime(frame["trade_date"], errors="coerce").dropna()
+    values = normalize_trade_date(frame["trade_date"]).dropna()
     if values.empty:
         return None
     return str(values.min() if minimum else values.max())

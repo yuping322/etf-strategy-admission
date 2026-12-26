@@ -428,7 +428,7 @@ def build_spliced_price_panel(
                 if "adj_factor" in etf.columns:
                     spliced_rows["adj_factor"] = anchor_adj
             if "known_at" in etf.columns:
-                syn_known = pd.to_datetime(spliced_rows["trade_date"]).dt.tz_localize(
+                syn_known = _normalize_trade_date(spliced_rows["trade_date"]).dt.tz_localize(
                     "Asia/Shanghai"
                 ) + pd.Timedelta(hours=15, minutes=5)
                 if isinstance(etf["known_at"].dtype, pd.DatetimeTZDtype):

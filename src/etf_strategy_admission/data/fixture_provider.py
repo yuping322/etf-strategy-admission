@@ -7,6 +7,8 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from ..core.parsing import normalize_trade_date
+
 
 @dataclass
 class FixtureProvider:
@@ -18,7 +20,7 @@ class FixtureProvider:
 
     def prices(self, start: str, end: str) -> pd.DataFrame:
         frame = self.price_panel.copy()
-        frame["trade_date"] = pd.to_datetime(frame["trade_date"])
+        frame["trade_date"] = normalize_trade_date(frame["trade_date"])
         mask = frame["trade_date"].between(pd.Timestamp(start), pd.Timestamp(end))
         return frame.loc[mask].copy()
 

@@ -19,6 +19,7 @@ from ...artifacts import (
 )
 from ...cards import load_card
 from ...config import AdmissionConfig
+from ...core.parsing import normalize_trade_date
 from ...data.catalog import DataCatalog, DatasetSpec, load_dataset_specs
 from ...data.contracts import (
     ETFDataProvider,
@@ -122,7 +123,7 @@ def evaluate_config(
         validate_instrument_master(instruments, version="2.0" if rules is not None else "1.0")
         validate_price_panel(prices)
         prices = prices.copy()
-        prices["trade_date"] = pd.to_datetime(prices["trade_date"])
+        prices["trade_date"] = normalize_trade_date(prices["trade_date"])
         data_frames["etf_market_daily"] = prices
         snapshot = catalog.freeze(config.start, config.end, frames=data_frames)
         write_json(staging / "data_snapshot.json", asdict(snapshot))
@@ -130,7 +131,7 @@ def evaluate_config(
         if rules is not None:
             write_json(staging / "ruleset_snapshot.json", rules.payload())
 
-        calendar = pd.DatetimeIndex(sorted(pd.to_datetime(prices["trade_date"]).unique()))
+        calendar = pd.DatetimeIndex(sorted(normalize_trade_date(prices["trade_date"]).unique()))
         benchmark = _load_benchmark_returns(provider, config, calendar)
         primary_daily: list[pd.DataFrame] = []
         primary_holdings: list[pd.DataFrame] = []
@@ -690,7 +691,7 @@ def _profile_history_issues(
         if "trade_date" not in frame.columns:
             issues.append(f"{dataset}:profile_history_unverifiable")
             continue
-        dates = pd.to_datetime(frame["trade_date"], errors="coerce")
+        dates = normalize_trade_date(frame["trade_date"])
         if "security_code" in frame.columns:
             counts = (
                 frame.assign(_profile_trade_date=dates)

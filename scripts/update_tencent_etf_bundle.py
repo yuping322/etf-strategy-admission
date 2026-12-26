@@ -163,9 +163,7 @@ def _assert_post_close_cutoff(
     if allow_intraday:
         return
     now_cst = (
-        now.tz_localize("Asia/Shanghai")
-        if now.tzinfo is None
-        else now.tz_convert("Asia/Shanghai")
+        now.tz_localize("Asia/Shanghai") if now.tzinfo is None else now.tz_convert("Asia/Shanghai")
     )
     cutoff_cst = pd.Timestamp(target.date(), tz="Asia/Shanghai") + pd.Timedelta(
         INTRADAY_CUTOFF_HOUR * 60 + INTRADAY_CUTOFF_MINUTE, unit="min"
@@ -396,8 +394,7 @@ def update_bundle(
         )
         if market_missing:
             raise RuntimeError(
-                "Market data is not updated to target session for: "
-                + ",".join(market_missing)
+                "Market data is not updated to target session for: " + ",".join(market_missing)
             )
         prev_nav_path = previous / "nav_iopv.parquet"
         prev_nav = (
@@ -578,9 +575,7 @@ def update_bundle(
             )
             benchmark_update["benchmark_id"] = "etf_composite_benchmark_v1"
             benchmark_updates.append(
-                benchmark_update.iloc[1:][
-                    ["trade_date", "benchmark_id", "benchmark_return"]
-                ]
+                benchmark_update.iloc[1:][["trade_date", "benchmark_id", "benchmark_return"]]
             )
         prev_bench_path = previous / "benchmark_returns.parquet"
         prev_bench = (
@@ -594,9 +589,7 @@ def update_bundle(
             ["trade_date", "benchmark_id"],
         )
         csi_close = (
-            index_daily.loc[
-                index_daily["security_code"].eq("000300.XSHG"), ["trade_date", "close"]
-            ]
+            index_daily.loc[index_daily["security_code"].eq("000300.XSHG"), ["trade_date", "close"]]
             .drop_duplicates(subset=["trade_date"], keep="last")
             .sort_values("trade_date")
             .reset_index(drop=True)
@@ -609,11 +602,7 @@ def update_bundle(
                 lambda row: (
                     "warmup"
                     if pd.isna(row["sma_200"])
-                    else (
-                        "risk_on"
-                        if float(row["close"]) >= float(row["sma_200"])
-                        else "risk_off"
-                    )
+                    else ("risk_on" if float(row["close"]) >= float(row["sma_200"]) else "risk_off")
                 ),
                 axis=1,
             )
@@ -647,9 +636,7 @@ def update_bundle(
                     **({"000300.XSHG": csi300_error} if csi300_error is not None else {}),
                 },
                 "benchmark_returns": (
-                    {"etf_composite_benchmark_v1": csi300_error}
-                    if csi300_error is not None
-                    else {}
+                    {"etf_composite_benchmark_v1": csi300_error} if csi300_error is not None else {}
                 ),
                 "regime_daily": (
                     {"market_regime": csi300_error} if csi300_error is not None else {}
@@ -743,13 +730,19 @@ def update_bundle(
             raise ValueError(f"published bundle verification failed: {published}")
         os.replace(staging, destination)
         _write_pointer_no_regress(pointer, destination)
-        print(json.dumps({"dataset_readiness": readiness}, ensure_ascii=False, sort_keys=True))
+        print(
+            json.dumps(
+                {"dataset_readiness": readiness},
+                ensure_ascii=False,
+                sort_keys=True,
+                allow_nan=False,
+            )
+        )
         return destination
     except Exception:
         if staging.exists():
             shutil.rmtree(staging)
         raise
-
 
 
 def _build_corporate_actions_frame(
@@ -824,6 +817,7 @@ def _build_corporate_actions_frame(
         .reset_index(drop=True)
     )
     return align_corporate_actions_ex_dates(combined, market)
+
 
 def _sync_instrument_master(
     old_instruments: pd.DataFrame,
@@ -914,17 +908,16 @@ def _sync_instrument_master(
                     result.at[idx, "currency"] = entry.currency
                 if pd.isna(row.get("sector")) or not str(row.get("sector")).strip():
                     result.at[idx, "sector"] = entry.effective_sector
-                if pd.isna(row.get("underlying_market_id")) or not str(
-                    row.get("underlying_market_id")
-                ).strip():
+                if (
+                    pd.isna(row.get("underlying_market_id"))
+                    or not str(row.get("underlying_market_id")).strip()
+                ):
                     result.at[idx, "underlying_market_id"] = entry.effective_underlying_market_id
     elif "settlement_cycle" in result.columns:
         for idx, row in result.iterrows():
             if pd.isna(row["settlement_cycle"]) or not str(row["settlement_cycle"]).strip():
                 sleeve_val = str(row.get("sleeve", ""))
-                result.at[idx, "settlement_cycle"] = (
-                    "T+0" if sleeve_val == "commodity" else "T+1"
-                )
+                result.at[idx, "settlement_cycle"] = "T+0" if sleeve_val == "commodity" else "T+1"
     return result
 
 

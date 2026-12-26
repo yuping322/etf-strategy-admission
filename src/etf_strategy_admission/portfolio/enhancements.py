@@ -382,6 +382,8 @@ def compute_offensive_sleeve_crash_vol_scale(
     surges remain unscaled (returns ``1.0``).
     """
     clean = pd.to_numeric(offensive_returns, errors="coerce").replace([np.inf, -np.inf], np.nan)
+    if isinstance(clean.index, pd.DatetimeIndex) and not clean.index.is_monotonic_increasing:
+        clean = clean.sort_index(kind="mergesort")
     clean = clean.dropna()
     req_min = max(2, int(min_history))
     if len(clean) < req_min:

@@ -91,6 +91,40 @@ def require_finite_float(value: Any, field_name: str = "") -> float:
     return result
 
 
+def coerce_finite_float(value: Any, default: float) -> float:
+    """Coerce config/numeric ``value`` to a finite float, rejecting booleans/NaN/Inf."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating, str)
+    ):
+        return float(default)
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return float(default)
+    return parsed if math.isfinite(parsed) else float(default)
+
+
+def coerce_finite_int(
+    value: Any,
+    default: int,
+    *,
+    minimum: int | None = None,
+) -> int:
+    """Coerce config/numeric ``value`` to an int via finite float, rejecting booleans/NaN/Inf."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating, str)
+    ):
+        result = int(default)
+    else:
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError):
+            result = int(default)
+        else:
+            result = int(parsed) if math.isfinite(parsed) else int(default)
+    return max(minimum, result) if minimum is not None else result
+
+
 @overload
 def normalize_trade_date(values: pd.Series) -> pd.Series: ...
 
@@ -133,6 +167,8 @@ def normalize_trade_date(values: Any) -> pd.Series | pd.DatetimeIndex | pd.Times
 
 
 __all__ = [
+    "coerce_finite_float",
+    "coerce_finite_int",
     "normalize_trade_date",
     "parse_strict_bool",
     "parse_strict_bool_series",

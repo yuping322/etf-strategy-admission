@@ -633,6 +633,7 @@ def write_bundle(
                 },
                 indent=2,
                 sort_keys=True,
+                allow_nan=False,
             ),
             encoding="utf-8",
         )

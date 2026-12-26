@@ -13,7 +13,7 @@ import pandas as pd
 from ..admission.passport_verify import verify_etf_passport
 from ..admission.pipeline import run_admission_check
 from ..core.hashing import sha256_file
-from ..core.io import load_strict_json
+from ..core.io import load_strict_json, read_table
 from ..data.parquet_provider import ParquetETFProvider
 from ..data.requirements import load_data_requirements
 from ..registry import (
@@ -204,7 +204,7 @@ def handle_admit_check(args: argparse.Namespace) -> int:
 
     ref_returns: pd.DataFrame | None = None
     if args.reference_returns_csv is not None:
-        ref_returns = pd.read_csv(args.reference_returns_csv, index_col=0, parse_dates=True)
+        ref_returns = read_table(args.reference_returns_csv, index_col=0, parse_dates=True)
 
     outcome = run_admission_check(
         registered=registered,

@@ -199,7 +199,7 @@ def render_daily_report(job_manifest: Path, report_root: Path) -> Path:
         )
         tw_rows = "".join(
             f"<tr><td>{_esc(code)}</td><td>{float(weight):.4f}</td>"
-            f"<td>{_esc(json.dumps(attr_map.get(code, {}), ensure_ascii=False))}"
+            f"<td>{_esc(json.dumps(attr_map.get(code, {}), ensure_ascii=False, allow_nan=False))}"
             "</td></tr>"
             for code, weight in sorted(target_weights.items())
         )
@@ -468,7 +468,7 @@ def _escape_list(values: list[Any]) -> str:
 
 
 def _escape_json(value: Any) -> str:
-    return _esc(json.dumps(value, indent=2, ensure_ascii=False, default=str))
+    return _esc(json.dumps(value, indent=2, ensure_ascii=False, default=str, allow_nan=False))
 
 
 def _read_json(path: Path) -> dict[str, Any]:

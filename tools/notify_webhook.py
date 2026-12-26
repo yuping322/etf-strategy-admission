@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import http.client
 import json
+import math
 import os
 import re
 import sys
@@ -121,7 +122,13 @@ def format_job_summary_markdown(
     portfolio = job_manifest.get("portfolio")
     if isinstance(portfolio, dict) and portfolio:
         nav = portfolio.get("nav")
-        nav_str = f"{float(nav):,.2f}" if isinstance(nav, (int, float)) else "N/A"
+        nav_str = (
+            f"{float(nav):,.2f}"
+            if not isinstance(nav, bool)
+            and isinstance(nav, (int, float))
+            and math.isfinite(float(nav))
+            else "N/A"
+        )
         breaches = portfolio.get("breaches") or []
         breach_rules = ", ".join(
             str(b.get("rule_id", "")) for b in breaches if isinstance(b, dict) and b.get("rule_id")
@@ -145,7 +152,13 @@ def format_job_summary_markdown(
         st = item.get("status", "")
         act = item.get("action", "")
         nav = item.get("nav")
-        nav_str = f"{float(nav):,.2f}" if isinstance(nav, (int, float)) else "N/A"
+        nav_str = (
+            f"{float(nav):,.2f}"
+            if not isinstance(nav, bool)
+            and isinstance(nav, (int, float))
+            and math.isfinite(float(nav))
+            else "N/A"
+        )
         lines.append(f"- **Strategy `{sid}/{ver}`**: `{st}` / `{act}` | NAV `{nav_str}`")
     return title, "\n".join(lines)
 
@@ -225,7 +238,7 @@ def send_webhook(
         text=text,
         telegram_chat_id=telegram_chat_id,
     )
-    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    data = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=data,
@@ -355,7 +368,7 @@ def main(argv: list[str] | None = None) -> int:
             text=text,
             telegram_chat_id=args.telegram_chat_id,
         )
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        print(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
         return 0
 
     if not args.webhook_url:

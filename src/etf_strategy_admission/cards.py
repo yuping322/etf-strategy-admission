@@ -49,7 +49,8 @@ _ALLOWED_RISK_BUDGET_KEYS = frozenset(
 
 def _canonical_sha256(raw: dict[str, Any]) -> str:
     payload = json.dumps(
-        raw, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str
+        raw, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str,
+        allow_nan=False,
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 

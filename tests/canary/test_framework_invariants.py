@@ -296,9 +296,7 @@ def test_c03_lookahead_leak_caught_by_causal_truncation(
     w_full_at_cut = float(full_w.loc[full_w["date"] == cutoff, "weight"].iloc[0])
     w_trunc_at_cut = float(trunc_w.loc[trunc_w["date"] == cutoff, "weight"].iloc[0])
     # Verify cutoff has a positive next-day return or check across 5 cutoffs
-    cutoffs = pd.to_datetime(
-        ["2017-03-15", "2018-06-15", "2019-06-28", "2020-09-15", "2021-11-15"]
-    )
+    cutoffs = pd.to_datetime(["2017-03-15", "2018-06-15", "2019-06-28", "2020-09-15", "2021-11-15"])
     leaks_detected = 0
     for c_ts in cutoffs:
         sub = px[px["trade_date"] <= c_ts]
@@ -659,3 +657,42 @@ def test_c14_duplicate_rows_fail_closed_in_invariants(
     )
     assert v_px.final_status == "FAIL_CLOSED"
     assert "DUPLICATE_PRICE_ROWS" in v_px.reasons
+
+
+@pytest.mark.canary
+def test_c15_safe_numeric_config_coercion_and_unsorted_crash_vol_scale() -> None:
+    """C-15: bool/NaN/Inf/bad config values fail safely; unsorted index yields same scale."""
+    from etf_strategy_admission.core.parsing import coerce_finite_float, coerce_finite_int
+    from etf_strategy_admission.portfolio.enhancements import (
+        compute_offensive_sleeve_crash_vol_scale,
+    )
+
+    for bad in (True, False, float("nan"), float("inf"), float("-inf"), "NaN", "bad", None, []):
+        assert coerce_finite_float(bad, 0.25) == 0.25
+        assert coerce_finite_int(bad, 30, minimum=5) == 30
+    assert coerce_finite_int("12.9", 30, minimum=5) == 12
+    assert coerce_finite_int(1, 30, minimum=5) == 5
+
+    idx = pd.bdate_range("2024-01-02", periods=45)
+    vals = [0.002] * 30 + [-0.025, 0.010, -0.030, 0.005, -0.020] * 3
+    rets = pd.Series(vals, index=idx)
+    sorted_scale = compute_offensive_sleeve_crash_vol_scale(rets, target_vol=0.09, min_scale=0.20)
+    shuffled_scale = compute_offensive_sleeve_crash_vol_scale(
+        rets.sample(frac=1.0, random_state=42), target_vol=0.09, min_scale=0.20
+    )
+    assert sorted_scale < 1.0
+    assert abs(sorted_scale - shuffled_scale) < 1e-12
+
+
+@pytest.mark.canary
+def test_c16_report_writer_csv_fallback_preserves_leading_zeros(tmp_path: Path) -> None:
+    """C-16: report_writer CSV fallback preserves leading-zero codes and lockbox uses read_table."""
+    from etf_strategy_admission.admission.engine.report_writer import _load_trial_matrix
+
+    ev_dir = tmp_path / "evidence"
+    ev_dir.mkdir(parents=True)
+    csv_path = ev_dir / "trial_matrix.csv"
+    csv_path.write_text("security_code,weight\n000300,0.5\n510300,0.5\n", encoding="utf-8")
+    loaded = _load_trial_matrix({}, tmp_path, bundle_root=tmp_path)
+    assert loaded is not None
+    assert loaded["security_code"].tolist() == ["000300", "510300"]

@@ -1,5 +1,15 @@
 # 当前状态
 
+## 2026-12-26 · R13：第 6 轮框架级加固迁入 `v3.0.0`（JSON 读写对称、规范 `read_table` SSOT、安全数值强转与永久 AST 门禁）
+
+- **范围与双仓对齐**：从 `etf_strategy_admission_round6_hardening_on_754af8b.patch` 精选迁入本仓现存 25 个核心/脚本/工具/测试文件（未恢复已拆分至 `etf-strategy-lab` 的 7 个脚本；那 7 个脚本的 `allow_nan=False` 加固已在 `etf-strategy-lab` 独立提交）。
+- **核心加固**：
+  - 全仓 `src/`、`tools/`、`scripts/` 的 `json.dumps`/`json.dump` 统一补齐 `allow_nan=False`，消除静默 `NaN`/`Infinity` 序列化缺口。
+  - `admission/engine/report_writer.py`、`lockbox.py` 与 `cli/admission_cmd.py` 全部 4 处裸 `pd.read_csv` 收口至 `core.io.read_table`，保护 `000300` 等前导零证券代码。
+  - `core/parsing.py` 新增 `coerce_finite_float` / `coerce_finite_int`，替换 `portfolio/aggregator.py`、`runtime/paper/portfolio_layer.py`、`research/backtest/pipeline.py`、`admission/engine/report_writer.py`、`tools/notify_webhook.py` 中对布尔/非有限值的弱强转；`portfolio/enhancements.py` 的 `compute_offensive_sleeve_crash_vol_scale` 增加非单调 `DatetimeIndex` 稳定排序保护。
+  - `tests/unit/test_architecture_layer_boundaries.py` 新增 `test_framework_ast_invariants_across_src_tools_scripts`、`test_no_unqualified_json_dumps_in_production_modules` 与 `test_no_raw_pd_read_csv_in_src` 永久 AST 门禁；`tests/canary/test_framework_invariants.py` 新增 C-15 与 C-16 金丝雀回归测试。
+- **零触碰红线**：未修改 `.github/workflows/paper-combo-*.yml`、`paper-health.yml`、`paper-state/*` 或 `dependency/*.lock.yaml`。
+
 ## 2026-12-25 · v3.0.0：策略与调研代码拆分至 `etf-strategy-lab`，核心进入 Bug-only 冻结期
 
 - **双仓解耦架构**：将 35 个正式策略包、5 个候选策略（`strategies_candidates/`）、实验性叠加器（`overlays_v4.py`）、调研/压测/诊断/赛马与 JK2BT 工具及对应测试拆出至独立仓库 [`yuping322/etf-strategy-lab`](https://github.com/yuping322/etf-strategy-lab)（`v1.0.0` @ `57c92b6`）；本仓（`v3.0.0`）保留 L0–L3 稳定引擎内核、通用组合回测、准入门禁、Schema、18 套 `COMBO A–R` 例行模拟盘工作流及 `paper-state/*` 历史账本。

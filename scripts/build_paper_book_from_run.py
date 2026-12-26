@@ -183,7 +183,7 @@ def build_paper_book(
 
     result = replay_paper_book(output_root)
     (output_root / "replay_result.json").write_text(
-        json.dumps(result, indent=2, sort_keys=True), encoding="utf-8"
+        json.dumps(result, indent=2, sort_keys=True, allow_nan=False), encoding="utf-8"
     )
     if result.get("status") != "PASS":
         raise RuntimeError(f"paper replay failed: {result}")
@@ -234,7 +234,7 @@ def main() -> int:
         output_root=args.output_root,
         scenario_id=args.scenario_id,
     )
-    print(json.dumps(result, indent=2, sort_keys=True))
+    print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
     return 0
 
 

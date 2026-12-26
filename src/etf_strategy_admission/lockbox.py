@@ -13,9 +13,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import pandas as pd
-
 from .artifacts import sha256_file, sha256_json, write_json
+from .core.io import read_table
 from .primitives import ensure_relative_path, load_strict_json
 
 LOCKBOX_RULE_VERSION = "etf_lockbox_rules_v1"
@@ -145,7 +144,7 @@ def build_lockbox_from_run(
             "run must contain manifest.json, decision_table.csv, config_snapshot.json "
             "and data_snapshot.json"
         )
-    decisions = pd.read_csv(result_path)
+    decisions = read_table(result_path)
     selected = decisions[
         (decisions["strategy_id"].astype(str) == strategy_id)
         & (decisions["strategy_version"].astype(str) == strategy_version)
@@ -343,7 +342,7 @@ def verify_lockbox(lockbox_path: Path, run_root: Path) -> dict[str, Any]:
             if sha256_file(result_path) != raw.get("decision_sha256"):
                 issues.append("decision_sha256_mismatch")
             try:
-                decisions = pd.read_csv(result_path)
+                decisions = read_table(result_path)
                 selected = decisions[
                     (decisions["strategy_id"].astype(str) == strategy_id)
                     & (decisions["strategy_version"].astype(str) == strategy_version)

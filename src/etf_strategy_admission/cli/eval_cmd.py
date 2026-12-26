@@ -222,7 +222,7 @@ def handle_evaluate(args: argparse.Namespace) -> int:
     elif args.analysis_v2:
         receipt = cli_attr("verify_installed_release")(cli_attr("load_lock")(args.analysis_v2_lock))
         if receipt["status"] != "PASS":
-            raise SystemExit(json.dumps(receipt, indent=2, sort_keys=True))
+            raise SystemExit(json.dumps(receipt, indent=2, sort_keys=True, allow_nan=False))
         provider = cli_attr("AnalysisV2ETFProvider").from_public_api()
         registry = cli_attr("discover_strategy_registry")(
             project_root, provider.instrument_master()
@@ -238,7 +238,9 @@ def handle_evaluate(args: argparse.Namespace) -> int:
             project_root=project_root,
         )
         if registry_receipt["status"] != "PASS":
-            raise SystemExit(json.dumps(registry_receipt, indent=2, sort_keys=True))
+            raise SystemExit(
+                json.dumps(registry_receipt, indent=2, sort_keys=True, allow_nan=False)
+            )
     run_path = cli_attr("evaluate_config")(
         config,
         project_root=project_root,

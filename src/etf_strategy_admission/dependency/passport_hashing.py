@@ -82,7 +82,8 @@ def _strip_docstrings(tree: ast.AST) -> ast.AST:
 def _canonical_yaml_bytes(path: Path) -> bytes:
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     return json.dumps(
-        raw, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str
+        raw, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str,
+        allow_nan=False,
     ).encode("utf-8")
 
 

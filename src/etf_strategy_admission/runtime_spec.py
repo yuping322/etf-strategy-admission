@@ -106,7 +106,9 @@ class RuntimeSpec:
             "data_requirements_sha256": self.data_requirements_sha256,
             "strategy_entrypoint": self.strategy_entrypoint,
         }
-        return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
+        return hashlib.sha256(
+            json.dumps(payload, sort_keys=True, default=str, allow_nan=False).encode()
+        ).hexdigest()
 
 
 def build_runtime_spec(
@@ -154,7 +156,7 @@ def build_runtime_spec(
     max_portfolio = risk.get("max_portfolio_weight")
     if max_portfolio is not None and allocation > float(max_portfolio) + 1e-12:
         raise ValueError(f"allocation exceeds card max_portfolio_weight for {card.strategy_id}")
-    risk_payload = json.dumps(risk, sort_keys=True, default=str)
+    risk_payload = json.dumps(risk, sort_keys=True, default=str, allow_nan=False)
     return RuntimeSpec(
         strategy_id=card.strategy_id,
         strategy_version=card.version,

@@ -163,7 +163,9 @@ def load_rules(
             raw = loaded
     payload = _deep_merge(DEFAULT_RULES, raw or {})
     payload["rule_set_id"] = rule_set_id
-    encoded = json.dumps(payload, sort_keys=True, default=str, ensure_ascii=False).encode()
+    encoded = json.dumps(
+        payload, sort_keys=True, default=str, ensure_ascii=False, allow_nan=False
+    ).encode()
     return RuleSet(
         rule_set_id=rule_set_id,
         metrics_version=str(payload["metrics_version"]),

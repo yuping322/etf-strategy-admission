@@ -115,7 +115,9 @@ def build_intent_snapshot(
         [column for column in ("security_code", "target_weight") if column in intents]
     ).copy()
     records = frame.to_dict(orient="records")
-    encoded = json.dumps(records, sort_keys=True, default=str, ensure_ascii=False).encode()
+    encoded = json.dumps(
+        records, sort_keys=True, default=str, ensure_ascii=False, allow_nan=False
+    ).encode()
     intent_hash = hashlib.sha256(encoded).hexdigest()
     total_risk = (
         float(

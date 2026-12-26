@@ -8,6 +8,8 @@ from typing import Any
 import pandas as pd
 
 from ...config import AdmissionConfig
+from ...core.io import read_table
+from ...core.parsing import coerce_finite_float
 from ...data.contracts import ETFDataProvider
 from ...primitives import atomic_write_text
 from ...review import (
@@ -114,9 +116,7 @@ def _write_portfolio_review_outputs(
                     strategy_version=right_key[1],
                 )
                 same_crash = pnl.get("same_crash_day_ratio", 0.0)
-                grid["same_crash_day_ratio"] = (
-                    float(same_crash) if isinstance(same_crash, (int, float)) else 0.0
-                )
+                grid["same_crash_day_ratio"] = coerce_finite_float(same_crash, 0.0)
                 grid["tracking_index_overlap"] = weight_overlap(
                     holding_groups.get(left_key, pd.DataFrame()),
                     holding_groups.get(right_key, pd.DataFrame()),
@@ -329,7 +329,7 @@ def _load_trial_matrix(
     if path.exists():
         return pd.read_parquet(path)
     csv_path = path.with_suffix(".csv")
-    return pd.read_csv(csv_path) if csv_path.exists() else None
+    return read_table(csv_path) if csv_path.exists() else None
 
 
 def _stamp_review(

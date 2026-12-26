@@ -33,6 +33,7 @@ def emit_json(
             sort_keys=sort_keys,
             ensure_ascii=ensure_ascii,
             default=default,
+            allow_nan=False,
         )
     )
 

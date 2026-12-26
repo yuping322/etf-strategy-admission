@@ -456,3 +456,115 @@ def test_core_never_imports_etf_strategy_lab() -> None:
                     ):
                         violations.append(f"{rel}:{node.lineno}: {alias.name}")
     assert violations == [], "Core must not import etf_strategy_lab:\n" + "\n".join(violations)
+
+
+def test_framework_ast_invariants_across_src_tools_scripts() -> None:
+    """Permanent AST guard: zero mutable defaults, bare except, unseeded RNG, or unsafe exec."""
+    repo_root = PACKAGE_ROOT.parents[1]
+    scan_dirs = [PACKAGE_ROOT, repo_root / "tools", repo_root / "scripts"]
+    violations: list[str] = []
+
+    for base in scan_dirs:
+        if not base.is_dir():
+            continue
+        for py_file in sorted(p for p in base.rglob("*.py") if "__pycache__" not in p.parts):
+            rel = py_file.relative_to(repo_root).as_posix()
+            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    defaults = [
+                        *node.args.defaults,
+                        *(d for d in node.args.kw_defaults if d is not None),
+                    ]
+                    for d in defaults:
+                        if isinstance(d, (ast.List, ast.Dict, ast.Set)):
+                            violations.append(
+                                f"{rel}:{node.lineno}: mutable default arg in {node.name}()"
+                            )
+                elif isinstance(node, ast.ExceptHandler) and node.type is None:
+                    violations.append(f"{rel}:{node.lineno}: bare except:")
+                elif isinstance(node, ast.Assert) and base == PACKAGE_ROOT:
+                    violations.append(f"{rel}:{node.lineno}: runtime assert in src/")
+                elif isinstance(node, ast.Call):
+                    if (
+                        isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "default_rng"
+                        and not node.args
+                        and not node.keywords
+                    ):
+                        violations.append(f"{rel}:{node.lineno}: unseeded default_rng()")
+                    fn = ast.unparse(node.func)
+                    if fn in ("eval", "exec", "pickle.loads", "pickle.load"):
+                        violations.append(f"{rel}:{node.lineno}: forbidden {fn}()")
+                    if fn == "yaml.load" and not any(kw.arg == "Loader" for kw in node.keywords):
+                        violations.append(f"{rel}:{node.lineno}: unsafe yaml.load() without Loader")
+                    if any(
+                        kw.arg == "shell"
+                        and isinstance(kw.value, ast.Constant)
+                        and kw.value.value is True
+                        for kw in node.keywords
+                    ):
+                        violations.append(f"{rel}:{node.lineno}: forbidden shell=True")
+
+    assert not violations, "Framework AST invariant violations:\n" + "\n".join(violations)
+
+
+def test_no_unqualified_json_dumps_in_production_modules() -> None:
+    """Prevent silent NaN/Infinity JSON emission across src/, tools/, and scripts/."""
+    repo_root = Path(__file__).resolve().parents[2]
+    scan_roots = (PACKAGE_ROOT, repo_root / "tools", repo_root / "scripts")
+    violations: list[str] = []
+    for root in scan_roots:
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            rel = path.relative_to(repo_root).as_posix()
+            if rel == "src/etf_strategy_admission/core/io.py":
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr in {"dumps", "dump"}
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "json"
+                ):
+                    kw_map = {kw.arg: ast.unparse(kw.value) for kw in node.keywords if kw.arg}
+                    if kw_map.get("allow_nan") != "False":
+                        violations.append(f"{rel}:{node.lineno}")
+    assert violations == [], (
+        "Production/tooling modules must pass allow_nan=False to json.dumps/dump "
+        "(or use core.io.write_json_atomic) to reject NaN/Infinity emission:\n"
+        + "\n".join(violations)
+    )
+
+
+def test_no_raw_pd_read_csv_in_src() -> None:
+    """Forbid raw pd.read_csv() in src/ outside core/io.py to preserve leading-zero codes."""
+    repo_root = Path(__file__).resolve().parents[2]
+    violations: list[str] = []
+    for path in sorted(PACKAGE_ROOT.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        rel = path.relative_to(repo_root).as_posix()
+        if rel == "src/etf_strategy_admission/core/io.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "read_csv"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id in {"pd", "pandas"}
+            ):
+                kw_map = {kw.arg: ast.unparse(kw.value) for kw in node.keywords if kw.arg}
+                if kw_map.get("dtype") != "CODE_COLUMN_DTYPES":
+                    violations.append(f"{rel}:{node.lineno}")
+    assert violations == [], (
+        "Production modules must use core.io.read_table instead of raw pd.read_csv:\n"
+        + "\n".join(violations)
+    )

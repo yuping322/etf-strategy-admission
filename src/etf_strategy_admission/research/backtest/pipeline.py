@@ -9,6 +9,7 @@ from typing import Any
 
 import pandas as pd
 
+from ...core.parsing import coerce_finite_int
 from ...data.contracts import ETFDataProvider
 from ...models import ExecutionScenario
 from ...portfolio.aggregator import PortfolioAllocator, _coerce_bool, load_portfolio_policy
@@ -52,7 +53,12 @@ def _resolve_run_dir(output_root: Path, run_id: str) -> Path:
 
 def _extract_positive_nav(day_row: Mapping[str, Any]) -> float | None:
     raw_nav = day_row.get("nav")
-    if isinstance(raw_nav, (int, float)) and math.isfinite(float(raw_nav)) and float(raw_nav) > 0:
+    if (
+        not isinstance(raw_nav, bool)
+        and isinstance(raw_nav, (int, float))
+        and math.isfinite(float(raw_nav))
+        and float(raw_nav) > 0
+    ):
         return float(raw_nav)
     return None
 
@@ -65,7 +71,7 @@ def _parse_lookback(
         if key in cfg:
             raw = cfg[key]
             break
-    return max(minimum, int(raw)) if isinstance(raw, (int, float, str)) else default
+    return coerce_finite_int(raw, default, minimum=minimum)
 
 
 def _step_sub_strategies(

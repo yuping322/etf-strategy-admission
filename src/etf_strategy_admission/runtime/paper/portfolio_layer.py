@@ -11,6 +11,7 @@ import pandas as pd
 from ...artifacts import sha256_file, write_json
 from ...config import StrategyAllocation
 from ...core.metrics import ASHARE_TRADING_DAYS_PER_YEAR
+from ...core.parsing import coerce_finite_int
 from ...portfolio.aggregator import PortfolioAllocator, load_portfolio_policy
 from ..state.forward import (
     ForwardStateCorruptionError,
@@ -204,7 +205,7 @@ def _run_portfolio_layer(
         realized_ann_vol: float | None = None
         if use_vol_overlay:
             raw_vlb = overlay_cfg.get("vol_lookback", overlay_cfg.get("lookback", 20))
-            vol_lookback = max(2, int(raw_vlb)) if isinstance(raw_vlb, (int, float, str)) else 20
+            vol_lookback = coerce_finite_int(raw_vlb, 20, minimum=2)
             try:
                 port_pnl = load_forward_daily_pnl(
                     portfolio_book_root,
@@ -241,21 +242,13 @@ def _run_portfolio_layer(
         strategy_returns_pit: pd.DataFrame | None = None
         if use_meta_weights or use_crash_vol_cap:
 
-            def _safe_lb(raw_val: object, default: int, minimum: int = 2) -> int:
-                if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float, str)):
-                    return default
-                try:
-                    parsed = float(raw_val)
-                except ValueError:
-                    return default
-                return max(minimum, int(parsed)) if math.isfinite(parsed) else default
-
             meta_cfg = policy.meta_weighting or {}
-            meta_lookback = _safe_lb(meta_cfg.get("lookback", 60), 60, minimum=5)
+            meta_lookback = coerce_finite_int(meta_cfg.get("lookback", 60), 60, minimum=5)
             crash_lb = max(
-                _safe_lb(crash_cap_cfg.get("vol_lookback", 30), 30),
-                _safe_lb(crash_cap_cfg.get("ma_lookback", 30), 30),
-                _safe_lb(crash_cap_cfg.get("short_return_lookback", 10), 10) + 2,
+                coerce_finite_int(crash_cap_cfg.get("vol_lookback", 30), 30, minimum=2),
+                coerce_finite_int(crash_cap_cfg.get("ma_lookback", 30), 30, minimum=2),
+                coerce_finite_int(crash_cap_cfg.get("short_return_lookback", 10), 10, minimum=2)
+                + 2,
             )
             meta_lookback = max(meta_lookback, crash_lb)
             paper_book_root = state_root / "paper"

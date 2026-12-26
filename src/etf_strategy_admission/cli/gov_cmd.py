@@ -603,7 +603,7 @@ def handle_data_bundle_verify(args: argparse.Namespace) -> int:
 def handle_data_bundle_export(args: argparse.Namespace) -> int:
     receipt = cli_attr("verify_installed_release")(cli_attr("load_lock")(args.analysis_v2_lock))
     if receipt["status"] != "PASS":
-        raise SystemExit(json.dumps(receipt, indent=2, sort_keys=True))
+        raise SystemExit(json.dumps(receipt, indent=2, sort_keys=True, allow_nan=False))
     export_provider = cli_attr("AnalysisV2ETFProvider").from_public_api()
     bundle_manifest = cli_attr("export_bundle")(
         export_provider,

@@ -13,6 +13,7 @@ import pandas as pd
 import yaml
 
 from ..accounting import TargetWeightAccount
+from ..core.parsing import coerce_finite_float, coerce_finite_int
 from ..execution import execute_rebalance
 from ..execution.contracts import ExecutionResult
 from ..models import ExecutionScenario
@@ -289,16 +290,10 @@ class PortfolioAllocator:
             return static_weights
 
         meta_cfg = self.policy.meta_weighting or {}
-        raw_lookback = meta_cfg.get("lookback", 60)
-        lookback = max(2, int(raw_lookback)) if isinstance(raw_lookback, (int, float, str)) else 60
-        raw_min_hist = meta_cfg.get("min_history", 5)
-        min_history = (
-            max(2, int(raw_min_hist)) if isinstance(raw_min_hist, (int, float, str)) else 5
-        )
-        raw_min_w = meta_cfg.get("min_weight", 0.0)
-        min_weight = float(raw_min_w) if isinstance(raw_min_w, (int, float, str)) else 0.0
-        raw_max_w = meta_cfg.get("max_weight", 1.0)
-        max_weight = float(raw_max_w) if isinstance(raw_max_w, (int, float, str)) else 1.0
+        lookback = coerce_finite_int(meta_cfg.get("lookback", 60), 60, minimum=2)
+        min_history = coerce_finite_int(meta_cfg.get("min_history", 5), 5, minimum=2)
+        min_weight = coerce_finite_float(meta_cfg.get("min_weight", 0.0), 0.0)
+        max_weight = coerce_finite_float(meta_cfg.get("max_weight", 1.0), 1.0)
 
         ordered_keys = [(spec.strategy_id, spec.version) for spec in self.policy.strategy_weights]
         matched = pd.DataFrame(
@@ -406,34 +401,14 @@ class PortfolioAllocator:
         )
         off_ret = matched.mul(norm_w, axis=1).sum(axis=1)
 
-        def _f(name: str, default: float) -> float:
-            val = cfg.get(name, default)
-            if isinstance(val, bool) or not isinstance(val, (int, float, str)):
-                return default
-            try:
-                parsed = float(val)
-            except ValueError:
-                return default
-            return parsed if math.isfinite(parsed) else default
-
-        def _i(name: str, default: int) -> int:
-            val = cfg.get(name, default)
-            if isinstance(val, bool) or not isinstance(val, (int, float, str)):
-                return default
-            try:
-                parsed = float(val)
-            except ValueError:
-                return default
-            return int(parsed) if math.isfinite(parsed) else default
-
         scale = compute_offensive_sleeve_crash_vol_scale(
             off_ret,
-            target_vol=_f("target_vol", 0.09),
-            vol_lookback=_i("vol_lookback", 30),
-            ma_lookback=_i("ma_lookback", 30),
-            short_return_lookback=_i("short_return_lookback", 10),
-            min_scale=_f("min_scale", 0.20),
-            min_history=_i("min_history", 15),
+            target_vol=coerce_finite_float(cfg.get("target_vol", 0.09), 0.09),
+            vol_lookback=coerce_finite_int(cfg.get("vol_lookback", 30), 30),
+            ma_lookback=coerce_finite_int(cfg.get("ma_lookback", 30), 30),
+            short_return_lookback=coerce_finite_int(cfg.get("short_return_lookback", 10), 10),
+            min_scale=coerce_finite_float(cfg.get("min_scale", 0.20), 0.20),
+            min_history=coerce_finite_int(cfg.get("min_history", 15), 15),
         )
         if not math.isfinite(scale) or scale >= 1.0 - 1e-12:
             return effective_weights
@@ -493,12 +468,9 @@ class PortfolioAllocator:
             and realized_ann_vol is not None
             and raw_weights
         ):
-            raw_tv = overlay_cfg.get("target_vol", 0.10)
-            target_vol = float(raw_tv) if isinstance(raw_tv, (int, float, str)) else 0.10
-            raw_vf = overlay_cfg.get("vol_floor", 0.05)
-            vol_floor = float(raw_vf) if isinstance(raw_vf, (int, float, str)) else 0.05
-            raw_ms = overlay_cfg.get("max_scale", 1.0)
-            max_scale = float(raw_ms) if isinstance(raw_ms, (int, float, str)) else 1.0
+            target_vol = coerce_finite_float(overlay_cfg.get("target_vol", 0.10), 0.10)
+            vol_floor = coerce_finite_float(overlay_cfg.get("vol_floor", 0.05), 0.05)
+            max_scale = coerce_finite_float(overlay_cfg.get("max_scale", 1.0), 1.0)
             raw_def = overlay_cfg.get("defensive_code", "511010.SH")
             defensive_code = (
                 str(raw_def).strip() if raw_def is not None and str(raw_def).strip() else None

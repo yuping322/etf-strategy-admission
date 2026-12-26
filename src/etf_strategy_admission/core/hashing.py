@@ -62,7 +62,9 @@ def sha256_dataframe(df: pd.DataFrame) -> str:
     header = [[str(col), str(work[col].dtype)] for col in cols]
     digest = hashlib.sha256()
     digest.update(
-        json.dumps(header, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        json.dumps(header, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode(
+            "utf-8"
+        )
     )
     digest.update(b"\n")
     digest.update(f"{len(work)}\n".encode())

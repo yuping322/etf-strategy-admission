@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import importlib.util
 import math
+import os
 from typing import Any, overload
 
 import numpy as np
@@ -125,6 +127,43 @@ def coerce_finite_int(
     return max(minimum, result) if minimum is not None else result
 
 
+
+_VALID_DATA_ENGINES = frozenset({"auto", "qdata", "legacy"})
+
+
+def resolve_data_engine(
+    engine: str | None = None,
+    *,
+    env_var: str = "ETF_ADMISSION_DATA_ENGINE",
+    qdata_available: bool | None = None,
+) -> str:
+    """Resolve data export/sync engine ('qdata' or 'legacy') with fail-closed validation.
+
+    CLI ``--engine`` (when not ``None``) takes precedence over ``env_var``;
+    when both are omitted, defaults to ``"auto"`` (``"qdata"`` if
+    ``qdata.export.etf_bundle`` is importable, else ``"legacy"``).
+    Invalid engine names raise ``ValueError`` instead of silently falling back.
+    """
+    raw = engine if engine is not None else os.environ.get(env_var, "auto")
+    mode = str(raw).strip().lower()
+    if not mode:
+        mode = "auto"
+    if mode not in _VALID_DATA_ENGINES:
+        raise ValueError(
+            f"Unsupported data engine {raw!r}; expected one of {sorted(_VALID_DATA_ENGINES)}"
+        )
+    if mode == "qdata":
+        return "qdata"
+    if mode == "legacy":
+        return "legacy"
+    if qdata_available is not None:
+        return "qdata" if qdata_available else "legacy"
+    try:
+        has_qdata = importlib.util.find_spec("qdata.export.etf_bundle") is not None
+    except (ImportError, ModuleNotFoundError, ValueError):
+        has_qdata = False
+    return "qdata" if has_qdata else "legacy"
+
 @overload
 def normalize_trade_date(values: pd.Series) -> pd.Series: ...
 
@@ -173,4 +212,5 @@ __all__ = [
     "parse_strict_bool",
     "parse_strict_bool_series",
     "require_finite_float",
+    "resolve_data_engine",
 ]

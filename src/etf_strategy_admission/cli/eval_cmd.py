@@ -210,27 +210,37 @@ def handle_evaluate(args: argparse.Namespace) -> int:
     registry: StrategyRegistry
     if args.fixture:
         provider = cli_attr("fixture_provider")()
-        registry = cli_attr("fixture_registry")(project_root)
+        registry = (
+            cli_attr("discover_installed_strategy_registry")(provider.instrument_master())
+            if args.installed_registry
+            else cli_attr("fixture_registry")(project_root)
+        )
     elif args.parquet_root is not None:
         provider = cli_attr("ParquetETFProvider")(
             args.parquet_root,
             require_manifest=args.require_bundle_manifest or config.require_bundle_manifest,
         )
-        registry = cli_attr("discover_strategy_registry")(
-            project_root, provider.instrument_master()
+        registry = (
+            cli_attr("discover_installed_strategy_registry")(provider.instrument_master())
+            if args.installed_registry
+            else cli_attr("discover_strategy_registry")(
+                project_root, provider.instrument_master()
+            )
         )
     elif args.analysis_v2:
         receipt = cli_attr("verify_installed_release")(cli_attr("load_lock")(args.analysis_v2_lock))
         if receipt["status"] != "PASS":
             raise SystemExit(json.dumps(receipt, indent=2, sort_keys=True, allow_nan=False))
         provider = cli_attr("AnalysisV2ETFProvider").from_public_api()
-        registry = cli_attr("discover_strategy_registry")(
-            project_root, provider.instrument_master()
+        registry = (
+            cli_attr("discover_installed_strategy_registry")(provider.instrument_master())
+            if args.installed_registry
+            else cli_attr("discover_strategy_registry")(
+                project_root, provider.instrument_master()
+            )
         )
     else:
         raise SystemExit("choose one of --fixture, --parquet-root or --analysis-v2")
-    if args.installed_registry:
-        registry = cli_attr("discover_installed_strategy_registry")(provider.instrument_master())
     if not args.fixture:
         registry_receipt = cli_attr("verify_registry_lock")(
             args.registry_lock,

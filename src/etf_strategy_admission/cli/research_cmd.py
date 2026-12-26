@@ -94,6 +94,8 @@ def handle_portfolio_backtest(args: argparse.Namespace) -> int:
         args.parquet_root,
         require_manifest=bool(args.require_bundle_manifest),
     )
+    if args.installed_registry and args.strategy_root is not None:
+        raise SystemExit("--installed-registry and --strategy-root are mutually exclusive")
     if args.installed_registry:
         bt_registry = cli_attr("discover_installed_strategy_registry")(
             bt_provider.instrument_master()

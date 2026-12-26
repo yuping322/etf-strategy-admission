@@ -568,3 +568,34 @@ def test_no_raw_pd_read_csv_in_src() -> None:
         "Production modules must use core.io.read_table instead of raw pd.read_csv:\n"
         + "\n".join(violations)
     )
+
+
+def test_shell_scripts_do_not_unconditionally_copy_removed_v3_paths() -> None:
+    """Prevent v3.0.0 split regressions where tools/*.sh copies removed strategies/ or scripts."""
+    repo_root = Path(__file__).resolve().parents[2]
+    tools_dir = repo_root / "tools"
+    violations: list[str] = []
+    for sh_path in sorted(tools_dir.glob("*.sh")):
+        lines = sh_path.read_text(encoding="utf-8").splitlines()
+        for idx, line in enumerate(lines, 1):
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                continue
+            prev = lines[idx - 2].strip() if idx >= 2 else ""
+            if "refresh_strategy_wheels.sh" in stripped and not (
+                stripped.startswith("if ") or prev.startswith("if [ -f")
+            ):
+                violations.append(
+                    f"{sh_path.relative_to(repo_root)}:{idx}: unguarded refresh_strategy_wheels.sh"
+                )
+            if (
+                "rsync" in stripped
+                and '"/strategies"' in stripped.replace("$REPO_ROOT/strategies", '"/strategies"')
+                and not prev.startswith("if [ -d")
+            ):
+                violations.append(
+                    f"{sh_path.relative_to(repo_root)}:{idx}: unguarded strategies/ rsync"
+                )
+    assert violations == [], "Unconditional references to removed v3.0.0 paths:\n" + "\n".join(
+        violations
+    )

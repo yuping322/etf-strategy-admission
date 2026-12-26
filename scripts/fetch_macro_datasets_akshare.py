@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from etf_strategy_admission.core.parsing import resolve_data_engine
 from etf_strategy_admission.data.bundle import write_bundle_manifest
 
 _MANIFEST_METADATA_KEYS = (
@@ -436,8 +437,8 @@ def main() -> None:
     parser.add_argument(
         "--engine",
         choices=["auto", "qdata", "legacy"],
-        default="auto",
-        help="macro sync engine (default: auto -> qdata when installed, else legacy)",
+        default=None,
+        help="macro sync engine (default: $ETF_ADMISSION_DATA_ENGINE or auto)",
     )
     args = parser.parse_args()
 
@@ -455,16 +456,7 @@ def main() -> None:
             "Pass --rebuild-manifest to rebuild the manifest cleanly after writing."
         )
 
-    mode = (args.engine or os.environ.get("ETF_ADMISSION_DATA_ENGINE", "auto")).strip().lower()
-    use_qdata = mode == "qdata"
-    if mode == "auto":
-        try:
-            import qdata.export.etf_bundle  # noqa: F401
-
-            use_qdata = True
-        except ImportError:
-            use_qdata = False
-    if use_qdata:
+    if resolve_data_engine(args.engine) == "qdata":
         from qdata.export.etf_bundle import sync_macro_datasets_to_bundle
 
         written = sync_macro_datasets_to_bundle(

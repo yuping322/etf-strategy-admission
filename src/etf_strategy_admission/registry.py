@@ -74,6 +74,8 @@ def discover_strategy_registry(
     root = strategy_root.resolve() if strategy_root is not None else (project_root / "strategies")
     registry = StrategyRegistry()
     if not root.exists():
+        if strategy_root is not None:
+            raise FileNotFoundError(f"strategy_root directory not found: {root}")
         return registry
     for card_path in sorted(root.rglob("strategy.yaml")):
         card = load_card(card_path)

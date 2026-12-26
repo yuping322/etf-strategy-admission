@@ -41,6 +41,7 @@ from fetch_tencent_etf_bundle import (
     selected_nav_codes,
 )
 
+from etf_strategy_admission.core.parsing import resolve_data_engine
 from etf_strategy_admission.data.bundle import (
     DATASET_READINESS_POLICY,
     verify_bundle_manifest,
@@ -1229,20 +1230,11 @@ def main() -> None:
     parser.add_argument(
         "--engine",
         choices=["auto", "qdata", "legacy"],
-        default="auto",
-        help="data update engine (default: auto -> qdata when installed, else legacy)",
+        default=None,
+        help="data update engine (default: $ETF_ADMISSION_DATA_ENGINE or auto)",
     )
     args = parser.parse_args()
-    mode = (args.engine or os.environ.get("ETF_ADMISSION_DATA_ENGINE", "auto")).strip().lower()
-    use_qdata = mode == "qdata"
-    if mode == "auto":
-        try:
-            import qdata.export.etf_bundle  # noqa: F401
-
-            use_qdata = True
-        except ImportError:
-            use_qdata = False
-    if use_qdata:
+    if resolve_data_engine(args.engine) == "qdata":
         from qdata.export.etf_bundle import update_etf_pit_bundle
 
         _assert_post_close_cutoff(

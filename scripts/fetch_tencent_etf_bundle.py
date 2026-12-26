@@ -22,6 +22,7 @@ from pathlib import Path
 import pandas as pd
 
 from etf_strategy_admission.core.io import _reject_json_constant
+from etf_strategy_admission.core.parsing import resolve_data_engine
 from etf_strategy_admission.data.bundle import verify_bundle_manifest, write_bundle_manifest
 from etf_strategy_admission.data.fetchers import (
     EastmoneyKlineFetcher,
@@ -663,21 +664,8 @@ def write_bundle(
 
 
 
-def _qdata_exporter_available() -> bool:
-    try:
-        import qdata.export.etf_bundle  # noqa: F401
-    except ImportError:
-        return False
-    return True
-
-
 def _resolve_engine(engine: str | None = None) -> str:
-    mode = (engine or os.environ.get("ETF_ADMISSION_DATA_ENGINE", "auto")).strip().lower()
-    if mode == "qdata":
-        return "qdata"
-    if mode == "legacy":
-        return "legacy"
-    return "qdata" if _qdata_exporter_available() else "legacy"
+    return resolve_data_engine(engine)
 
 
 def main() -> None:
@@ -725,8 +713,8 @@ def main() -> None:
     parser.add_argument(
         "--engine",
         choices=["auto", "qdata", "legacy"],
-        default="auto",
-        help="data export engine (default: auto -> qdata when installed, else legacy)",
+        default=None,
+        help="data export engine (default: $ETF_ADMISSION_DATA_ENGINE or auto)",
     )
     args = parser.parse_args()
     if _resolve_engine(args.engine) == "qdata":

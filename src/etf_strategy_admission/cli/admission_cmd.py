@@ -190,6 +190,8 @@ def handle_admit_check(args: argparse.Namespace) -> int:
         )
         return 2
 
+    if args.installed_registry and args.strategy_root is not None:
+        raise SystemExit("--installed-registry and --strategy-root are mutually exclusive")
     if args.installed_registry:
         registry = discover_installed_strategy_registry(instruments)
     else:
@@ -268,6 +270,8 @@ def handle_passport_verify(args: argparse.Namespace) -> int:
             instruments = ParquetETFProvider(args.parquet_root).instrument_master()
         else:
             instruments = fixture_provider().instrument_master()
+        if args.installed_registry and args.strategy_root is not None:
+            raise SystemExit("--installed-registry and --strategy-root are mutually exclusive")
         if args.installed_registry:
             registry = discover_installed_strategy_registry(instruments)
         else:

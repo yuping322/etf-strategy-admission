@@ -36,7 +36,9 @@ if [ ! -d "$STRATEGY_WHEEL_SOURCE" ]; then
 fi
 /usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' "$REPO_ROOT/src" "$BUILD_ROOT/source/"
 /usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' "$REPO_ROOT/config" "$BUILD_ROOT/source/"
-/usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' "$REPO_ROOT/strategies" "$BUILD_ROOT/source/"
+if [ -d "$REPO_ROOT/strategies" ]; then
+  /usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' "$REPO_ROOT/strategies" "$BUILD_ROOT/source/"
+fi
 /usr/bin/rsync -a --exclude '__pycache__' --exclude '*.pyc' "$REPO_ROOT/dependency" "$BUILD_ROOT/source/"
 cp "$REPO_ROOT/pyproject.toml" "$REPO_ROOT/uv.lock" "$BUILD_ROOT/source/"
 cp "$REPO_ROOT/tools/run_daily_paper_cron.sh" "$BUILD_ROOT/source/tools/"
@@ -44,7 +46,9 @@ cp "$REPO_ROOT/tools/run_personal_forward_cron.sh" "$BUILD_ROOT/source/tools/"
 cp "$REPO_ROOT/tools/install_personal_forward_crontab.sh" "$BUILD_ROOT/source/tools/"
 cp "$REPO_ROOT/tools/release_integrity.py" "$BUILD_ROOT/source/tools/"
 cp "$REPO_ROOT/tools/notify_webhook.py" "$BUILD_ROOT/source/tools/"
-cp "$REPO_ROOT/tools/refresh_strategy_wheels.sh" "$BUILD_ROOT/source/tools/"
+if [ -f "$REPO_ROOT/tools/refresh_strategy_wheels.sh" ]; then
+  cp "$REPO_ROOT/tools/refresh_strategy_wheels.sh" "$BUILD_ROOT/source/tools/"
+fi
 cp "$REPO_ROOT/scripts/fetch_tencent_etf_bundle.py" "$BUILD_ROOT/source/scripts/"
 cp "$REPO_ROOT/scripts/update_tencent_etf_bundle.py" "$BUILD_ROOT/source/scripts/"
 
@@ -112,7 +116,7 @@ payload = {
 }
 payload.update(release_integrity.config_digests(target))
 (target / "release_manifest.json").write_text(
-    json.dumps(payload, indent=2, sort_keys=True) + "\n",
+    json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n",
     encoding="utf-8",
 )
 PY

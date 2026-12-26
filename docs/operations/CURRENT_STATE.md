@@ -1,5 +1,12 @@
 # 当前状态
 
+## 2026-12-26 · R14：第 7–9 轮框架加固（qdata 引擎解析、v3.0.0 发布构建与 `Asia/Shanghai` 日期规范化 SSOT）
+
+- **Round 7（`72b50d7`）**：在 `core/parsing.py` 新增 `resolve_data_engine` SSOT，修复过渡采集脚本的 `qdata` 环境变量遮蔽问题；修复 `tools/build_daily_release.sh` 在 `v3.0.0` 拆仓后的悬空拷贝；为 `registry.py` 与 `cli/{admission,eval,research}_cmd.py` 补齐 fail-closed `strategy_root` 检查及子进程测试环境透传。
+- **Round 8（`f784fb5`）**：将 `src/` 内全部 22 处裸 `.dt.normalize()` 收口至 `Asia/Shanghai` 口径的 `normalize_trade_date` SSOT，并新增全量 `src/` AST 门禁与金丝雀测试。
+- **Round 9（`f061d2d`）**：在 `core/parsing.py` 新增 `require_trade_date`，将 `accounting/`、`admission/`、`core/`、`data/`、`execution/`、`intent/`、`portfolio/`、`runtime/` 的标量 `Timestamp` / `DatetimeIndex` 规范化统一收口至 `Asia/Shanghai` SSOT，并扩展 AST 门禁与金丝雀回归测试。
+- **零触碰红线**：未修改 `.github/workflows/paper-*`、`paper-state/*` 或 `dependency/*.lock.yaml`。
+
 ## 2026-12-26 · R13：第 6 轮框架级加固迁入 `v3.0.0`（JSON 读写对称、规范 `read_table` SSOT、安全数值强转与永久 AST 门禁）
 
 - **范围与双仓对齐**：从 `etf_strategy_admission_round6_hardening_on_754af8b.patch` 精选迁入本仓现存 25 个核心/脚本/工具/测试文件（未恢复已拆分至 `etf-strategy-lab` 的 7 个脚本；那 7 个脚本的 `allow_nan=False` 加固已在 `etf-strategy-lab` 独立提交）。

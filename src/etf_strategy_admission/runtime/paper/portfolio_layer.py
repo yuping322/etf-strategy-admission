@@ -11,7 +11,7 @@ import pandas as pd
 from ...artifacts import sha256_file, write_json
 from ...config import StrategyAllocation
 from ...core.metrics import ASHARE_TRADING_DAYS_PER_YEAR
-from ...core.parsing import coerce_finite_int
+from ...core.parsing import coerce_finite_int, normalize_trade_date
 from ...portfolio.aggregator import PortfolioAllocator, load_portfolio_policy
 from ..state.forward import (
     ForwardStateCorruptionError,
@@ -96,7 +96,7 @@ def _run_portfolio_layer(
         )
     trade_date_str = as_of.date().isoformat()
     prices = frames["etf_market_daily"].copy()
-    prices["trade_date"] = pd.to_datetime(prices["trade_date"])
+    prices["trade_date"] = normalize_trade_date(prices["trade_date"])
 
     state = load_forward_state(portfolio_book_root, portfolio_id, config.initial_capital)
     portfolio_alloc = StrategyAllocation(
@@ -221,7 +221,7 @@ def _run_portfolio_layer(
                 and "trade_date" in port_pnl.columns
                 and "nav" in port_pnl.columns
             ):
-                td_series = pd.to_datetime(port_pnl["trade_date"], errors="coerce")
+                td_series = normalize_trade_date(port_pnl["trade_date"])
                 nav_series = pd.to_numeric(port_pnl["nav"], errors="coerce")
                 pit_mask = (
                     td_series.notna() & td_series.lt(as_of) & nav_series.notna() & nav_series.gt(0)
@@ -270,7 +270,7 @@ def _run_portfolio_layer(
                     or "nav" not in sub_pnl.columns
                 ):
                     continue
-                sub_td = pd.to_datetime(sub_pnl["trade_date"], errors="coerce")
+                sub_td = normalize_trade_date(sub_pnl["trade_date"])
                 sub_nav = pd.to_numeric(sub_pnl["nav"], errors="coerce")
                 sub_mask = sub_td.notna() & sub_td.lt(as_of) & sub_nav.notna() & sub_nav.gt(0)
                 sub_pit = (

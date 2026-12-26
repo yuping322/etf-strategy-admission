@@ -12,6 +12,7 @@ import pandas as pd
 
 from ...accounting import TargetWeightAccount
 from ...core.metrics import ASHARE_TRADING_DAYS_PER_YEAR
+from ...core.parsing import normalize_trade_date
 from ...data.universe import build_membership, load_universe_definition
 from ...data.views import StrategyDataView
 from ...intent.validation import validate_intents
@@ -286,7 +287,16 @@ def compute_realized_ann_vol(
     vol_lookback: int,
 ) -> float | None:
     """Compute trailing annualized portfolio volatility strictly prior to dt."""
-    prior_navs = [nav for d, nav in portfolio_nav_history if d < dt]
+    dt_norm = normalize_trade_date(dt)
+    prior_pairs = sorted(
+        (
+            (d_norm, nav)
+            for d, nav in portfolio_nav_history
+            if pd.notna(d_norm := normalize_trade_date(d)) and d_norm < dt_norm
+        ),
+        key=lambda item: item[0],
+    )
+    prior_navs = [nav for _, nav in prior_pairs]
     if len(prior_navs) < 3:
         return None
     rets = (
@@ -307,9 +317,17 @@ def build_strategy_returns_pit(
     meta_lookback: int,
 ) -> pd.DataFrame | None:
     """Build point-in-time component return matrix strictly prior to dt."""
+    dt_norm = normalize_trade_date(dt)
     ret_cols: dict[tuple[str, str], pd.Series] = {}
     for state in states:
-        prior_sub = [(d, nav) for d, nav in state.nav_history if d < dt]
+        prior_sub = sorted(
+            (
+                (d_norm, nav)
+                for d, nav in state.nav_history
+                if pd.notna(d_norm := normalize_trade_date(d)) and d_norm < dt_norm
+            ),
+            key=lambda item: item[0],
+        )
         if len(prior_sub) >= 3:
             idx_dates = pd.DatetimeIndex([d for d, _ in prior_sub])
             sub_s = pd.Series([nav for _, nav in prior_sub], index=idx_dates, dtype=float)

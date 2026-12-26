@@ -744,3 +744,84 @@ def test_c18_tz_aware_scalar_trade_dates_do_not_crash_comparisons() -> None:
     )
     div = acct.apply_corporate_actions(tz_scalar, ca)
     assert abs(div - 100.0) < 1e-9
+
+
+@pytest.mark.canary
+def test_c19_pit_views_and_metrics_resist_tz_leakage_unsorted_and_inf() -> None:
+    """C-19: StrategyDataView blocks UTC future leakage; metrics/vol handle unsorted & inf."""
+    import math
+
+    from etf_strategy_admission.data.views import StrategyDataView
+    from etf_strategy_admission.research.backtest.weights import compute_realized_ann_vol
+    from etf_strategy_admission.review.metrics import metrics
+
+    inst = pd.DataFrame(
+        {
+            "security_code": ["510300"],
+            "listing_date": ["2012-05-28"],
+        }
+    )
+    # 2025-01-03 18:00:00Z == 2025-01-04 02:00:00 Asia/Shanghai (> as_of 2025-01-03)
+    px_future_utc = pd.DataFrame(
+        {
+            "trade_date": pd.to_datetime(["2025-01-02T07:00:00Z", "2025-01-03T18:00:00Z"]),
+            "security_code": ["510300", "510300"],
+            "close": [4.0, 4.1],
+        }
+    )
+    with pytest.raises(ValueError, match="future prices"):
+        StrategyDataView(
+            px_future_utc,
+            inst,
+            pd.Timestamp("2025-01-03"),
+            pd.Timestamp("2025-01-03 16:00:00+08:00"),
+        )
+
+    # Same-day UTC timestamp (2025-01-03 07:00Z == 2025-01-03 15:00 Shanghai) passes cleanly
+    px_valid_utc = pd.DataFrame(
+        {
+            "trade_date": pd.to_datetime(["2025-01-02T07:00:00Z", "2025-01-03T07:00:00Z"]),
+            "security_code": ["510300", "510300"],
+            "close": [4.0, 4.1],
+        }
+    )
+    view = StrategyDataView(
+        px_valid_utc,
+        inst,
+        pd.Timestamp("2025-01-03"),
+        pd.Timestamp("2025-01-03 16:00:00+08:00"),
+    )
+    assert view.as_of == pd.Timestamp("2025-01-03")
+
+    # review.metrics sorts by trade_date and sanitizes inf
+    sorted_daily = pd.DataFrame(
+        {
+            "trade_date": ["2025-01-02", "2025-01-03", "2025-01-06"],
+            "net_return": [0.10, -0.20, 0.05],
+        }
+    )
+    unsorted_daily = sorted_daily.iloc[[2, 0, 1]].reset_index(drop=True)
+    m_sorted = metrics(sorted_daily)
+    m_unsorted = metrics(unsorted_daily)
+    assert abs(m_sorted["max_drawdown"] - m_unsorted["max_drawdown"]) < 1e-12
+
+    inf_daily = pd.DataFrame(
+        {
+            "trade_date": ["2025-01-02", "2025-01-03", "2025-01-06"],
+            "net_return": [0.01, float("inf"), -0.02],
+        }
+    )
+    m_inf = metrics(inf_daily)
+    assert all(math.isfinite(v) for v in m_inf.values())
+
+    # compute_realized_ann_vol handles unsorted + tz-aware history
+    hist_sorted = [
+        (pd.Timestamp("2025-01-02T07:00:00Z"), 1.00),
+        (pd.Timestamp("2025-01-03T07:00:00Z"), 1.02),
+        (pd.Timestamp("2025-01-06T07:00:00Z"), 0.99),
+        (pd.Timestamp("2025-01-07T07:00:00Z"), 1.01),
+    ]
+    vol_s = compute_realized_ann_vol(hist_sorted, pd.Timestamp("2025-01-08"), 10)
+    vol_u = compute_realized_ann_vol(list(reversed(hist_sorted)), pd.Timestamp("2025-01-08"), 10)
+    assert vol_s is not None and vol_u is not None
+    assert abs(vol_s - vol_u) < 1e-12

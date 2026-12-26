@@ -13,6 +13,7 @@ from pathlib import Path
 import pandas as pd
 
 from ..core.io import read_table
+from ..core.parsing import normalize_trade_date, require_trade_date
 from .bundle import verify_bundle_manifest
 from .contracts import validate_instrument_master, validate_price_panel
 
@@ -46,8 +47,10 @@ class ParquetETFProvider:
         return self._instruments.copy()
 
     def prices(self, start: str, end: str) -> pd.DataFrame:
-        dates = pd.to_datetime(self._prices["trade_date"])
-        return self._prices.loc[dates.between(pd.Timestamp(start), pd.Timestamp(end))].copy()
+        dates = normalize_trade_date(self._prices["trade_date"])
+        start_ts = require_trade_date(start, "start")
+        end_ts = require_trade_date(end, "end")
+        return self._prices.loc[dates.between(start_ts, end_ts)].copy()
 
     def calendar(self, start: str, end: str) -> pd.DataFrame:
         frame = self.prices(start, end)
@@ -89,11 +92,15 @@ class ParquetETFProvider:
                 )
             return None
         if "trade_date" in frame.columns:
-            dates = pd.to_datetime(frame["trade_date"], errors="coerce")
-            frame = frame.loc[dates.between(pd.Timestamp(start), pd.Timestamp(end))].copy()
+            dates = normalize_trade_date(frame["trade_date"])
+            start_ts = require_trade_date(start, "start")
+            end_ts = require_trade_date(end, "end")
+            frame = frame.loc[dates.between(start_ts, end_ts)].copy()
         elif "ex_date" in frame.columns:
-            dates = pd.to_datetime(frame["ex_date"], errors="coerce")
-            frame = frame.loc[dates.between(pd.Timestamp(start), pd.Timestamp(end))].copy()
+            dates = normalize_trade_date(frame["ex_date"])
+            start_ts = require_trade_date(start, "start")
+            end_ts = require_trade_date(end, "end")
+            frame = frame.loc[dates.between(start_ts, end_ts)].copy()
         return frame
 
     def benchmark_returns(self, benchmark_id: str, start: str, end: str) -> pd.DataFrame:
@@ -104,10 +111,11 @@ class ParquetETFProvider:
         required = {"benchmark_id", "trade_date", "benchmark_return"}
         if not required.issubset(frame.columns):
             return pd.DataFrame(columns=["trade_date", "benchmark_return"])
-        dates = pd.to_datetime(frame["trade_date"])
+        dates = normalize_trade_date(frame["trade_date"])
+        start_ts = require_trade_date(start, "start")
+        end_ts = require_trade_date(end, "end")
         return frame.loc[
-            frame["benchmark_id"].eq(benchmark_id)
-            & dates.between(pd.Timestamp(start), pd.Timestamp(end)),
+            frame["benchmark_id"].eq(benchmark_id) & dates.between(start_ts, end_ts),
             ["trade_date", "benchmark_return"],
         ].copy()
 
@@ -119,9 +127,11 @@ class ParquetETFProvider:
         required = {"trade_date", "security_code", "benchmark_return"}
         if not required.issubset(frame.columns):
             return pd.DataFrame(columns=["trade_date", "security_code", "benchmark_return"])
-        dates = pd.to_datetime(frame["trade_date"])
+        dates = normalize_trade_date(frame["trade_date"])
+        start_ts = require_trade_date(start, "start")
+        end_ts = require_trade_date(end, "end")
         return frame.loc[
-            dates.between(pd.Timestamp(start), pd.Timestamp(end)),
+            dates.between(start_ts, end_ts),
             ["trade_date", "security_code", "benchmark_return"],
         ].copy()
 
@@ -134,9 +144,11 @@ class ParquetETFProvider:
         required = {"trade_date", "market_open"}
         if not required.issubset(frame.columns):
             return pd.DataFrame(columns=["trade_date", "market_open"])
-        dates = pd.to_datetime(frame["trade_date"])
+        dates = normalize_trade_date(frame["trade_date"])
+        start_ts = require_trade_date(start, "start")
+        end_ts = require_trade_date(end, "end")
         return frame.loc[
-            dates.between(pd.Timestamp(start), pd.Timestamp(end)),
+            dates.between(start_ts, end_ts),
             ["trade_date", "market_open"],
         ].copy()
 

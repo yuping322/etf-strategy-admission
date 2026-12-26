@@ -457,6 +457,41 @@ def test_no_raw_timestamp_or_dti_normalize_in_src() -> None:
     )
 
 
+def test_no_raw_to_datetime_on_trade_date_in_pit_boundaries() -> None:
+    """AST guard: PIT views, parquet provider, and paper runtime must use normalize_trade_date."""
+    repo_root = Path(__file__).resolve().parents[2]
+    guarded_files = (
+        "src/etf_strategy_admission/data/views.py",
+        "src/etf_strategy_admission/data/parquet_provider.py",
+        "src/etf_strategy_admission/runtime/paper/scheduler.py",
+        "src/etf_strategy_admission/runtime/paper/portfolio_layer.py",
+    )
+    violations: list[str] = []
+    for rel in guarded_files:
+        py_file = repo_root / rel
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and ast.unparse(node.func) in (
+                "pd.to_datetime",
+                "to_datetime",
+            ):
+                call_src = ast.unparse(node)
+                if "trade_date" in call_src or "ex_date" in call_src:
+                    violations.append(f"{rel}:{node.lineno}: use core.parsing.normalize_trade_date")
+    assert not violations, (
+        "Raw pd.to_datetime on trade_date/ex_date in PIT boundary:\n"
+        + "\n".join(violations)
+    )
+
+
+def test_review_metrics_reexports_core_max_drawdown() -> None:
+    """SSOT guard: review.metrics.max_drawdown must be core.metrics.max_drawdown."""
+    from etf_strategy_admission.core.metrics import max_drawdown as core_mdd
+    from etf_strategy_admission.review.metrics import max_drawdown as review_mdd
+
+    assert review_mdd is core_mdd
+
+
 def test_no_implicit_encoding_in_text_io() -> None:
     """Require explicit encoding= on Path.read_text/write_text across src/, tools/, scripts/."""
     repo_root = Path(__file__).resolve().parents[2]

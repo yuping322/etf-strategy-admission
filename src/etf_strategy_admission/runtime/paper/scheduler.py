@@ -571,7 +571,7 @@ def _run_daily_paper_locked(
     instruments = provider.instrument_master()
     validate_instrument_master(instruments)
     validate_price_panel(prices)
-    prices["trade_date"] = pd.to_datetime(prices["trade_date"])
+    prices["trade_date"] = normalize_trade_date(prices["trade_date"])
     today = _trading_date(pd.Timestamp.now(tz=config.timezone), timezone=config.timezone)
     latest_price_date = _trading_date(prices["trade_date"].max(), timezone=config.timezone)
     earliest_price_date = _trading_date(prices["trade_date"].min(), timezone=config.timezone)
@@ -922,9 +922,9 @@ def _run_one(
             blocks.append(f"missing_dataset:{dataset}")
             continue
         if "trade_date" in frame:
-            dates = pd.to_datetime(frame["trade_date"], errors="coerce").dropna()
+            dates = normalize_trade_date(frame["trade_date"]).dropna()
             min_fresh_date = t_minus_1_floor if dataset in t_minus_1_datasets else as_of
-            if dates.empty or dates.max().normalize() < min_fresh_date:
+            if dates.empty or dates.max() < min_fresh_date:
                 blocks.append(f"stale_dataset:{dataset}")
             required_sessions = profile.required_history_sessions.get(dataset)
             actual_sessions = int(dates.nunique())
@@ -936,9 +936,11 @@ def _run_one(
     if config.evidence_mode in {"official", "automated"} and (
         market_frame is None
         or "known_at" not in market_frame.columns
-        or pd.to_datetime(
-            market_frame.loc[pd.to_datetime(market_frame["trade_date"]).eq(as_of), "known_at"],
-            errors="coerce",
+        or _to_utc_series(
+            market_frame.loc[
+                normalize_trade_date(market_frame["trade_date"]).eq(as_of), "known_at"
+            ],
+            default_tz="Asia/Shanghai",
         )
         .dropna()
         .empty
@@ -992,7 +994,7 @@ def _run_one(
         }
 
     prices = frames["etf_market_daily"].copy()
-    prices["trade_date"] = pd.to_datetime(prices["trade_date"])
+    prices["trade_date"] = normalize_trade_date(prices["trade_date"])
     settlement: dict[str, Any] = {}
     if state.last_plan_date:
         resolved_basis = str(getattr(provider, "price_basis", "qfq_legacy") or "qfq_legacy")
@@ -1062,13 +1064,13 @@ def _run_one(
     bounded: dict[str, pd.DataFrame] = {}
     for name, frame in frames.items():
         if "trade_date" in frame.columns:
-            cur = frame.loc[pd.to_datetime(frame["trade_date"]).le(as_of)].copy()
+            cur = frame.loc[normalize_trade_date(frame["trade_date"]).le(as_of)].copy()
             if "known_at" in cur.columns and not cur.empty:
                 known_utc = _to_utc_series(cur["known_at"], default_tz="Asia/Shanghai")
                 cur = cur.loc[known_utc.le(cutoff_utc)]
             bounded[name] = cur
         elif "ex_date" in frame.columns:
-            cur = frame.loc[pd.to_datetime(frame["ex_date"], errors="coerce").le(as_of)].copy()
+            cur = frame.loc[normalize_trade_date(frame["ex_date"]).le(as_of)].copy()
             if "known_at" in cur.columns and not cur.empty:
                 known_utc = _to_utc_series(cur["known_at"], default_tz="Asia/Shanghai")
                 cur = cur.loc[known_utc.le(cutoff_utc)]
@@ -1105,7 +1107,7 @@ def _run_one(
     if not blocks and scheduled:
         as_of_close = (
             bounded["etf_market_daily"]
-            .loc[pd.to_datetime(bounded["etf_market_daily"]["trade_date"]).eq(as_of)]
+            .loc[normalize_trade_date(bounded["etf_market_daily"]["trade_date"]).eq(as_of)]
             .set_index("security_code")["close"]
             .to_dict()
         )
@@ -1390,7 +1392,7 @@ def _known_at(frames: dict[str, pd.DataFrame], as_of: pd.Timestamp) -> pd.Timest
     """Use an explicit provider timestamp when available, never midnight by default."""
     frame = frames.get("etf_market_daily")
     if frame is not None and "known_at" in frame.columns:
-        raw_values = frame.loc[pd.to_datetime(frame["trade_date"]).eq(as_of), "known_at"]
+        raw_values = frame.loc[normalize_trade_date(frame["trade_date"]).eq(as_of), "known_at"]
         values = _to_utc_series(raw_values, default_tz="Asia/Shanghai").dropna()
         if not values.empty:
             return pd.Timestamp(values.max()).tz_convert("Asia/Shanghai")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from collections import deque
 from pathlib import Path
 
@@ -732,6 +733,8 @@ def test_shell_scripts_use_strict_json_and_no_fragile_sed_manifest_parsing() -> 
                     violations.append(f"{rel}:{idx}: json.dump(s) missing allow_nan=False")
                 if 'export ETF_ADMISSION_RELEASE_ID="$(sed ' in stripped:
                     violations.append(f"{rel}:{idx}: fragile sed parsing of release_manifest.json")
+                if re.match(r'^(?:local|export)\s+[A-Za-z_][A-Za-z0-9_]*="?\$\(', stripped):
+                    violations.append(f"{rel}:{idx}: SC2155 masks command exit code")
     assert violations == [], "Shell script JSON/manifest guard violations:\n" + "\n".join(
         violations
     )

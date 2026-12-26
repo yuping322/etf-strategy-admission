@@ -92,6 +92,16 @@ class DailyPaperConfig:
     portfolio_policy: Path | None = None
     hard_risk_blocks: bool = True
 
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.initial_capital) or self.initial_capital <= 0.0:
+            raise ValueError(
+                f"initial_capital must be finite and positive: {self.initial_capital}"
+            )
+        if self.strategy_timeout_seconds <= 0:
+            raise ValueError(
+                f"strategy_timeout_seconds must be positive: {self.strategy_timeout_seconds}"
+            )
+
 
 def _trading_date(value: object, *, timezone: str) -> pd.Timestamp:
     """Project a timestamp-like value onto the configured trading-day date."""

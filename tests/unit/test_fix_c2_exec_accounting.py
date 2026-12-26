@@ -432,13 +432,19 @@ def test_c2_direction_aware_price_limits_10_and_20_pct() -> None:
 def test_c2_execution_scenario_parameter_validation() -> None:
     inst = _instruments()
     bars = pd.DataFrame([{"security_code": "510300.SH", "open": 4.0, "close": 4.0, "amount": 1e9}])
-    bad_scenarios = [
-        ExecutionScenario(scenario_id="neg_comm", commission_rate=-0.001),
-        ExecutionScenario(scenario_id="neg_slip", slippage_bps=-1.0),
-        ExecutionScenario(scenario_id="over_buf", cash_buffer=1.2),
-        ExecutionScenario(scenario_id="nan_tax", tax_rate=float("nan")),
+    bad_kwargs: list[dict[str, object]] = [
+        {"scenario_id": "neg_comm", "commission_rate": -0.001},
+        {"scenario_id": "neg_slip", "slippage_bps": -1.0},
+        {"scenario_id": "over_buf", "cash_buffer": 1.2},
+        {"scenario_id": "nan_tax", "tax_rate": float("nan")},
     ]
-    for sc in bad_scenarios:
+    for kw in bad_kwargs:
+        with pytest.raises(ValueError):
+            ExecutionScenario(**kw)  # type: ignore[arg-type]
+        sc = ExecutionScenario(scenario_id=str(kw["scenario_id"]))
+        for k, v in kw.items():
+            if k != "scenario_id":
+                object.__setattr__(sc, k, v)
         with pytest.raises(ValueError, match="out of bounds"):
             execute_rebalance(
                 run_id="r",

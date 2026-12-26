@@ -96,18 +96,33 @@ class ExecutionScenario:
             raise ValueError("scenario_role must be primary, sensitivity or stress")
         if self.execution_model not in {"next_open", "next_close", "intraday_trigger"}:
             raise ValueError(f"unsupported execution_model: {self.execution_model}")
-        if not 0 <= self.participation_rate <= 1:
+        for field_name in (
+            "commission_rate",
+            "exchange_fee_rate",
+            "tax_rate",
+            "slippage_bps",
+            "impact_bps",
+            "min_trade_notional",
+            "drift_threshold",
+        ):
+            val = getattr(self, field_name)
+            if not math.isfinite(val) or val < 0:
+                raise ValueError(f"{field_name} must be finite and non-negative")
+        if not math.isfinite(self.premium_discount_bps):
+            raise ValueError("premium_discount_bps must be finite")
+        if not math.isfinite(self.participation_rate) or not 0 <= self.participation_rate <= 1:
             raise ValueError("participation_rate must be in [0, 1]")
+        if not math.isfinite(self.cash_buffer) or not 0 <= self.cash_buffer <= 1:
+            raise ValueError("cash_buffer must be in [0, 1]")
         if self.lot_size < 1:
             raise ValueError("lot_size must be positive")
-        if self.min_trade_notional < 0:
-            raise ValueError("min_trade_notional must be non-negative")
         if not math.isfinite(self.min_commission) or self.min_commission < 0:
             raise ValueError("min_commission must be finite and non-negative")
-        if self.drift_threshold < 0:
-            raise ValueError("drift_threshold must be non-negative")
-        if self.max_abs_premium_discount_bps is not None and self.max_abs_premium_discount_bps < 0:
-            raise ValueError("max_abs_premium_discount_bps must be non-negative")
+        if self.max_abs_premium_discount_bps is not None and (
+            not math.isfinite(self.max_abs_premium_discount_bps)
+            or self.max_abs_premium_discount_bps < 0
+        ):
+            raise ValueError("max_abs_premium_discount_bps must be finite and non-negative")
 
 
 @dataclass(frozen=True)

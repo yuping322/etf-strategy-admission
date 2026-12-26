@@ -69,7 +69,8 @@ UNIVERSE_CONFIG="$REPO_ROOT/config/universe_memberships.yaml"
 CATALOG_CONFIG="$REPO_ROOT/config/instrument_catalog.yaml"
 export ETF_XSHG_CALENDAR_OVERRIDES="${ETF_XSHG_CALENDAR_OVERRIDES:-$REPO_ROOT/config/xshg_calendar_overrides.yaml}"
 export ETF_ADMISSION_RELEASE_ID="$CODE_VERSION_TAG"
-export ETF_ADMISSION_RELEASE_SHA256="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
+ETF_ADMISSION_RELEASE_SHA256="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
+export ETF_ADMISSION_RELEASE_SHA256
 
 # Explicitly pass through webhook, DingTalk signing secret, and Telegram chat ID env vars.
 export ETF_ADMISSION_WEBHOOK_URL="${ETF_ADMISSION_WEBHOOK_URL:-}"

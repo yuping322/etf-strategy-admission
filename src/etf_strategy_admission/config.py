@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -25,6 +26,10 @@ class StrategyAllocation:
     forward_start_after: str = ""
     forward_eligibility: Path | None = None
     freeze_manifest: Path | None = None
+
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.allocation) or not 0.0 <= self.allocation <= 1.0:
+            raise ValueError(f"strategy allocation must be finite and in [0, 1]: {self.allocation}")
 
 
 @dataclass(frozen=True)

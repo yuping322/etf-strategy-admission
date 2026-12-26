@@ -1111,3 +1111,49 @@ def test_c22_pit_views_execution_and_cli_mutually_exclusive_fail_closed(tmp_path
                 str(tmp_path),
             ]
         )
+
+
+def test_c23_config_and_execution_scenario_nan_inf_fail_closed(tmp_path: Path) -> None:
+    """Canary C-23: ExecutionScenario, StrategyAllocation, and DailyPaperConfig must reject
+    NaN, Inf, and out-of-range numeric YAML values fail-closed."""
+    import yaml
+
+    from etf_strategy_admission.config import StrategyAllocation
+    from etf_strategy_admission.models import ExecutionScenario
+    from etf_strategy_admission.runtime.paper.scheduler import load_daily_config
+
+    for bad_kw in (
+        {"commission_rate": float("nan")},
+        {"commission_rate": -0.01},
+        {"exchange_fee_rate": float("inf")},
+        {"tax_rate": float("nan")},
+        {"slippage_bps": float("nan")},
+        {"slippage_bps": -1.0},
+        {"impact_bps": float("inf")},
+        {"premium_discount_bps": float("nan")},
+        {"min_trade_notional": float("nan")},
+        {"drift_threshold": float("nan")},
+        {"cash_buffer": float("nan")},
+        {"cash_buffer": 1.5},
+        {"max_abs_premium_discount_bps": float("nan")},
+    ):
+        with pytest.raises(ValueError):
+            ExecutionScenario(scenario_id="bad", **bad_kw)  # type: ignore[arg-type]
+
+    for bad_alloc in (float("nan"), float("inf"), -0.1, 1.5):
+        with pytest.raises(ValueError, match="allocation"):
+            StrategyAllocation(
+                strategy_id="s1",
+                version="v1",
+                allocation=bad_alloc,
+                profile_id="jk2bt_v1",
+            )
+
+    base_cfg = yaml.safe_load(Path("config/daily_paper.yaml").read_text(encoding="utf-8"))
+    for bad_cash in (float("nan"), float("inf"), 0.0, -100.0):
+        mut = dict(base_cfg)
+        mut["initial_capital"] = bad_cash
+        cfg_path = tmp_path / f"dp_cash_{bad_cash}.yaml"
+        cfg_path.write_text(yaml.safe_dump(mut), encoding="utf-8")
+        with pytest.raises(ValueError, match="initial_capital"):
+            load_daily_config(cfg_path)

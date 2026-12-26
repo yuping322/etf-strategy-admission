@@ -24,6 +24,7 @@ from ...accounting import assert_accounting_invariants
 from ...artifacts import sha256_json, write_json
 from ...core.hashing import sha256_file as _file_sha256
 from ...core.io import load_strict_json
+from ...core.parsing import normalize_trade_date
 from .legacy_replay import _hash_frame
 
 SCHEMA_VERSION = "paper_session/4.0"
@@ -136,7 +137,7 @@ def _normalize_corporate_actions(
             frame = corporate_actions
             if "ex_date" in frame.columns:
                 target_dt = pd.Timestamp(settlement_date).normalize()
-                ex_dates = pd.to_datetime(frame["ex_date"], errors="coerce").dt.normalize()
+                ex_dates = normalize_trade_date(frame["ex_date"])
                 frame = frame.loc[ex_dates.eq(target_dt)]
             for row in frame.itertuples(index=False):
                 code = _safe_str(getattr(row, "security_code", getattr(row, "code", "")))

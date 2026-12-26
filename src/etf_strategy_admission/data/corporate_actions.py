@@ -8,6 +8,8 @@ from collections.abc import Callable
 
 import pandas as pd
 
+from ..core.parsing import normalize_trade_date
+
 logger = logging.getLogger(__name__)
 
 CORPORATE_ACTION_COLUMNS = [
@@ -38,8 +40,8 @@ def anchor_adj_factor(
         or "trade_date" not in new_frame.columns
     ):
         return new_frame
-    prev_dates = pd.to_datetime(prev_frame["trade_date"], errors="coerce").dt.normalize()
-    new_dates = pd.to_datetime(new_frame["trade_date"], errors="coerce").dt.normalize()
+    prev_dates = normalize_trade_date(prev_frame["trade_date"])
+    new_dates = normalize_trade_date(new_frame["trade_date"])
     prev_map = dict(
         zip(
             prev_dates,
@@ -191,13 +193,13 @@ def synthesize_missing_corporate_actions_from_adj_factor(
     if existing_ca is not None and not existing_ca.empty and "ex_date" in existing_ca.columns:
         code_col = "security_code" if "security_code" in existing_ca.columns else "code"
         if code_col in existing_ca.columns:
-            ex_norm = pd.to_datetime(existing_ca["ex_date"], errors="coerce").dt.normalize()
+            ex_norm = normalize_trade_date(existing_ca["ex_date"])
             for c, d in zip(existing_ca[code_col].astype(str), ex_norm, strict=False):
                 if pd.notna(d):
                     existing_keys.add((c, pd.Timestamp(d)))
 
     work = prices[["security_code", "trade_date", "close", "adj_factor"]].copy()
-    work["trade_date"] = pd.to_datetime(work["trade_date"], errors="coerce").dt.normalize()
+    work["trade_date"] = normalize_trade_date(work["trade_date"])
     work["close"] = pd.to_numeric(work["close"], errors="coerce")
     work["adj_factor"] = pd.to_numeric(work["adj_factor"], errors="coerce")
     work = work.dropna(subset=["security_code", "trade_date", "close", "adj_factor"])
@@ -277,14 +279,14 @@ def compute_multiplicative_adj_factor(
     if market_frame.empty:
         return market_frame.copy()
     out = market_frame.copy()
-    out["trade_date"] = pd.to_datetime(out["trade_date"]).dt.normalize()
+    out["trade_date"] = normalize_trade_date(out["trade_date"])
     code_col = "security_code" if "security_code" in out.columns else "code"
     out = out.sort_values([code_col, "trade_date"]).reset_index(drop=True)
 
     ca_by_code: dict[str, list[tuple[pd.Timestamp, str, float, float]]] = {}
     if corporate_actions is not None and not corporate_actions.empty:
         ca = corporate_actions.copy()
-        ca["ex_date"] = pd.to_datetime(ca["ex_date"], errors="coerce").dt.normalize()
+        ca["ex_date"] = normalize_trade_date(ca["ex_date"])
         ca_code_col = "security_code" if "security_code" in ca.columns else "code"
         if ca_code_col in ca.columns:
             for r in ca.itertuples(index=False):
@@ -410,7 +412,7 @@ def resolve_corporate_actions_per_symbol(
     if not frames:
         return pd.DataFrame(columns=CORPORATE_ACTION_COLUMNS), errors
     combined = pd.concat(frames, ignore_index=True)
-    combined["ex_date"] = pd.to_datetime(combined["ex_date"]).dt.normalize()
+    combined["ex_date"] = normalize_trade_date(combined["ex_date"])
     combined = (
         combined.drop_duplicates(subset=["ex_date", "security_code", "action_type"], keep="last")
         .sort_values(["ex_date", "security_code", "action_type"])
@@ -445,7 +447,7 @@ def align_corporate_actions_ex_dates(
         return corporate_actions_frame
 
     ordered_mkt = market_frame.copy()
-    ordered_mkt["trade_date"] = pd.to_datetime(ordered_mkt["trade_date"]).dt.normalize()
+    ordered_mkt["trade_date"] = normalize_trade_date(ordered_mkt["trade_date"])
     ordered_mkt = ordered_mkt.sort_values(["security_code", "trade_date"]).reset_index(drop=True)
 
     code_jumps: dict[str, list[tuple[pd.Timestamp, float]]] = {}
@@ -461,7 +463,7 @@ def align_corporate_actions_ex_dates(
         code_jumps[str(code).strip().upper()] = ratios
 
     aligned = corporate_actions_frame.copy()
-    aligned["ex_date"] = pd.to_datetime(aligned["ex_date"]).dt.normalize()
+    aligned["ex_date"] = normalize_trade_date(aligned["ex_date"])
 
     def _matches(action_type: str, split_ratio: float, jump_ratio: float) -> bool:
         if action_type in {"split", "reverse_split"}:
@@ -565,7 +567,7 @@ def reconstruct_clean_adj_factor_from_qfq(
         out["adj_factor"] = pd.Series(1.0, index=out.index, dtype="float64")
         return out
     raw_part = raw_frame.copy()
-    raw_part["trade_date"] = pd.to_datetime(raw_part["trade_date"]).dt.normalize()
+    raw_part["trade_date"] = normalize_trade_date(raw_part["trade_date"])
     raw_part = (
         raw_part.sort_values("trade_date")
         .drop_duplicates("trade_date", keep="last")
@@ -575,7 +577,7 @@ def reconstruct_clean_adj_factor_from_qfq(
         raw_part["adj_factor"] = 1.0
         return raw_part
     qfq_part = qfq_frame[["trade_date", "close"]].copy()
-    qfq_part["trade_date"] = pd.to_datetime(qfq_part["trade_date"]).dt.normalize()
+    qfq_part["trade_date"] = normalize_trade_date(qfq_part["trade_date"])
     qfq_part = qfq_part.drop_duplicates("trade_date", keep="last").rename(
         columns={"close": "_qfq_close"}
     )

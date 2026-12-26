@@ -7,6 +7,7 @@ from typing import Protocol
 import numpy as np
 import pandas as pd
 
+from ..core.parsing import normalize_trade_date
 from ..primitives import (
     SHANGHAI_TZ,
     normalize_shanghai_utc,
@@ -236,7 +237,7 @@ def validate_corporate_actions(frame: pd.DataFrame) -> None:
     if bad:
         raise ValueError(f"corporate_actions has unsupported action_type: {bad}")
 
-    normalized_ex_date = pd.to_datetime(frame["ex_date"], errors="coerce").dt.normalize()
+    normalized_ex_date = normalize_trade_date(frame["ex_date"])
     dup_key_df = pd.DataFrame(
         {
             "security_code": frame[code_col].astype(str).str.strip(),

@@ -696,3 +696,15 @@ def test_c16_report_writer_csv_fallback_preserves_leading_zeros(tmp_path: Path) 
     loaded = _load_trial_matrix({}, tmp_path, bundle_root=tmp_path)
     assert loaded is not None
     assert loaded["security_code"].tolist() == ["000300", "510300"]
+
+
+@pytest.mark.canary
+def test_c17_utc_tz_aware_dates_normalize_to_shanghai_in_core_parsing() -> None:
+    """C-17: UTC tz-aware timestamps convert to Asia/Shanghai midnight (never UTC date shift)."""
+    from etf_strategy_admission.core.parsing import normalize_trade_date
+
+    # 2024-06-14 16:00:00 UTC == 2024-06-15 00:00:00 Asia/Shanghai
+    s_utc = pd.Series(pd.to_datetime(["2024-06-14T16:00:00Z", "2024-06-16T16:00:00Z"]))
+    norm = normalize_trade_date(s_utc)
+    assert norm.dt.tz is None
+    assert [ts.strftime("%Y-%m-%d") for ts in norm] == ["2024-06-15", "2024-06-17"]

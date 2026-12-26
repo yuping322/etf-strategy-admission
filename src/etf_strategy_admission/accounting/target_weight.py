@@ -10,6 +10,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
+from ..core.parsing import normalize_trade_date
 from ..models import PortfolioStateView, PositionSnapshot
 
 ACCOUNTING_TOLERANCE = 1e-9
@@ -29,7 +30,7 @@ def deduplicate_day_corporate_actions(day_ca: pd.DataFrame) -> pd.DataFrame:
         dedup_keys = pd.DataFrame(
             {
                 "_code": reset_df[code_col].astype(str).str.strip(),
-                "_ex_date": pd.to_datetime(reset_df["ex_date"]).dt.normalize(),
+                "_ex_date": normalize_trade_date(reset_df["ex_date"]),
                 "_action_type": reset_df["action_type"].astype(str).str.strip().str.lower(),
             },
             index=reset_df.index,
@@ -96,7 +97,7 @@ class TargetWeightAccount:
         if corporate_actions is None or corporate_actions.empty:
             return 0.0
         target = pd.Timestamp(trade_date).normalize()
-        ex_dates = pd.to_datetime(corporate_actions["ex_date"]).dt.normalize()
+        ex_dates = normalize_trade_date(corporate_actions["ex_date"])
         day_actions = corporate_actions.loc[ex_dates.eq(target)].reset_index(drop=True)
         if day_actions.empty:
             return 0.0
@@ -154,9 +155,7 @@ class TargetWeightAccount:
         ):
             return 0.0
         target = pd.Timestamp(trade_date).normalize()
-        delist_dates = pd.to_datetime(
-            instrument_master["delisting_date"], errors="coerce"
-        ).dt.normalize()
+        delist_dates = normalize_trade_date(instrument_master["delisting_date"])
         delisted_mask = delist_dates.notna() & delist_dates.le(target)
         if not delisted_mask.any():
             return 0.0

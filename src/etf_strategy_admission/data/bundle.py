@@ -18,6 +18,7 @@ import pandas as pd
 import yaml
 
 from ..core.io import read_table
+from ..core.parsing import normalize_trade_date
 from ..primitives import atomic_write_text, canonical_frame_sha256, ensure_relative_path
 from .contracts import (
     validate_corporate_actions,
@@ -611,7 +612,7 @@ def _verify_corporate_action_integrity(
         return issues
 
     ordered = market.copy()
-    ordered["trade_date"] = pd.to_datetime(ordered["trade_date"], errors="coerce").dt.normalize()
+    ordered["trade_date"] = normalize_trade_date(ordered["trade_date"])
     ordered["close"] = pd.to_numeric(ordered["close"], errors="coerce")
     ordered["adj_factor"] = pd.to_numeric(ordered["adj_factor"], errors="coerce")
     has_open = "open" in ordered.columns
@@ -655,7 +656,7 @@ def _verify_corporate_action_integrity(
         return issues
 
     ca = corporate_actions.copy()
-    ca["ex_date"] = pd.to_datetime(ca["ex_date"], errors="coerce").dt.normalize()
+    ca["ex_date"] = normalize_trade_date(ca["ex_date"])
     sec_norm = ca["security_code"].astype(str).str.strip()
     type_norm = ca["action_type"].astype(str).str.strip().str.lower()
     dup_keys = pd.DataFrame(

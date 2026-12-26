@@ -15,6 +15,7 @@ from ...accounting import TargetWeightAccount, assert_accounting_invariants
 from ...accounting.target_weight import deduplicate_day_corporate_actions
 from ...config import AdmissionConfig, StrategyAllocation
 from ...core.io import atomic_write_parquet
+from ...core.parsing import normalize_trade_date
 from ...core.rebalance_calendar import should_rebalance_on_date
 from ...data.contracts import ETFDataProvider
 from ...data.corporate_actions import (
@@ -205,7 +206,7 @@ def _run_strategy_scenario(
         data_frames["corporate_actions"] = ca_frame_orig
     ca_by_ex_date: dict[pd.Timestamp, pd.DataFrame] = {}
     if ca_frame_orig is not None and not ca_frame_orig.empty and "ex_date" in ca_frame_orig.columns:
-        _ca_ex_norm = pd.to_datetime(ca_frame_orig["ex_date"], errors="coerce").dt.normalize()
+        _ca_ex_norm = normalize_trade_date(ca_frame_orig["ex_date"])
         for _ex_dt_val, _ca_grp in ca_frame_orig.groupby(_ca_ex_norm, sort=False):
             if pd.notna(_ex_dt_val):
                 ca_by_ex_date[pd.Timestamp(_ex_dt_val)] = deduplicate_day_corporate_actions(_ca_grp)

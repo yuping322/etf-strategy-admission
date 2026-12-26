@@ -15,6 +15,7 @@ from collections.abc import Callable
 
 import pandas as pd
 
+from ...core.parsing import normalize_trade_date
 from ..corporate_actions import (
     CORPORATE_ACTION_COLUMNS,
     align_corporate_actions_ex_dates,
@@ -186,9 +187,9 @@ def fetch_dual_basis_daily(
                 if hfq_df.empty:
                     raise RuntimeError(f"{fetcher.source_id} returned empty hfq frame")
                 raw_part = raw_df.copy()
-                raw_part["trade_date"] = pd.to_datetime(raw_part["trade_date"]).dt.normalize()
+                raw_part["trade_date"] = normalize_trade_date(raw_part["trade_date"])
                 hfq_part = hfq_df[["trade_date", "close"]].copy()
-                hfq_part["trade_date"] = pd.to_datetime(hfq_part["trade_date"]).dt.normalize()
+                hfq_part["trade_date"] = normalize_trade_date(hfq_part["trade_date"])
                 hfq_part = hfq_part.drop_duplicates(subset=["trade_date"], keep="last").rename(
                     columns={"close": "_close_hfq"}
                 )

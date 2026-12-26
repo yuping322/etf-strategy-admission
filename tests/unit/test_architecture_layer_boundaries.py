@@ -399,16 +399,32 @@ def test_no_deprecated_pct_change_default_fill_method() -> None:
     )
 
 
-def test_no_raw_to_datetime_normalize_in_redteam() -> None:
-    """AST/source guard: redteam must use normalize_shanghai_dates, never raw dt.normalize."""
-    redteam_dir = PACKAGE_ROOT / "admission" / "redteam"
+def test_no_raw_to_datetime_normalize_in_src() -> None:
+    """AST guard: forbid raw to_datetime().dt.normalize() in src/ (use normalize_trade_date)."""
+    repo_root = Path(__file__).resolve().parents[2]
+    allowed = {
+        "src/etf_strategy_admission/core/parsing.py",
+        "src/etf_strategy_admission/admission/redteam/metrics.py",
+    }
     violations: list[str] = []
-    for py_file in sorted(p for p in redteam_dir.rglob("*.py") if "__pycache__" not in p.parts):
-        for lineno, line in enumerate(py_file.read_text(encoding="utf-8").splitlines(), 1):
-            if "to_datetime(" in line and ".dt.normalize()" in line:
-                rel = py_file.relative_to(PACKAGE_ROOT).as_posix()
-                violations.append(f"{rel}:{lineno}: use normalize_shanghai_dates instead")
-    assert not violations, "Raw to_datetime().dt.normalize() in redteam:\n" + "\n".join(violations)
+    for py_file in sorted(p for p in PACKAGE_ROOT.rglob("*.py") if "__pycache__" not in p.parts):
+        rel = py_file.relative_to(repo_root).as_posix()
+        if rel in allowed:
+            continue
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "normalize"
+                and isinstance(node.func.value, ast.Attribute)
+                and node.func.value.attr == "dt"
+                and "to_datetime" in ast.unparse(node.func.value.value)
+            ):
+                violations.append(f"{rel}:{node.lineno}: use core.parsing.normalize_trade_date")
+    assert not violations, "Raw pd.to_datetime(...).dt.normalize() in src/:\n" + "\n".join(
+        violations
+    )
 
 
 def test_no_implicit_encoding_in_text_io() -> None:

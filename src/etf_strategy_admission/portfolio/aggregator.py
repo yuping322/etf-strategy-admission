@@ -13,7 +13,7 @@ import pandas as pd
 import yaml
 
 from ..accounting import TargetWeightAccount
-from ..core.parsing import coerce_finite_float, coerce_finite_int
+from ..core.parsing import coerce_finite_float, coerce_finite_int, normalize_trade_date
 from ..execution import execute_rebalance
 from ..execution.contracts import ExecutionResult
 from ..models import ExecutionScenario
@@ -496,9 +496,7 @@ class PortfolioAllocator:
                         )
                         is_active = pd.Series(True, index=def_rows.index, dtype=bool)
                         for dcol in delist_cols:
-                            delist_ts = pd.to_datetime(
-                                def_rows[dcol], errors="coerce"
-                            ).dt.normalize()
+                            delist_ts = normalize_trade_date(def_rows[dcol])
                             if as_of_ts is not None:
                                 is_active = is_active & (delist_ts.isna() | delist_ts.gt(as_of_ts))
                             else:

@@ -1233,7 +1233,40 @@ def main() -> None:
         action="store_true",
         help="override the 15:05 Asia/Shanghai post-close guard (for testing only)",
     )
+    parser.add_argument(
+        "--engine",
+        choices=["auto", "qdata", "legacy"],
+        default="auto",
+        help="data update engine (default: auto -> qdata when installed, else legacy)",
+    )
     args = parser.parse_args()
+    mode = (args.engine or os.environ.get("ETF_ADMISSION_DATA_ENGINE", "auto")).strip().lower()
+    use_qdata = mode == "qdata"
+    if mode == "auto":
+        try:
+            import qdata.export.etf_bundle  # noqa: F401
+
+            use_qdata = True
+        except ImportError:
+            use_qdata = False
+    if use_qdata:
+        from qdata.export.etf_bundle import update_etf_pit_bundle
+
+        _assert_post_close_cutoff(
+            pd.Timestamp(args.target_date),
+            now=pd.Timestamp.now(tz="Asia/Shanghai"),
+            allow_intraday=args.allow_intraday,
+        )
+        out = update_etf_pit_bundle(
+            args.previous,
+            args.output_root,
+            args.target_date,
+            pointer=args.pointer,
+            backfill_start=args.backfill_start,
+            price_basis=args.price_basis or "raw_with_adj_factor",
+        )
+        print(out)
+        return
     print(
         update_bundle(
             args.previous,

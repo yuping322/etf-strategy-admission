@@ -433,6 +433,12 @@ def main() -> None:
         action="store_true",
         help="Only refresh bundle_manifest.yaml for existing tables without fetching AkShare.",
     )
+    parser.add_argument(
+        "--engine",
+        choices=["auto", "qdata", "legacy"],
+        default="auto",
+        help="macro sync engine (default: auto -> qdata when installed, else legacy)",
+    )
     args = parser.parse_args()
 
     manifest_path = args.output_dir / "bundle_manifest.yaml"
@@ -448,6 +454,49 @@ def main() -> None:
             "modifying tables in place would invalidate bundle_manifest.yaml. "
             "Pass --rebuild-manifest to rebuild the manifest cleanly after writing."
         )
+
+    mode = (args.engine or os.environ.get("ETF_ADMISSION_DATA_ENGINE", "auto")).strip().lower()
+    use_qdata = mode == "qdata"
+    if mode == "auto":
+        try:
+            import qdata.export.etf_bundle  # noqa: F401
+
+            use_qdata = True
+        except ImportError:
+            use_qdata = False
+    if use_qdata:
+        from qdata.export.etf_bundle import sync_macro_datasets_to_bundle
+
+        written = sync_macro_datasets_to_bundle(
+            args.output_dir,
+            start_date=start_yyyymmdd,
+            fx_only=args.fx_only,
+            skip_fx=args.skip_fx,
+            fx_source=args.fx_source,
+            expand_daily=not args.no_expand_daily,
+            proxy_code=args.proxy_code,
+            refresh_manifest=False,
+            refresh_manifest_only=False,
+        )
+        required_tables = (
+            ["macro_fx_usdcny"]
+            if args.fx_only
+            else (
+                ["macro_bond_yield", "index_valuation"]
+                + ([] if args.skip_fx else ["macro_fx_usdcny"])
+            )
+        )
+        missing = [t for t in required_tables if written.get(t, 0) <= 0]
+        if missing:
+            raise RuntimeError(
+                f"qdata macro sync returned empty/missing required tables: {missing}"
+            )
+        for tbl, count in written.items():
+            print(f"Saved {count} rows to {args.output_dir / (tbl + '.parquet')} (via qdata)")
+        if args.rebuild_manifest:
+            rebuilt = _rebuild_bundle_manifest(args.output_dir, manifest_path)
+            print(f"Rebuilt manifest at {rebuilt}")
+        return
 
     if args.fx_only:
         fx_df = fetch_macro_fx_usdcny(start_date=start_yyyymmdd, source=args.fx_source)

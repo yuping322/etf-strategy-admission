@@ -660,6 +660,25 @@ def write_bundle(
         raise
 
 
+
+
+def _qdata_exporter_available() -> bool:
+    try:
+        import qdata.export.etf_bundle  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _resolve_engine(engine: str | None = None) -> str:
+    mode = (engine or os.environ.get("ETF_ADMISSION_DATA_ENGINE", "auto")).strip().lower()
+    if mode == "qdata":
+        return "qdata"
+    if mode == "legacy":
+        return "legacy"
+    return "qdata" if _qdata_exporter_available() else "legacy"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -702,7 +721,32 @@ def main() -> None:
         action="store_true",
         help="skip optional Eastmoney NAV pagination (writes empty nav_iopv table)",
     )
+    parser.add_argument(
+        "--engine",
+        choices=["auto", "qdata", "legacy"],
+        default="auto",
+        help="data export engine (default: auto -> qdata when installed, else legacy)",
+    )
     args = parser.parse_args()
+    if _resolve_engine(args.engine) == "qdata":
+        from qdata.export.etf_bundle import export_etf_pit_bundle
+
+        resolved_symbols = resolve_target_symbols(
+            universe_config=args.universe_config,
+            universes=args.universes,
+            catalog_config=args.catalog_config,
+        )
+        export_etf_pit_bundle(
+            args.output,
+            symbols=sorted(resolved_symbols.keys()),
+            start=args.start,
+            end=args.end,
+            catalog_config=args.catalog_config,
+            price_basis=args.price_basis,
+            skip_nav=args.skip_nav,
+        )
+        print(args.output)
+        return
     write_bundle(
         args.output,
         args.start,

@@ -58,3 +58,8 @@ jobs:
 
       - name: Run plugin integration pytest suite (requires_strategy_lab)
         run: .venv/bin/pytest -q -m requires_strategy_lab
+
+      - name: Verify pinned qdata v2 export against admission
+        run: |
+          uv pip install --python .venv/bin/python -r requirements-qdata.txt
+          .venv/bin/pytest -q tests/unit/test_qdata_bundle_delegation.py

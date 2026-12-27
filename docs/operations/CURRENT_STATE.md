@@ -1,5 +1,9 @@
 # 当前状态
 
+## 2026-12-27 · qdata v2 数据包兼容验证
+
+三个过渡采集脚本共用版本检查。CI 在原有独立核心和锁定插件测试后安装固定版 qdata，用离线行情导出数据包并由准入端验证。模拟盘工作流、策略锁和历史账本保持原样。
+
 ## 2026-12-26 · R14：第 7–9 轮框架加固（qdata 引擎解析、v3.0.0 发布构建与 `Asia/Shanghai` 日期规范化 SSOT）
 
 - **Round 7（`72b50d7`）**：在 `core/parsing.py` 新增 `resolve_data_engine` SSOT，修复过渡采集脚本的 `qdata` 环境变量遮蔽问题；修复 `tools/build_daily_release.sh` 在 `v3.0.0` 拆仓后的悬空拷贝；为 `registry.py` 与 `cli/{admission,eval,research}_cmd.py` 补齐 fail-closed `strategy_root` 检查及子进程测试环境透传。

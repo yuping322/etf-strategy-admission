@@ -154,3 +154,8 @@ PYTHONPATH=src pytest -q
 - **12 策略与 Card 契约（C4）**：`cards.py` 严格白名单校验 `risk_budget` 字段（`max_total_exposure`、`max_single_etf_weight`、`max_portfolio_weight`、`max_sleeve_weight`、`max_underlying_index_weight`、`max_monthly_turnover`）。
 - **决策与规则板（C6）**：`build_decision_table` 在传入空 `evaluation_rule_board` 时 fail-closed 输出 `DataBlocked`（`empty_evaluation_rule_board`）。
 - **机器 Schema 契约与测试 Hygiene（C10）**：`tests/unit/test_fix_c10_schema_contracts.py` 自动校验 `schema/*.schema.md` 结构、核心字段声明与运行时产物对齐，并通过 AST 守卫防止测试套件直接污染 `sys.modules`。
+
+## qdata v2
+
+在项目环境执行 `python -m pip install -r requirements-qdata.txt`，安装与 `routine-lake-v2-r1` 一致的固定版本。
+采集脚本使用 --engine qdata 或 ETF_ADMISSION_DATA_ENGINE=qdata。auto 只选择兼容的 v2 导出器，--engine legacy 保留旧采集方式。固定模拟盘及其账本不变。

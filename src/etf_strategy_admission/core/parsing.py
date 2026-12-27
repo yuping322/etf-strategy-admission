@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import importlib.util
+import importlib
 import math
 import os
 from typing import Any, overload
@@ -141,7 +141,7 @@ def resolve_data_engine(
 
     CLI ``--engine`` (when not ``None``) takes precedence over ``env_var``;
     when both are omitted, defaults to ``"auto"`` (``"qdata"`` if
-    ``qdata.export.etf_bundle`` is importable, else ``"legacy"``).
+    the qdata v2 exporter is importable, else ``"legacy"``).
     Invalid engine names raise ``ValueError`` instead of silently falling back.
     """
     raw = engine if engine is not None else os.environ.get(env_var, "auto")
@@ -152,17 +152,26 @@ def resolve_data_engine(
         raise ValueError(
             f"Unsupported data engine {raw!r}; expected one of {sorted(_VALID_DATA_ENGINES)}"
         )
-    if mode == "qdata":
-        return "qdata"
+    if qdata_available is not None:
+        if mode == "auto":
+            return "qdata" if qdata_available else "legacy"
+        return mode
     if mode == "legacy":
         return "legacy"
-    if qdata_available is not None:
-        return "qdata" if qdata_available else "legacy"
     try:
-        has_qdata = importlib.util.find_spec("qdata.export.etf_bundle") is not None
-    except (ImportError, ModuleNotFoundError, ValueError):
-        has_qdata = False
-    return "qdata" if has_qdata else "legacy"
+        sdk = importlib.import_module("qdata")
+    except ModuleNotFoundError as exc:
+        if exc.name == "qdata" and mode == "auto":
+            return "legacy"
+        raise
+    if not getattr(sdk, "__version__", "").startswith("2."):
+        if mode == "auto":
+            return "legacy"
+        raise RuntimeError("qdata v2 required. Install with pip install -r requirements-qdata.txt")
+    # A broken installation must not silently change the data source.
+    importlib.import_module("qdata.export.etf_bundle")
+    return "qdata"
+
 
 @overload
 def normalize_trade_date(values: pd.Series) -> pd.Series: ...

@@ -1,5 +1,13 @@
 # 当前状态
 
+## 2026-12-28 · R16：第 10–11 轮、预发布终极加固与 Round 4 数值/原子性收口
+
+- **Round 10**：加固 `data/parquet_provider.py`、`data/views.py`、`research/backtest/weights.py`、`runtime/paper/{portfolio_layer,scheduler}.py` 的 PIT 视图/时区边界，并在 `review/metrics.py` 去重与清洗评审指标，补充金丝雀与 AST 门禁测试。
+- **Round 11**：消除 `src/` 内剩余全部 40 处裸 `pd.to_datetime` 日期列调用，统一收口至规范解析器并启用全量 `src/` AST 门禁。
+- **Pre-launch final hardening**：补齐发布产物原子写、PIT/执行层 fail-closed 校验、零 `RuntimeWarning` 指标计算以及 CLI/JSON/AST 守卫。
+- **Round 4 hardening**：为 `ExecutionScenario` / `StrategyAllocation` / `DailyPaperConfig` 增加 NaN/Inf fail-closed 校验，补齐 shell `SC2155` 守卫与金丝雀 C-23 回归测试。
+- **零触碰红线**：未修改 `.github/workflows/paper-*`、`paper-state/*` 或 `dependency/*.lock.yaml`。
+
 ## 准入维护记录 · 0.1.1
 
 从收益计算回撤时计入期初净值。重放与模拟盘共用调仓日期和策略调用。旧账本、策略锁和例行任务保持原样。

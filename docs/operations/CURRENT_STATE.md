@@ -1,5 +1,11 @@
 # 当前状态
 
+## 2026-12-28 · R19：Post-merge R6 收口与 `etf-strategy-lab` 锁同步
+
+- **合入补丁 `fb8c781`**：`TargetWeightAccount.__post_init__` 强校验 `capital_base` 为有限正数；`core/parsing.py::resolve_data_engine` 安全校验非字符串 `qdata.__version__`；`portfolio/aggregator.py` 使用 `coerce_finite_float` 清洗 overlay `max_single_weight`；`tools/audit_paper.py` 清理 worktree 使用 `--force`；补充 Canary C-24 与 `test_resolve_data_engine_handles_non_string_qdata_version`。
+- **跨仓锁同步**：`dependency/etf_strategy_lab.lock.yaml` 更新至 `etf-strategy-lab` 最新提交 `15d75487d54ac3f0737a0e7b1c220c152b5d8ddf`（Round 5–6 加固），确认 `dependency/strategy_registry.lock.yaml` 35/35 生产策略哈希一致（`PASS`，零临时路径）。
+- **零触碰红线**：未修改 `.github/workflows/paper-combo-*.yml`、`paper-health.yml`、`paper-state/*` 或历史发布 tag。
+
 ## 2026-12-28 · R18：基于 `23b4045` 补齐 R2–R3 剩余执行/结算/组合/日志加固
 
 - **除权参考价与回测/结算收口**：`admission/engine/scenario.py` 与 `runtime/paper/settlement.py` 在除权除息日向 `next_bars` / `execution_bars` 注入 `ex_reference_price`（防止误触发跌停锁死），并统一 `scenario.py` 收盘价查询为 `close_by_date.get(normalize_trade_date(eff_key), {})`。

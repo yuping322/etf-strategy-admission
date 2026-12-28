@@ -3,4 +3,4 @@ repository: https://github.com/yuping322/etf-strategy-lab.git
 package: etf-strategy-lab
 version: 1.0.0
 tag: ""
-commit_sha: 1b63caf166bb6ba33c081fe8e70a4d0a40042612
+commit_sha: 15d75487d54ac3f0737a0e7b1c220c152b5d8ddf

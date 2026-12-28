@@ -1,0 +1,16 @@
+{
+  "accounting_status": "PASS",
+  "cash_sha256": "190cc7a1d11b66556a398defe8edeb0405497228b934af52796c459707757ac5",
+  "corporate_actions": [],
+  "created_at": "2026-12-28T21:10:57.566627+00:00",
+  "daily_pnl_sha256": "fddf9697fa47d3061b7228ef859c6a7ecccb61340aef96c22093b825de02bb02",
+  "execution_sha256": "efe2c3fb1423ebadda463f7dafadbf818b7ed9b05279d8070b9b1f45de0a14b3",
+  "holdings_sha256": "8b6f2a013ef1fe1cbf1cd5c94970fecf694ee758a6fcb0c71967f6835b22ca7d",
+  "operational_timeliness": "ON_TIME",
+  "plan_manifest_sha256": "9072b13ccc8b29691412e19b634e8d676efc5ed824cf6d700f3b740a17ca4500",
+  "schema_version": "paper_session/4.0",
+  "session_id": "etf_cta_donchian_v1_2026-12-25",
+  "settlement_date": "2026-12-28",
+  "settlement_status": "T1_SETTLED",
+  "split_ratios": {}
+}

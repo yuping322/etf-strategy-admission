@@ -10,6 +10,7 @@ import numpy.typing as npt
 import pandas as pd
 
 from ...core.metrics import TRADING_DAYS_PER_YEAR
+from ...core.metrics import return_drawdown as max_drawdown
 from ...core.time import SHANGHAI_TZ, normalize_shanghai_utc
 from ..hashing import CASH_SENTINEL_SYMBOL, normalize_weights_frame
 from .models import CrisisWindow, TradeRecord
@@ -56,20 +57,6 @@ def annualized_sharpe(rets: pd.Series, ann_days: int = TRADING_DAYS_PER_YEAR) ->
     if sd <= 1e-12:
         return 0.0
     return float(clean.mean() / sd * math.sqrt(ann_days))
-
-
-def max_drawdown(rets: pd.Series) -> float:
-    """Return positive magnitude of max drawdown (e.g., 0.12 for -12%)."""
-    if _has_nonfinite(rets):
-        return 1.0
-    clean = _clean_returns(rets)
-    if len(clean) == 0:
-        return 0.0
-    eq = np.cumprod(1.0 + clean)
-    if (eq <= 0.0).any():
-        return 1.0
-    peak = np.maximum.accumulate(eq)
-    return float(abs(np.min(eq / peak - 1.0)))
 
 
 def calmar_ratio(rets: pd.Series, ann_days: int = TRADING_DAYS_PER_YEAR) -> float:
@@ -179,8 +166,6 @@ def _ensure_canonical_weight_col(weights_df: pd.DataFrame) -> pd.DataFrame:
             out["cash_target_weight"] = 0.0
         return out
     return weights_df
-
-
 
 
 def build_same_avg_weight_static_benchmark(

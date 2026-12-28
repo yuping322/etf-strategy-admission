@@ -69,3 +69,16 @@ __all__ = [
     "max_drawdown",
     "sharpe_ratio",
 ]
+
+
+def return_drawdown(returns: pd.Series) -> float:
+    """Positive drawdown magnitude, starting each return window at NAV 1."""
+    values = pd.to_numeric(returns, errors="coerce").dropna()
+    if values.empty:
+        return 0.0
+    if not np.isfinite(values).all() or (values <= -1.0).any():
+        return 1.0
+    # Use log wealth to avoid overflow on long windows.
+    log_nav = np.cumsum(np.log1p(values.to_numpy(dtype=float)))
+    peak = np.maximum.accumulate(np.maximum(log_nav, 0.0))
+    return float(-np.expm1(np.min(log_nav - peak)))

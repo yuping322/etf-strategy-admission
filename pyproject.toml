@@ -1,6 +1,6 @@
 [project]
 name = "etf-strategy-admission"
-version = "0.1.0"
+version = "0.1.1"
 description = "ETF strategy admission, paper evaluation, and lifecycle management"
 requires-python = ">=3.10"
 dependencies = [

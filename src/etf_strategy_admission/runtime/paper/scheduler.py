@@ -24,7 +24,6 @@ from ...artifacts import sha256_json, write_json
 from ...config import StrategyAllocation
 from ...core.io import load_strict_json
 from ...core.parsing import normalize_trade_date
-from ...core.rebalance_calendar import should_rebalance_on_date
 from ...data.bundle import verify_bundle_manifest
 from ...data.catalog import DataCatalog, DatasetSpec
 from ...data.contracts import ETFDataProvider, validate_instrument_master, validate_price_panel
@@ -43,6 +42,7 @@ from ...registry_capabilities import (
 )
 from ...runtime_spec import build_runtime_spec
 from ...strategy_api import StrategyRequest
+from ...strategy_dispatch import _evaluate_strategy, _shanghai_timestamp, _should_rebalance
 from ..state.forward import (
     ForwardStateCorruptionError,
     load_forward_state,
@@ -58,50 +58,6 @@ from .settlement import (
     _settle_pending_and_recover_gaps,
     synthesize_missing_corporate_actions_from_adj_factor,
 )
-
-
-def _evaluate_strategy(strategy: object, request: StrategyRequest):
-    """Invoke the new function contract (legacy adapters return DataFrames)."""
-    if not callable(strategy):
-        raise TypeError("registered strategy entrypoint is not callable")
-    result = strategy(request)  # type: ignore[operator]
-    if hasattr(result, "intents") and hasattr(result, "status"):
-        return result
-    from ...intent.models import IntentBuildResult
-
-    if isinstance(result, pd.DataFrame):
-        from ...intent.models import build_intent_snapshot
-
-        snapshot = build_intent_snapshot(
-            result,
-            strategy_id=request.runtime.strategy_id,
-            strategy_version=request.runtime.strategy_version,
-            intent_id=str(result["intent_id"].iloc[0])
-            if "intent_id" in result and not result.empty
-            else f"{request.runtime.strategy_id}_{request.context.as_of_date.isoformat()}",
-            as_of_date=request.context.as_of_date,
-            universe_snapshot_id=request.context.data_snapshot_id,
-            profile_id=request.runtime.profile_id,
-            runtime_spec_hash=request.runtime.runtime_spec_hash,
-        )
-        return IntentBuildResult(intents=result, observations=result, snapshot=snapshot)
-    raise TypeError("strategy entrypoint must return IntentBuildResult")
-
-
-def _should_rebalance(
-    runtime: Any,
-    as_of: pd.Timestamp,
-    previous: pd.Timestamp | None,
-    *,
-    calendar: pd.DatetimeIndex | None = None,
-) -> bool:
-    return should_rebalance_on_date(
-        runtime.signal_config.get("rebalance", {}),
-        as_of,
-        previous,
-        calendar=calendar,
-    )
-
 
 DEFAULT_STRATEGIES = DEFAULT_LEGACY_STRATEGIES
 
@@ -1388,7 +1344,6 @@ def _run_one(
     }
 
 
-
 def _execution_window_start(session: pd.Timestamp) -> Any:
     value = pd.Timestamp(session)
     if value.tzinfo is None:
@@ -1429,15 +1384,6 @@ def _decision_timestamp(
             f"decision={decision.isoformat()} execution={execution.isoformat()}"
         )
     return decision.to_pydatetime()
-
-
-def _shanghai_timestamp(value: object) -> pd.Timestamp:
-    timestamp = pd.Timestamp(value)
-    return (
-        timestamp.tz_localize("Asia/Shanghai")
-        if timestamp.tzinfo is None
-        else timestamp.tz_convert("Asia/Shanghai")
-    )
 
 
 def _known_at(frames: dict[str, pd.DataFrame], as_of: pd.Timestamp) -> pd.Timestamp:
@@ -1504,7 +1450,6 @@ def _should_rebalance_forward(
 ) -> bool:
     previous_date = pd.Timestamp(previous) if previous else None
     return _should_rebalance(runtime, pd.Timestamp(as_of), previous_date, calendar=calendar)
-
 
 
 def _catalog_specs() -> tuple[DatasetSpec, ...]:

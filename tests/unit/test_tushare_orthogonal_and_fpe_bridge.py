@@ -176,6 +176,12 @@ def test_fpe_descriptors_and_lookthrough_risk_caps_and_qdii_circuit_breaker() ->
     assert abs(res["gross_invested"] + res["cash_weight"] - 1.0) < 1e-6
 
 
+def test_budget_does_not_manufacture_eligibility() -> None:
+    with pytest.raises(ValueError, match="role_evidence"):
+        run_fpe_strategy_budget(strategy_returns=pd.DataFrame(), descriptors={})
+
+
+@pytest.mark.requires_strategy_lab
 def test_fpe_strategy_budget_end_to_end_when_fpe_installed() -> None:
     if importlib.util.find_spec("fpe") is None:
         pytest.skip("factor-portfolio-engine (fpe) not installed in current environment")
@@ -206,13 +212,38 @@ def test_fpe_strategy_budget_end_to_end_when_fpe_installed() -> None:
         columns=[f"ETF{i}" for i in range(6)],
     )
 
+    from fpe.paper.types import RoleEvidence
+
+    evidence = {
+        sid: RoleEvidence(
+            strategy_id=sid,
+            evidence_id=f"test-{sid}",
+            eligibility_state="ELIGIBLE",
+            intended_functions=desc.qualified_functions,
+            qualified_functions=desc.qualified_functions,
+            implementation_form="STANDALONE",
+            return_sources=(sid,),
+            logic_status="PASS",
+            empirical_status="PASS",
+            limits={"max_weight": 0.35},
+        )
+        for sid, desc in descs.items()
+    }
+    with pytest.raises(ValueError, match="role_evidence"):
+        run_fpe_strategy_budget(
+            strategy_returns=strat_rets,
+            descriptors=descs,
+            role_evidence={sids[0]: evidence[sids[0]]},
+        )
     out = run_fpe_strategy_budget(
+        role_evidence=evidence,
         strategy_returns=strat_rets,
         descriptors=descs,
         benchmark_returns=bench,
         asset_returns_for_e5=asset_rets,
         as_of=datetime(2025, 11, 15, 15, 0, tzinfo=timezone.utc),
     )
+    assert out["research_only"] is True
     assert out["status"] in {"OPTIMAL", "FALLBACK_SUCCEEDED", "SUCCEEDED", "PASS"}
     assert sum(out["allocations"].values()) > 0.0
     assert abs(sum(out["allocations"].values()) + out["cash_weight"] - 1.0) < 1e-4

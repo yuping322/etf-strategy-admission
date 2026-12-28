@@ -12,6 +12,7 @@ import numpy.typing as npt
 import pandas as pd
 
 from ..core.metrics import TRADING_DAYS_PER_YEAR
+from ..core.metrics import return_drawdown as _mdd
 from ..core.time import SHANGHAI_TZ, normalize_shanghai_utc
 from ..models import StrategyCard
 from .hashing import CASH_SENTINEL_SYMBOL, normalize_weights_frame
@@ -142,19 +143,6 @@ def _sharpe(rets: pd.Series, ann_days: int = TRADING_DAYS_PER_YEAR) -> float:
         return 0.0
     sd = float(clean.std(ddof=1))
     return float(clean.mean() / sd * math.sqrt(ann_days)) if sd > 1e-12 else 0.0
-
-
-def _mdd(rets: pd.Series) -> float:
-    if _has_nonfinite(rets):
-        return 1.0
-    clean = _finite_array(rets)
-    if len(clean) == 0:
-        return 0.0
-    eq = np.cumprod(1.0 + clean)
-    if (eq <= 0.0).any():
-        return 1.0
-    peak = np.maximum.accumulate(eq)
-    return float(abs(np.min(eq / peak - 1.0)))
 
 
 def _skewness(arr: npt.NDArray[np.float64]) -> float:

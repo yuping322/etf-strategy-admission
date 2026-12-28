@@ -175,7 +175,7 @@ def _stress_dates_for_core(
         return None
 
     nav = (1.0 + series).cumprod()
-    running_peak = nav.cummax()
+    running_peak = nav.cummax().clip(lower=1.0)
     drawdown = nav / running_peak - 1.0
     stress_idx = drawdown.index[drawdown <= drawdown_threshold]
     return pd.DatetimeIndex(stress_idx, name="trade_date")

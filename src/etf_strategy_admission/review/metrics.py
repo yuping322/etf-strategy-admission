@@ -5,17 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from ..core.metrics import TRADING_DAYS_PER_YEAR
-
-
-def max_drawdown(nav: pd.Series) -> float:
-    values = pd.to_numeric(nav, errors="coerce").dropna()
-    if values.empty:
-        return 0.0
-    if (values <= 0.0).any():
-        return -1.0
-    series = pd.concat([pd.Series([1.0]), values.reset_index(drop=True)], ignore_index=True)
-    return float((series / series.cummax() - 1.0).min())
+from ..core.metrics import TRADING_DAYS_PER_YEAR, max_drawdown
 
 
 def metrics(

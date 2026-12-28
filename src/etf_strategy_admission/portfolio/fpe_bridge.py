@@ -205,6 +205,7 @@ def run_fpe_strategy_budget(
     *,
     strategy_returns: pd.DataFrame,
     descriptors: Mapping[str, ETFFPEStrategyDescriptor],
+    role_evidence: Mapping[str, Any] | None = None,
     benchmark_returns: pd.Series | None = None,
     asset_returns_for_e5: pd.DataFrame | None = None,
     current_weights: Mapping[str, float] | None = None,
@@ -219,11 +220,19 @@ def run_fpe_strategy_budget(
     solver_method: str | None = None,
     as_of: datetime | None = None,
 ) -> dict[str, Any]:
-    """Solve cross-strategy ETF budget using ``factor-portfolio-engine`` StrategyBudgetModel.
+    """Research only. No release, approval or live allocation is produced.
+
+    Callers must supply independently reviewed FPE RoleEvidence for every strategy.
+    Descriptor heuristics are for display only. Formal decisions require the FPE
+    orchestrator, its independent audit and the published receipt.
+
+    Simulate a cross-strategy ETF budget using ``factor-portfolio-engine`` StrategyBudgetModel.
 
     Applies FPE's MacroController (when ``benchmark_returns`` is provided) and
     E5 Absorption Ratio systemic-coupling cap (when ``asset_returns_for_e5`` is provided).
     """
+    if not role_evidence:
+        raise ValueError("Reviewed role_evidence is required for ETF budget simulations")
     from fpe.core.contracts import DecisionLevel, RunContext
     from fpe.core.decision_spi import DecisionInputs
     from fpe.core.policy import compile_policy
@@ -279,23 +288,22 @@ def run_fpe_strategy_budget(
     metadata: dict[str, StrategyMetadata] = {}
     for sid in cols:
         desc = descriptors[sid]
-        role = RoleEvidence(
-            strategy_id=sid,
-            eligibility_state="ELIGIBLE",
-            intended_functions=desc.qualified_functions,
-            qualified_functions=desc.qualified_functions,
-            implementation_form="STANDALONE",
-            return_sources=desc.return_sources,
-            evidence_id=f"etf_admission_{sid}_{desc.version}",
-            logic_status="PASS",
-            empirical_status="PASS",
-            limits={"max_weight": min(float(desc.max_weight), float(max_strategy_weight))},
-        )
+        role = role_evidence.get(sid)
+        if (
+            not isinstance(role, RoleEvidence)
+            or role.strategy_id != sid
+            or not role.evidence_id.strip()
+            or not role.is_eligible_standalone
+        ):
+            raise ValueError(f"Missing or ineligible role_evidence for {sid}")
+        reviewed_cap = float(role.limits.get("max_weight", desc.max_weight))
+        if not np.isfinite(reviewed_cap) or not 0.0 <= reviewed_cap <= 1.0:
+            raise ValueError(f"Invalid role_evidence max_weight for {sid}")
         metadata[sid] = StrategyMetadata(
             strategy_id=sid,
             version=desc.version,
             family_id=desc.family_id if enforce_family_exclusivity else None,
-            max_weight=min(float(desc.max_weight), float(max_strategy_weight)),
+            max_weight=min(reviewed_cap, float(desc.max_weight), float(max_strategy_weight)),
             card_sha256=desc.card_sha256,
             current_weight=curr_map.get(sid, 0.0),
             role=role,
@@ -352,6 +360,7 @@ def run_fpe_strategy_budget(
         if row.allocation > 1e-9
     }
     return {
+        "research_only": True,
         "status": solution.status.value,
         "allocations": allocations,
         "cash_weight": float(solution.cash_weight),

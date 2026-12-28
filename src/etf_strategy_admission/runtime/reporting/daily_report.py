@@ -354,7 +354,7 @@ def _nav_svg(history: pd.DataFrame) -> str:
     if values.empty:
         return '<p class="muted">NAV unavailable.</p>'
     nav = values.to_numpy(dtype=float)
-    peak = pd.Series(nav).cummax().to_numpy()
+    peak = pd.Series(nav).cummax().clip(lower=1.0).to_numpy()
     drawdown = nav / peak - 1.0
     nav_points = _polyline(nav, 10, 10, 680, 100)
     dd_points = _polyline(drawdown, 10, 130, 680, 80)

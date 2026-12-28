@@ -1,5 +1,9 @@
 # 当前状态
 
+## 准入维护记录 · 0.1.1
+
+从收益计算回撤时计入期初净值。重放与模拟盘共用调仓日期和策略调用。旧账本、策略锁和例行任务保持原样。
+
 ## 2026-12-27 · R15：红队审计加固与 `etf-strategy-lab` 双锁同步
 
 - **生产 T+0 资质守卫**：在 `accounting/target_weight.py` 新增 `is_t0_eligible_instrument` 并对齐 `config/instrument_catalog.yaml` 真实字段（`cross_border`、`cash_equivalent`、`product_type`、`sector`），确保全部 24 只合法 T+0 ETF（含债券与货基）保持 `T+0`，境内股票 ETF 强制 `T+1`。

@@ -1233,8 +1233,8 @@ def main() -> None:
     parser.add_argument(
         "--engine",
         choices=["auto", "qdata", "legacy"],
-        default=None,
-        help="data update engine (default: $ETF_ADMISSION_DATA_ENGINE or auto)",
+        default=os.environ.get("ETF_ADMISSION_DATA_ENGINE", "qdata"),
+        help="data update engine (default: $ETF_ADMISSION_DATA_ENGINE or qdata)",
     )
     args = parser.parse_args()
     if resolve_data_engine(args.engine) == "qdata":

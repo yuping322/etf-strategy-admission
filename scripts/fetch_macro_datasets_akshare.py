@@ -437,8 +437,8 @@ def main() -> None:
     parser.add_argument(
         "--engine",
         choices=["auto", "qdata", "legacy"],
-        default=None,
-        help="macro sync engine (default: $ETF_ADMISSION_DATA_ENGINE or auto)",
+        default=os.environ.get("ETF_ADMISSION_DATA_ENGINE", "qdata"),
+        help="macro sync engine (default: $ETF_ADMISSION_DATA_ENGINE or qdata)",
     )
     args = parser.parse_args()
 

@@ -507,10 +507,9 @@ class PortfolioAllocator:
                 "max_single_weight",
                 self.policy.risk_limits.max_single_instrument_weight,
             )
-            max_single_weight = (
-                float(raw_msw)
-                if isinstance(raw_msw, (int, float, str))
-                else self.policy.risk_limits.max_single_instrument_weight
+            max_single_weight = coerce_finite_float(
+                raw_msw,
+                self.policy.risk_limits.max_single_instrument_weight,
             )
             pre_overlay_weights = dict(raw_weights)
             adjusted_weights, _ = apply_vol_target_bond_overlay(

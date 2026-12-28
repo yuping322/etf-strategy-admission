@@ -117,3 +117,20 @@ def test_v2_offline_export_accepted_by_admission(tmp_path):
     assert verify_bundle_manifest(root)["status"] == "PASS"
     market = pd.read_parquet(root / "etf_market_daily.parquet")
     assert market["close"].tolist() == pytest.approx([3.6, 3.68])
+
+
+def test_resolve_data_engine_handles_non_string_qdata_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Non-string or None qdata.__version__ must not crash with AttributeError."""
+    from types import SimpleNamespace
+
+    from etf_strategy_admission.core.parsing import resolve_data_engine
+
+    monkeypatch.setattr(
+        "etf_strategy_admission.core.parsing.importlib.import_module",
+        lambda name: SimpleNamespace(__version__=None),
+    )
+    assert resolve_data_engine("auto") == "legacy"
+    with pytest.raises(RuntimeError, match="qdata v2 required"):
+        resolve_data_engine("qdata")

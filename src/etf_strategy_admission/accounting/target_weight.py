@@ -126,6 +126,10 @@ class TargetWeightAccount:
     session_start_cash: float | None = None
 
     def __post_init__(self) -> None:
+        if not math.isfinite(float(self.capital_base)) or float(self.capital_base) <= 0.0:
+            raise ValueError(
+                f"capital_base must be finite and positive: {self.capital_base}"
+            )
         if self.cash is None:
             self.cash = self.capital_base
         if not math.isfinite(float(self.cash)) or float(self.cash) < -ACCOUNTING_TOLERANCE:

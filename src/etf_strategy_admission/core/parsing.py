@@ -192,7 +192,8 @@ def resolve_data_engine(
         if exc.name == "qdata" and mode == "auto":
             return "legacy"
         raise
-    if not getattr(sdk, "__version__", "").startswith("2."):
+    sdk_version = getattr(sdk, "__version__", "")
+    if not isinstance(sdk_version, str) or not sdk_version.startswith("2."):
         if mode == "auto":
             return "legacy"
         raise RuntimeError("qdata v2 required. Install with pip install -r requirements-qdata.txt")

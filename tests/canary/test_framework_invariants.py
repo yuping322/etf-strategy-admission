@@ -1157,3 +1157,75 @@ def test_c23_config_and_execution_scenario_nan_inf_fail_closed(tmp_path: Path) -
         cfg_path.write_text(yaml.safe_dump(mut), encoding="utf-8")
         with pytest.raises(ValueError, match="initial_capital"):
             load_daily_config(cfg_path)
+
+
+def test_c24_post_merge_capital_base_overlay_and_qdata_version_fail_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Canary C-24: TargetWeightAccount rejects non-positive/non-finite capital_base,
+    PortfolioAllocator sanitizes non-finite overlay max_single_weight, and resolve_data_engine
+    handles non-string qdata.__version__ without AttributeError."""
+    import math
+    from types import SimpleNamespace
+
+    from etf_strategy_admission.accounting.target_weight import TargetWeightAccount
+    from etf_strategy_admission.core.parsing import resolve_data_engine
+    from etf_strategy_admission.portfolio.aggregator import (
+        SCHEMA_VERSION,
+        PortfolioAllocator,
+        PortfolioPolicy,
+        PortfolioRiskLimits,
+        StrategyWeightSpec,
+    )
+
+    for bad_cap in (0.0, -100.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="capital_base"):
+            TargetWeightAccount(capital_base=bad_cap, cash=1_000.0)
+
+    pol = PortfolioPolicy(
+        schema_version=SCHEMA_VERSION,
+        portfolio_id="p_c24",
+        allocation_mode="static_weight",
+        strategy_weights=(StrategyWeightSpec("s1", "v1", 1.0),),
+        risk_limits=PortfolioRiskLimits(max_gross_exposure=1.0, max_single_instrument_weight=0.5),
+        vol_target_overlay={
+            "enabled": True,
+            "target_vol": 0.10,
+            "vol_floor": 0.05,
+            "max_scale": 1.0,
+            "defensive_code": "511010.SH",
+            "max_single_weight": float("nan"),
+        },
+    )
+    inst = pd.DataFrame(
+        [
+            {
+                "security_code": "510300.SH",
+                "asset_type": "etf",
+                "sleeve": "equity",
+                "tracking_index_id": "hs300",
+                "clone_group_id": "hs300",
+            },
+            {
+                "security_code": "511010.SH",
+                "asset_type": "etf",
+                "sleeve": "bond",
+                "tracking_index_id": "tbond",
+                "clone_group_id": "tbond",
+            },
+        ]
+    )
+    res = PortfolioAllocator(pol).aggregate(
+        strategy_targets={("s1", "v1"): {"510300.SH": 0.5}},
+        instrument_master=inst,
+        realized_ann_vol=0.20,
+    )
+    assert all(math.isfinite(v) and v >= 0.0 for v in res.target_weights.values())
+
+    monkeypatch.setattr(
+        "etf_strategy_admission.core.parsing.importlib.import_module",
+        lambda name: SimpleNamespace(__version__=None),
+    )
+    assert resolve_data_engine("auto") == "legacy"
+    with pytest.raises(RuntimeError, match="qdata v2 required"):
+        resolve_data_engine("qdata")

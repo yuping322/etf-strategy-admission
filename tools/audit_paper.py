@@ -42,7 +42,7 @@ def check(wf: Path, day: str) -> None:
             if not published(Path(dest), day, policy["portfolio_id"], required):
                 raise ValueError(f"missing PASS report for {day}")
         finally:
-            git("worktree", "remove", dest)
+            git("worktree", "remove", "--force", dest)
 
 
 def main() -> None:

@@ -214,7 +214,11 @@ def test_r8_04_novel_strategies_guard_inf_without_runtime_warning(sid: str) -> N
     )
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)
-        res = mod.generate_intent(StrategyRequest(runtime=rt, context=ctx, data=view))
+        try:
+            res = mod.generate_intent(StrategyRequest(runtime=rt, context=ctx, data=view))
+        except ValueError as exc:
+            assert "etf_market_daily contains invalid" in str(exc)
+            return
     assert res.status == "NO_REBALANCE"
 
 

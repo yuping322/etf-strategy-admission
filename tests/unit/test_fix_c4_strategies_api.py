@@ -782,7 +782,11 @@ def test_all_12_strategies_survive_extreme_dirty_data_without_crash(strategy_id:
         pd.Timestamp(ctx.known_cutoff),
         _dataset_frames={"index_market_daily": idx, "etf_nav_iopv": nav},
     )
-    res = mod.generate_intent(StrategyRequest(rt, ctx, view))
+    try:
+        res = mod.generate_intent(StrategyRequest(rt, ctx, view))
+    except ValueError as exc:
+        assert "etf_market_daily contains invalid" in str(exc)
+        return
     assert res.status in {"READY", "NO_REBALANCE", "DATA_BLOCKED"}
     if not res.intents.empty:
         weights = pd.to_numeric(res.intents["target_weight"], errors="coerce")

@@ -6,6 +6,7 @@ import hashlib
 import importlib
 import importlib.metadata
 import importlib.util
+import logging
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +16,7 @@ import pandas as pd
 
 from .cards import load_card
 
+logger = logging.getLogger(__name__)
 
 class StrategyEntrypoint(Protocol):
     def __call__(self, request: object) -> object:
@@ -259,8 +261,8 @@ def _installed_bundle_root(entrypoint: Any) -> Path:
                     return mod_dir
                 if (mod_dir.parent / "strategy.yaml").is_file():
                     return mod_dir.parent
-        except Exception:
-            pass
+        except (ImportError, OSError, ValueError, AttributeError) as exc:
+            logger.debug("Strategy module path lookup fell back for %s: %s", module_name, exc)
     distribution = getattr(entrypoint, "dist", None)
     if distribution is None:
         raise ValueError(f"installed strategy entrypoint has no distribution: {entrypoint}")

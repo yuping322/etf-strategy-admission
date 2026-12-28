@@ -19,6 +19,7 @@ import argparse
 import hashlib
 import inspect
 import json
+import logging
 import os
 import re
 import shutil
@@ -1139,6 +1140,8 @@ def _ensure_operational_known_at(
     return current
 
 
+logger = logging.getLogger(__name__)
+
 _BUNDLE_DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 
 
@@ -1147,8 +1150,8 @@ def _bundle_sort_date(bundle_dir: Path) -> pd.Timestamp | None:
     if match:
         try:
             return pd.Timestamp(match.group(1)).normalize()
-        except Exception:
-            pass
+        except (TypeError, ValueError) as exc:
+            logger.debug("Failed parsing bundle date from dir %s: %s", bundle_dir.name, exc)
     market_path = bundle_dir / "etf_market_daily.parquet"
     if market_path.is_file():
         try:
@@ -1156,8 +1159,8 @@ def _bundle_sort_date(bundle_dir: Path) -> pd.Timestamp | None:
             if not dates.empty:
                 max_dt = pd.to_datetime(dates, errors="coerce").max()
                 return None if pd.isna(max_dt) else pd.Timestamp(max_dt).normalize()
-        except Exception:
-            pass
+        except (OSError, ValueError, KeyError) as exc:
+            logger.debug("Failed reading bundle max date from %s: %s", market_path, exc)
     return None
 
 

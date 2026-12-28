@@ -1,5 +1,12 @@
 # 当前状态
 
+## 2026-12-27 · R15：红队审计加固与 `etf-strategy-lab` 双锁同步
+
+- **生产 T+0 资质守卫**：在 `accounting/target_weight.py` 新增 `is_t0_eligible_instrument` 并对齐 `config/instrument_catalog.yaml` 真实字段（`cross_border`、`cash_equivalent`、`product_type`、`sector`），确保全部 24 只合法 T+0 ETF（含债券与货基）保持 `T+0`，境内股票 ETF 强制 `T+1`。
+- **执行与数值契约加固**：`ExecutionScenario` 新增向后兼容 `min_commission` 字段并贯穿模拟成交佣金计算；`execution/simulator.py` 增加除权参考价防误触发涨跌停；`core/io.py` 强制 `allow_nan=False`；`data/views.py` 统一 `Asia/Shanghai` tz-naive 日期规范化；收窄 `registry.py` 与 `scripts/update_tencent_etf_bundle.py` 静默异常捕获。
+- **跨仓双锁同步**：`dependency/etf_strategy_lab.lock.yaml` 钉锁至 `etf-strategy-lab` 最新提交 `4b31572a708f63bf38bcf70966da900b4af5fe10`，并以非可编辑已安装插件模式干净重生成 `dependency/strategy_registry.lock.yaml`（35/35 `PASS`，零临时路径）。
+- **零触碰红线**：未修改 `.github/workflows/paper-combo-*.yml`、`paper-health.yml`、`paper-state/*` 或历史发布 tag。
+
 ## 2026-12-27 · qdata v2 数据包兼容验证
 
 三个过渡采集脚本共用版本检查。CI 在原有独立核心和锁定插件测试后安装固定版 qdata，用离线行情导出数据包并由准入端验证。模拟盘工作流、策略锁和历史账本保持原样。

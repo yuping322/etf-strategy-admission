@@ -202,6 +202,7 @@ def _scenario(raw: Any) -> ExecutionScenario:
         scenario_role=str(raw.get("scenario_role", "sensitivity")),
         execution_model=str(raw.get("execution_model", "next_open")),
         commission_rate=float(raw.get("commission_rate", 0.0003)),
+        min_commission=float(raw.get("min_commission", 0.0)),
         exchange_fee_rate=float(raw.get("exchange_fee_rate", 0.0001)),
         tax_rate=float(raw.get("tax_rate", 0.0)),
         slippage_bps=float(raw.get("slippage_bps", 1.0)),

@@ -7,6 +7,7 @@ frozen dataclasses.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -88,6 +89,7 @@ class ExecutionScenario:
     allow_stale_underlying: bool = False
     scenario_role: str = "sensitivity"
     auto_size_down_for_fees: bool = True
+    min_commission: float = 0.0
 
     def __post_init__(self) -> None:
         if self.scenario_role not in {"primary", "sensitivity", "stress"}:
@@ -100,6 +102,8 @@ class ExecutionScenario:
             raise ValueError("lot_size must be positive")
         if self.min_trade_notional < 0:
             raise ValueError("min_trade_notional must be non-negative")
+        if not math.isfinite(self.min_commission) or self.min_commission < 0:
+            raise ValueError("min_commission must be finite and non-negative")
         if self.drift_threshold < 0:
             raise ValueError("drift_threshold must be non-negative")
         if self.max_abs_premium_discount_bps is not None and self.max_abs_premium_discount_bps < 0:

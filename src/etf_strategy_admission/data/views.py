@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from ..core.parsing import normalize_trade_date
 from ..primitives import normalize_shanghai_utc
 
 
@@ -35,7 +36,7 @@ class StrategyDataView:
             raw_frames["etf_market_daily"] = self._price_frame
         if "etf_instrument_master" not in raw_frames:
             raw_frames["etf_instrument_master"] = self._instrument_frame
-        as_of = pd.Timestamp(self.as_of)
+        as_of = normalize_trade_date(self.as_of)
         if pd.isna(as_of):
             raise ValueError("strategy data view as_of cannot be NaT")
         cutoff_ts = pd.Timestamp(self.known_cutoff)
@@ -50,8 +51,7 @@ class StrategyDataView:
             if name == "etf_market_daily" and "trade_date" not in current.columns:
                 raise ValueError("strategy data view requires trade_date")
             if "trade_date" in current.columns and not current.empty:
-                if not pd.api.types.is_datetime64_any_dtype(current["trade_date"]):
-                    current["trade_date"] = pd.to_datetime(current["trade_date"], errors="coerce")
+                current["trade_date"] = normalize_trade_date(current["trade_date"])
                 if current["trade_date"].isna().any():
                     raise ValueError(
                         f"strategy data dataset contains invalid trade_date rows: {name}"
@@ -69,7 +69,7 @@ class StrategyDataView:
                 if known_at.gt(cutoff_utc).any():
                     raise ValueError(f"strategy data dataset contains future known_at rows: {name}")
             if "ex_date" in current.columns and not current.empty:
-                ex_dates = pd.to_datetime(current["ex_date"], errors="coerce")
+                ex_dates = normalize_trade_date(current["ex_date"])
                 if ex_dates.isna().any():
                     raise ValueError(
                         f"strategy data dataset contains invalid/NaT ex_date rows: {name}"

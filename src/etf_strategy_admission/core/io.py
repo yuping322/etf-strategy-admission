@@ -57,12 +57,14 @@ def atomic_write_json(
     encoding: str = "utf-8",
 ) -> Path:
     """Atomically serialize ``payload`` as JSON via same-directory temp file and ``os.replace``."""
+    if allow_nan:
+        raise ValueError("allow_nan=True is forbidden; strict RFC-8259 JSON is required")
     serialized = json.dumps(
         payload,
         indent=indent,
         sort_keys=sort_keys,
         ensure_ascii=ensure_ascii,
-        allow_nan=allow_nan,
+        allow_nan=False,
         default=default,
     )
     return atomic_write_text(path, serialized, encoding=encoding)

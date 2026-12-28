@@ -253,6 +253,7 @@ def load_daily_config(path: str | Path) -> DailyPaperConfig:
         scenario_id=str(scenario_raw.get("scenario_id", "paper_next_open_v1")),
         execution_model="next_open",
         commission_rate=float(scenario_raw.get("commission_rate", 0.0003)),
+        min_commission=float(scenario_raw.get("min_commission", 0.0)),
         exchange_fee_rate=float(scenario_raw.get("exchange_fee_rate", 0.0001)),
         tax_rate=float(scenario_raw.get("tax_rate", 0.0)),
         slippage_bps=float(scenario_raw.get("slippage_bps", 1.0)),

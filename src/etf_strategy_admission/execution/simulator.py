@@ -78,6 +78,11 @@ def _validate_scenario(scenario: ExecutionScenario) -> None:
             "ExecutionScenario.min_trade_notional must be finite and >= 0: "
             f"{scenario.min_trade_notional}"
         )
+    if not math.isfinite(scenario.min_commission) or scenario.min_commission < 0.0:
+        raise ValueError(
+            "ExecutionScenario.min_commission must be finite and >= 0: "
+            f"{scenario.min_commission}"
+        )
     if scenario.lot_size < 1:
         raise ValueError(f"ExecutionScenario.lot_size must be >= 1: {scenario.lot_size}")
     if scenario.max_abs_premium_discount_bps is not None and (
@@ -455,10 +460,52 @@ def _execute_one(
         dn_px = float(limit_down_px)
         if math.isfinite(dn_px) and dn_px > 0 and price <= dn_px + 1e-6:
             return _finish(base, "LIMIT_DOWN_LOCKED", cash)
-    prev_close_raw = row.get("prev_close", row.get("pre_close"))
+    ex_ref_raw = row.get("ex_reference_price")
+    prev_close_raw = (
+        ex_ref_raw
+        if (ex_ref_raw is not None and pd.notna(ex_ref_raw))
+        else row.get("prev_close", row.get("pre_close"))
+    )
     if prev_close_raw is not None and pd.notna(prev_close_raw):
         prev_close = float(prev_close_raw)
         if math.isfinite(prev_close) and prev_close > 0:
+            # Adjust unadjusted prev_close for ex-date splits/dividends so corporate
+            # action price drops do not falsely trigger LIMIT_DOWN_LOCKED / LIMIT_UP_LOCKED.
+            if ex_ref_raw is None or pd.isna(ex_ref_raw):
+                prev_adj = row.get("prev_adj_factor")
+                curr_adj = row.get("adj_factor")
+                if (
+                    prev_adj is not None
+                    and curr_adj is not None
+                    and pd.notna(prev_adj)
+                    and pd.notna(curr_adj)
+                ):
+                    p_adj_f = float(prev_adj)
+                    c_adj_f = float(curr_adj)
+                    if (
+                        math.isfinite(p_adj_f)
+                        and math.isfinite(c_adj_f)
+                        and p_adj_f > 0
+                        and c_adj_f > 0
+                    ):
+                        prev_close = prev_close * (p_adj_f / c_adj_f)
+                else:
+                    div_raw = row.get("cash_per_share")
+                    split_raw = row.get("split_ratio")
+                    div_val = float(div_raw) if (div_raw is not None and pd.notna(div_raw)) else 0.0
+                    split_val = (
+                        float(split_raw) if (split_raw is not None and pd.notna(split_raw)) else 1.0
+                    )
+                    if (
+                        math.isfinite(div_val)
+                        and div_val >= 0.0
+                        and math.isfinite(split_val)
+                        and split_val > 0.0
+                        and (div_val > 0.0 or abs(split_val - 1.0) > 1e-12)
+                    ):
+                        adj_ref = (prev_close - div_val) / split_val
+                        if math.isfinite(adj_ref) and adj_ref > 0.0:
+                            prev_close = adj_ref
             limit_pct = _resolve_price_limit_pct(code, instrument, row)
             pct_chg = price / prev_close - 1.0
             if side == "buy" and pct_chg >= limit_pct - 1e-4:
@@ -509,7 +556,11 @@ def _execute_one(
     else:
         execution_price = price * (1 - price_adjustment)
     traded_notional = shares * execution_price
-    commission = traded_notional * scenario.commission_rate
+    commission = (
+        max(traded_notional * scenario.commission_rate, scenario.min_commission)
+        if traded_notional > 0
+        else 0.0
+    )
     exchange_fee = traded_notional * scenario.exchange_fee_rate
     tax = traded_notional * scenario.tax_rate if side == "sell" else 0.0
     premium = traded_notional * scenario.premium_discount_bps / 10_000
@@ -527,7 +578,11 @@ def _execute_one(
         while max_lots > 0:
             cand_shares = float(max_lots * scenario.lot_size)
             cand_traded = cand_shares * execution_price
-            cand_comm = cand_traded * scenario.commission_rate
+            cand_comm = (
+                max(cand_traded * scenario.commission_rate, scenario.min_commission)
+                if cand_traded > 0
+                else 0.0
+            )
             cand_exch = cand_traded * scenario.exchange_fee_rate
             cand_prem = cand_traded * scenario.premium_discount_bps / 10_000
             if cand_traded + cand_comm + cand_exch + cand_prem <= spendable_cash + 1e-12:
@@ -559,7 +614,11 @@ def _execute_one(
         shares = float(actual)
         fill_notional = shares * price
         traded_notional = shares * execution_price
-        commission = traded_notional * scenario.commission_rate
+        commission = (
+            max(traded_notional * scenario.commission_rate, scenario.min_commission)
+            if traded_notional > 0
+            else 0.0
+        )
         exchange_fee = traded_notional * scenario.exchange_fee_rate
         tax = traded_notional * scenario.tax_rate
         premium = traded_notional * scenario.premium_discount_bps / 10_000

@@ -135,19 +135,27 @@ def resolve_data_engine(
     engine: str | None = None,
     *,
     env_var: str = "ETF_ADMISSION_DATA_ENGINE",
+    default: str = "auto",
     qdata_available: bool | None = None,
 ) -> str:
     """Resolve data export/sync engine ('qdata' or 'legacy') with fail-closed validation.
 
     CLI ``--engine`` (when not ``None``) takes precedence over ``env_var``;
-    when both are omitted, defaults to ``"auto"`` (``"qdata"`` if
-    the qdata v2 exporter is importable, else ``"legacy"``).
-    Invalid engine names raise ``ValueError`` instead of silently falling back.
+    when both are omitted (or empty), falls back to ``default`` (``"auto"`` by default,
+    where ``"auto"`` selects ``"qdata"`` if the qdata v2 exporter is importable, else
+    ``"legacy"``). Invalid engine names raise ``ValueError`` instead of silently
+    falling back.
     """
-    raw = engine if engine is not None else os.environ.get(env_var, "auto")
+    fallback = str(default).strip().lower()
+    if fallback not in _VALID_DATA_ENGINES:
+        raise ValueError(
+            f"Unsupported default data engine {default!r}; expected one of "
+            f"{sorted(_VALID_DATA_ENGINES)}"
+        )
+    raw = engine if engine is not None else os.environ.get(env_var, fallback)
     mode = str(raw).strip().lower()
     if not mode:
-        mode = "auto"
+        mode = fallback
     if mode not in _VALID_DATA_ENGINES:
         raise ValueError(
             f"Unsupported data engine {raw!r}; expected one of {sorted(_VALID_DATA_ENGINES)}"

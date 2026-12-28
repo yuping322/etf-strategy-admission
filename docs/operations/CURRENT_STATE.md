@@ -1,5 +1,11 @@
 # 当前状态
 
+## 2026-12-28 · R17：全量审计加固与 `etf-strategy-lab` 双锁同步
+
+- **引擎解析与指标/边界加固**：在 `core/parsing.py::resolve_data_engine` 新增受校验的 `default="auto"` 参数，三个过渡采集脚本恢复 `--engine default=None` 并显式传入 `default="qdata"`；`core/metrics.py` 将 `return_drawdown` 纳入 `__all__` 并置于文件末尾（保留 C-21 `max_drawdown` 口径）；`strategy_dispatch.py::_shanghai_timestamp` 对 `None`/`bool`/`NaT` Fail-Closed；`portfolio/fpe_bridge.py` 使用 `require_finite_float` 校验 `max_strategy_weight`、`role.limits` 与 `desc.max_weight`（`[0, 1]`）；`runtime/reporting/daily_report.py::_nav_svg` 过滤非有限净值。
+- **跨仓双锁同步**：`dependency/etf_strategy_lab.lock.yaml` 钉锁至 `etf-strategy-lab` 最新提交 `1b63caf166bb6ba33c081fe8e70a4d0a40042612`（含 R2–R4 加固及 QDII `Asia/Shanghai` 午夜规范化与安全数值强转修复），并以非可编辑已安装插件模式重新生成 `dependency/strategy_registry.lock.yaml`（35/35 `PASS`，零临时路径）；同步将 `test_v2_bond_duration_gate_and_qdii_raw_premium_gate` 的官方 QDII `nav` 夹具对齐至前一日（`delta_days >= 1`）并补充当日 `nav` 禁前视断言。
+- **零触碰红线**：未修改 `.github/workflows/paper-combo-*.yml`、`paper-health.yml`、`paper-state/*` 或历史发布 tag。
+
 ## 2026-12-28 · R16：第 10–11 轮、预发布终极加固与 Round 4 数值/原子性收口
 
 - **Round 10**：加固 `data/parquet_provider.py`、`data/views.py`、`research/backtest/weights.py`、`runtime/paper/{portfolio_layer,scheduler}.py` 的 PIT 视图/时区边界，并在 `review/metrics.py` 去重与清洗评审指标，补充金丝雀与 AST 门禁测试。

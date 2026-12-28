@@ -53,7 +53,11 @@ def _should_rebalance(
 
 
 def _shanghai_timestamp(value: object) -> pd.Timestamp:
+    if value is None or isinstance(value, bool):
+        raise ValueError(f"invalid timestamp for Asia/Shanghai conversion: {value!r}")
     timestamp = pd.Timestamp(value)
+    if pd.isna(timestamp):
+        raise ValueError(f"invalid/NaT timestamp for Asia/Shanghai conversion: {value!r}")
     return (
         timestamp.tz_localize("Asia/Shanghai")
         if timestamp.tzinfo is None

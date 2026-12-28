@@ -55,6 +55,16 @@ def test_resolve_data_engine_respects_env_cli_precedence_and_fails_closed(
     with pytest.raises(ValueError, match="Unsupported data engine"):
         resolve_data_engine(None)
 
+    monkeypatch.delenv("ETF_ADMISSION_DATA_ENGINE", raising=False)
+    assert resolve_data_engine(None, default="qdata", qdata_available=False) == "qdata"
+    monkeypatch.setenv("ETF_ADMISSION_DATA_ENGINE", "   ")
+    assert resolve_data_engine(None, default="qdata", qdata_available=False) == "qdata"
+    monkeypatch.setenv("ETF_ADMISSION_DATA_ENGINE", " LEGACY ")
+    assert resolve_data_engine(None, default="qdata", qdata_available=True) == "legacy"
+    with pytest.raises(ValueError, match="Unsupported default data engine"):
+        resolve_data_engine(None, default="bogus_default")
+
+
 
 def test_discover_strategy_registry_fails_closed_on_missing_explicit_root(
     tmp_path: Path,

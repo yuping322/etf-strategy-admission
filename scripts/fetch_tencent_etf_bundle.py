@@ -665,7 +665,7 @@ def write_bundle(
 
 
 def _resolve_engine(engine: str | None = None) -> str:
-    return resolve_data_engine(engine)
+    return resolve_data_engine(engine, default="qdata")
 
 
 def main() -> None:
@@ -713,7 +713,7 @@ def main() -> None:
     parser.add_argument(
         "--engine",
         choices=["auto", "qdata", "legacy"],
-        default=os.environ.get("ETF_ADMISSION_DATA_ENGINE", "qdata"),
+        default=None,
         help="data export engine (default: $ETF_ADMISSION_DATA_ENGINE or qdata)",
     )
     args = parser.parse_args()

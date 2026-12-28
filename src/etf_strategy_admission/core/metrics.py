@@ -62,15 +62,6 @@ def max_drawdown(nav: pd.Series) -> float:
     return float((series / series.cummax() - 1.0).min())
 
 
-__all__ = [
-    "ASHARE_TRADING_DAYS_PER_YEAR",
-    "TRADING_DAYS_PER_YEAR",
-    "annualized_volatility",
-    "max_drawdown",
-    "sharpe_ratio",
-]
-
-
 def return_drawdown(returns: pd.Series) -> float:
     """Positive drawdown magnitude, starting each return window at NAV 1."""
     values = pd.to_numeric(returns, errors="coerce").dropna()
@@ -82,3 +73,13 @@ def return_drawdown(returns: pd.Series) -> float:
     log_nav = np.cumsum(np.log1p(values.to_numpy(dtype=float)))
     peak = np.maximum.accumulate(np.maximum(log_nav, 0.0))
     return float(-np.expm1(np.min(log_nav - peak)))
+
+
+__all__ = [
+    "ASHARE_TRADING_DAYS_PER_YEAR",
+    "TRADING_DAYS_PER_YEAR",
+    "annualized_volatility",
+    "max_drawdown",
+    "return_drawdown",
+    "sharpe_ratio",
+]

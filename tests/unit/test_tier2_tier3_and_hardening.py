@@ -301,12 +301,14 @@ def test_v2_bond_duration_gate_and_qdii_raw_premium_gate() -> None:
         ]
     )
     last_dt = dates[-1]
+    prev_dt = dates[-2]
     raw_last = 1.5 + 0.002 * (len(dates) - 1)
-    # High raw premium (+15% > 8%) must block 513100.SH and park 100% in 511880.SH (bond bear)
+    # High raw premium (+15% > 8%) on prior-day official NAV (PIT delta_days >= 1)
+    # must block 513100.SH and park 100% in 511880.SH (bond bear)
     nav_high = pd.DataFrame(
         [
             {
-                "trade_date": last_dt,
+                "trade_date": prev_dt,
                 "security_code": "513100.SH",
                 "nav": raw_last / 1.15,
                 "iopv": np.nan,
@@ -317,7 +319,7 @@ def test_v2_bond_duration_gate_and_qdii_raw_premium_gate() -> None:
     nav_ok = pd.DataFrame(
         [
             {
-                "trade_date": last_dt,
+                "trade_date": prev_dt,
                 "security_code": "513100.SH",
                 "nav": raw_last / 1.03,
                 "iopv": np.nan,
@@ -358,6 +360,19 @@ def test_v2_bond_duration_gate_and_qdii_raw_premium_gate() -> None:
     w_ok = dict(zip(res_ok.intents["security_code"], res_ok.intents["target_weight"]))
     assert abs(w_ok.get("513100.SH", 0.0) - 0.45) < 1e-9
     assert abs(w_ok.get("511880.SH", 0.0) - 0.55) < 1e-9
+
+    # Same-day official NAV without IOPV must NOT be used (no look-ahead)
+    nav_same_day = nav_high.assign(trade_date=last_dt)
+    view_same_day = StrategyDataView(
+        _price_frame=px_df,
+        _instrument_frame=inst_df,
+        as_of=last_dt,
+        known_cutoff=pd.Timestamp(f"{last_dt.date()} 23:59:59+08:00"),
+        _dataset_frames={"etf_nav_iopv": nav_same_day},
+    )
+    res_same = entry.strategy(StrategyRequest(context=ctx, runtime=runtime, data=view_same_day))
+    w_same = dict(zip(res_same.intents["security_code"], res_same.intents["target_weight"]))
+    assert abs(w_same.get("513100.SH", 0.0) - 0.45) < 1e-9
 
 
 def test_v254_qfq_legacy_never_synthesizes_corporate_actions() -> None:

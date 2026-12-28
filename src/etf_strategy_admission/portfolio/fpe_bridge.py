@@ -28,7 +28,7 @@ import pandas as pd
 
 from ..cards import load_card
 from ..core.metrics import TRADING_DAYS_PER_YEAR
-from ..core.parsing import normalize_trade_date
+from ..core.parsing import normalize_trade_date, require_finite_float
 from ..portfolio.enhancements import compute_absorption_ratio_zscore
 from ..registry import StrategyRegistry
 from ..taxonomy import classify_card
@@ -234,6 +234,9 @@ def run_fpe_strategy_budget(
     """
     if not role_evidence:
         raise ValueError("Reviewed role_evidence is required for ETF budget simulations")
+    global_max_weight = require_finite_float(max_strategy_weight, "max_strategy_weight")
+    if not 0.0 <= global_max_weight <= 1.0:
+        raise ValueError(f"max_strategy_weight must be in [0, 1], got {max_strategy_weight!r}")
     from fpe.core.contracts import DecisionLevel, RunContext
     from fpe.core.decision_spi import DecisionInputs
     from fpe.core.policy import compile_policy
@@ -297,14 +300,20 @@ def run_fpe_strategy_budget(
             or not role.is_eligible_standalone
         ):
             raise ValueError(f"Missing or ineligible role_evidence for {sid}")
-        reviewed_cap = float(role.limits.get("max_weight", desc.max_weight))
-        if not np.isfinite(reviewed_cap) or not 0.0 <= reviewed_cap <= 1.0:
+        if not isinstance(role.limits, Mapping):
+            raise ValueError(f"Invalid role_evidence limits for {sid}")
+        desc_cap = require_finite_float(desc.max_weight, f"desc.max_weight[{sid}]")
+        if not 0.0 <= desc_cap <= 1.0:
+            raise ValueError(f"Invalid descriptor max_weight for {sid}: {desc.max_weight!r}")
+        raw_cap = role.limits["max_weight"] if "max_weight" in role.limits else desc_cap
+        reviewed_cap = require_finite_float(raw_cap, f"role_evidence.limits.max_weight[{sid}]")
+        if not 0.0 <= reviewed_cap <= 1.0:
             raise ValueError(f"Invalid role_evidence max_weight for {sid}")
         metadata[sid] = StrategyMetadata(
             strategy_id=sid,
             version=desc.version,
             family_id=desc.family_id if enforce_family_exclusivity else None,
-            max_weight=min(reviewed_cap, float(desc.max_weight), float(max_strategy_weight)),
+            max_weight=min(reviewed_cap, desc_cap, global_max_weight),
             card_sha256=desc.card_sha256,
             current_weight=curr_map.get(sid, 0.0),
             role=role,

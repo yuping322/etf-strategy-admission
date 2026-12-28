@@ -437,7 +437,7 @@ def main() -> None:
     parser.add_argument(
         "--engine",
         choices=["auto", "qdata", "legacy"],
-        default=os.environ.get("ETF_ADMISSION_DATA_ENGINE", "qdata"),
+        default=None,
         help="macro sync engine (default: $ETF_ADMISSION_DATA_ENGINE or qdata)",
     )
     args = parser.parse_args()
@@ -456,7 +456,7 @@ def main() -> None:
             "Pass --rebuild-manifest to rebuild the manifest cleanly after writing."
         )
 
-    if resolve_data_engine(args.engine) == "qdata":
+    if resolve_data_engine(args.engine, default="qdata") == "qdata":
         from qdata.export.etf_bundle import sync_macro_datasets_to_bundle
 
         written = sync_macro_datasets_to_bundle(

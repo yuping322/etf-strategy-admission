@@ -179,6 +179,21 @@ def test_fpe_descriptors_and_lookthrough_risk_caps_and_qdii_circuit_breaker() ->
 def test_budget_does_not_manufacture_eligibility() -> None:
     with pytest.raises(ValueError, match="role_evidence"):
         run_fpe_strategy_budget(strategy_returns=pd.DataFrame(), descriptors={})
+    with pytest.raises(ValueError, match="max_strategy_weight"):
+        run_fpe_strategy_budget(
+            strategy_returns=pd.DataFrame(),
+            descriptors={},
+            role_evidence={"x": object()},
+            max_strategy_weight=True,
+        )
+    with pytest.raises(ValueError, match="max_strategy_weight"):
+        run_fpe_strategy_budget(
+            strategy_returns=pd.DataFrame(),
+            descriptors={},
+            role_evidence={"x": object()},
+            max_strategy_weight=1.5,
+        )
+
 
 
 @pytest.mark.requires_strategy_lab

@@ -1233,11 +1233,11 @@ def main() -> None:
     parser.add_argument(
         "--engine",
         choices=["auto", "qdata", "legacy"],
-        default=os.environ.get("ETF_ADMISSION_DATA_ENGINE", "qdata"),
+        default=None,
         help="data update engine (default: $ETF_ADMISSION_DATA_ENGINE or qdata)",
     )
     args = parser.parse_args()
-    if resolve_data_engine(args.engine) == "qdata":
+    if resolve_data_engine(args.engine, default="qdata") == "qdata":
         from qdata.export.etf_bundle import update_etf_pit_bundle
 
         _assert_post_close_cutoff(

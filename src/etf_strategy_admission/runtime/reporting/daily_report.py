@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from ...artifacts import sha256_file, write_json
@@ -350,7 +351,8 @@ def _nav_history(state_root: Path, strategy_id: str) -> pd.DataFrame:
 def _nav_svg(history: pd.DataFrame) -> str:
     if history.empty or "nav" not in history:
         return '<p class="muted">Not settled yet.</p>'
-    values = pd.to_numeric(history["nav"], errors="coerce").dropna()
+    values = pd.to_numeric(history["nav"], errors="coerce")
+    values = values.loc[values.notna() & np.isfinite(values.to_numpy(dtype=float))]
     if values.empty:
         return '<p class="muted">NAV unavailable.</p>'
     nav = values.to_numpy(dtype=float)

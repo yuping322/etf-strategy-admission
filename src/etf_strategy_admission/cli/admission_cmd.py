@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,8 @@ from ..registry import (
 )
 from ..runner_support import fixture_provider
 from .common import emit_json
+
+logger = logging.getLogger(__name__)
 
 
 def _compute_snapshot_sha256(snap: dict[str, Any]) -> str:
@@ -52,7 +55,14 @@ def _load_extra_datasets(
             strategy_id=registered.strategy_id,
             strategy_version=registered.version,
         )
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "Failed to load data requirements for %s@%s (%s): %s",
+            registered.strategy_id,
+            registered.version,
+            req_path,
+            exc,
+        )
         return extra
     core = {"etf_market_daily", "etf_instrument_master"}
     for ds_name in sorted(req.dataset_fields):
@@ -60,7 +70,13 @@ def _load_extra_datasets(
             continue
         try:
             frame = provider.dataset(ds_name, start_s, end_s)
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "Skipping unavailable auxiliary dataset %s for %s: %s",
+                ds_name,
+                registered.strategy_id,
+                exc,
+            )
             continue
         if frame is not None and not frame.empty:
             extra[ds_name] = frame

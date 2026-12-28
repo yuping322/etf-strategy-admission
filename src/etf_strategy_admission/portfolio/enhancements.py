@@ -325,7 +325,7 @@ def compute_absorption_ratio_zscore(
     if len(returns_df) < need_rows:
         return None
 
-    tail = returns_df.tail(need_rows + 5)
+    tail = returns_df.tail(need_rows + 5).replace([np.inf, -np.inf], np.nan)
     min_valid_obs = max(10, int(corr_window * 0.7))
     ar_series: list[float] = []
     for i in range(corr_window - 1, len(tail)):

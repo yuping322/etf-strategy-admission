@@ -400,11 +400,11 @@ def compute_lookthrough_asset_exposure(
     raw_etf: dict[str, float] = {}
     for sid, budget in strategy_budgets.items():
         b = float(budget)
-        if b <= 1e-12:
+        if not math.isfinite(b) or b <= 1e-12:
             continue
         for code, w in strategy_target_weights.get(sid, {}).items():
             wv = float(w)
-            if wv > 1e-12:
+            if math.isfinite(wv) and wv > 1e-12:
                 raw_etf[code] = raw_etf.get(code, 0.0) + b * wv
 
     blocked_high_premium: dict[str, float] = {}
@@ -449,7 +449,15 @@ def compute_lookthrough_asset_exposure(
         and defensive_overflow_code not in blocked_high_premium
     ):
         room = max(0.0, float(max_single_etf_weight) - capped.get(defensive_overflow_code, 0.0))
-        add = min(trimmed_weight, room)
+        sleeve_room = max(0.0, 1.0 - gross_invested)
+        if sleeve_by_code and max_sleeve_weights:
+            def_sl = str(sleeve_by_code.get(defensive_overflow_code, "other"))
+            if def_sl in max_sleeve_weights:
+                cur_sl = sum(
+                    w for c, w in capped.items() if str(sleeve_by_code.get(c, "other")) == def_sl
+                )
+                sleeve_room = min(sleeve_room, max(0.0, float(max_sleeve_weights[def_sl]) - cur_sl))
+        add = min(trimmed_weight, room, sleeve_room)
         if add > 1e-12:
             capped[defensive_overflow_code] = capped.get(defensive_overflow_code, 0.0) + add
             gross_invested += add

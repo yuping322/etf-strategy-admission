@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -31,6 +32,8 @@ from .settlement import (
 
 if TYPE_CHECKING:
     from .scheduler import DailyPaperConfig
+
+logger = logging.getLogger(__name__)
 
 
 def _decision_timestamp(*args: Any, **kwargs: Any) -> Any:
@@ -215,7 +218,8 @@ def _run_portfolio_layer(
                 )
             except ForwardStateCorruptionError:
                 raise
-            except Exception:
+            except Exception as exc:
+                logger.warning("Failed to load portfolio daily PnL for %s: %s", portfolio_id, exc)
                 port_pnl = pd.DataFrame()
             if (
                 not port_pnl.empty
@@ -266,7 +270,10 @@ def _run_portfolio_layer(
                     )
                 except ForwardStateCorruptionError:
                     raise
-                except Exception:
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to load strategy daily PnL for %s: %s", spec.strategy_id, exc
+                    )
                     sub_pnl = pd.DataFrame()
                 if (
                     sub_pnl.empty

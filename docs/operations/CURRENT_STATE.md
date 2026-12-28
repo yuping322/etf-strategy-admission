@@ -1,5 +1,11 @@
 # 当前状态
 
+## 2026-12-28 · R18：基于 `23b4045` 补齐 R2–R3 剩余执行/结算/组合/日志加固
+
+- **除权参考价与回测/结算收口**：`admission/engine/scenario.py` 与 `runtime/paper/settlement.py` 在除权除息日向 `next_bars` / `execution_bars` 注入 `ex_reference_price`（防止误触发跌停锁死），并统一 `scenario.py` 收盘价查询为 `close_by_date.get(normalize_trade_date(eff_key), {})`。
+- **执行与数值/组合边界**：保留 `23b4045` 对非有限/负 `cash`/`nav`/`holdings`/`target_weights` 的 `ValueError` Fail-Closed 契约；在 `execution/simulator.py` 补齐 `execution_bars` 按 `security_code` 去重、买入浮点残差 `[-1e-9, 0)` 钳位以及卖出所得低于 `min_commission` 触发负现金时的 `INSUFFICIENT_CASH` 拒单；`portfolio/enhancements.py::compute_absorption_ratio_zscore` 清洗 `±inf`；`portfolio/fpe_bridge.py::compute_lookthrough_asset_exposure` 过滤非有限暴露并对 `defensive_overflow_code` 叠加 `max_sleeve_weights` 与 `1.0 - gross_invested` 双重约束。
+- **可观测性与锁边界**：`cli/admission_cmd.py`、`dependency/registry_lock.py`、`runtime/paper/portfolio_layer.py` 将静默 `except Exception:` 改为 `logger.warning(...)`。未修改 `dependency/etf_strategy_lab.lock.yaml`、`dependency/strategy_registry.lock.yaml`、`.github/workflows/paper-*` 或 `paper-state/*`。
+
 ## 2026-12-28 · 报告解析、权重列与会话写入复用
 
 - 周期复核和 ETF 复评共用报告布尔列解析，未知值和缺失值仍按假处理。准入配置继续使用严格校验。

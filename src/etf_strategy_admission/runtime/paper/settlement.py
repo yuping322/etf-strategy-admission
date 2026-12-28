@@ -14,7 +14,7 @@ from ...accounting import TargetWeightAccount
 from ...artifacts import sha256_json
 from ...config import StrategyAllocation
 from ...core.io import load_strict_json
-from ...core.parsing import require_trade_date
+from ...core.parsing import normalize_trade_date, require_trade_date
 from ...data.corporate_actions import (
     synthesize_missing_corporate_actions_from_adj_factor,
 )
@@ -76,10 +76,13 @@ def _build_simulated_target_orders(
     ]
     if target.empty:
         return pd.DataFrame(columns=columns)
-    bounded_prices = prices.loc[prices["trade_date"].le(as_of)]
-    close = bounded_prices.loc[bounded_prices["trade_date"].eq(as_of)].set_index("security_code")[
-        "close"
-    ]
+    norm_as_of = normalize_trade_date(as_of)
+    norm_td = normalize_trade_date(prices["trade_date"])
+    bounded_prices = prices.loc[norm_td.le(norm_as_of)].copy()
+    bounded_prices["trade_date"] = norm_td.loc[bounded_prices.index]
+    close = bounded_prices.loc[bounded_prices["trade_date"].eq(norm_as_of)].set_index(
+        "security_code"
+    )["close"]
     last_valid_close = (
         bounded_prices.dropna(subset=["close"])
         .sort_values("trade_date", kind="mergesort")
@@ -300,6 +303,30 @@ def _settle_one_v4(
     )
     account.on_session_start()
     account.apply_corporate_actions(settlement_date, corporate_actions)
+    if (
+        corporate_actions is not None
+        and not corporate_actions.empty
+        and "ex_date" in corporate_actions.columns
+        and not execution_bars.empty
+        and "security_code" in execution_bars.columns
+    ):
+        norm_settlement = normalize_trade_date(settlement_date)
+        ca_ex_norm = normalize_trade_date(corporate_actions["ex_date"])
+        day_ca = corporate_actions.loc[ca_ex_norm.eq(norm_settlement)]
+        if not day_ca.empty:
+            code_col = "security_code" if "security_code" in day_ca.columns else "code"
+            if code_col in day_ca.columns:
+                if "ex_reference_price" not in execution_bars.columns:
+                    execution_bars["ex_reference_price"] = float("nan")
+                for ca_code in day_ca[code_col].astype(str).unique():
+                    adj_px = account.last_prices.get(ca_code)
+                    if adj_px is not None and math.isfinite(float(adj_px)) and float(adj_px) > 0:
+                        mask_c = (
+                            execution_bars["security_code"].astype(str).eq(ca_code)
+                            & execution_bars["ex_reference_price"].isna()
+                        )
+                        if mask_c.any():
+                            execution_bars.loc[mask_c, "ex_reference_price"] = float(adj_px)
     account.apply_delistings(settlement_date, instruments, open_prices)
     for sec_code, raw_open in open_prices.items():
         if raw_open is not None and pd.notna(raw_open):

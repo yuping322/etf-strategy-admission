@@ -155,7 +155,13 @@ def execute_rebalance(
         for key, value in current_prices.items()
         if pd.notna(value) and math.isfinite(float(value)) and float(value) > 0
     }
-    bars = execution_bars.set_index("security_code") if not execution_bars.empty else pd.DataFrame()
+    bars = (
+        execution_bars.drop_duplicates(subset=["security_code"], keep="last").set_index(
+            "security_code"
+        )
+        if not execution_bars.empty
+        else pd.DataFrame()
+    )
     clean_targets: dict[str, float] = {}
     for code, weight in target_weights.items():
         w = float(weight)
@@ -619,6 +625,8 @@ def _execute_one(
     if side == "buy":
         holdings[code] = holdings.get(code, 0.0) + shares
         cash -= traded_notional + explicit_fees
+        if -1e-9 <= cash < 0.0:
+            cash = 0.0
     else:
         held = holdings.get(code, 0.0)
         locked = float(locked_shares.get(code, 0.0)) if locked_shares else 0.0
@@ -640,10 +648,13 @@ def _execute_one(
         tax = traded_notional * scenario.tax_rate
         premium = traded_notional * scenario.premium_discount_bps / 10_000
         explicit_fees = commission + exchange_fee + tax + premium
+        cash_after_sell = cash + traded_notional - explicit_fees
+        if not math.isfinite(cash_after_sell) or cash_after_sell < -1e-9:
+            return _finish(base, "INSUFFICIENT_CASH", cash)
         holdings[code] = holdings.get(code, 0.0) - shares
         if holdings[code] <= 1e-12:
             holdings.pop(code, None)
-        cash += traded_notional - explicit_fees
+        cash = 0.0 if cash_after_sell < 0.0 else cash_after_sell
     slippage_cost = fill_notional * scenario.slippage_bps / 10_000
     impact_cost = fill_notional * scenario.impact_bps / 10_000
     implicit_slippage = slippage_cost + impact_cost

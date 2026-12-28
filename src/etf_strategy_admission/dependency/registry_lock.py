@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.metadata
+import logging
 from collections.abc import Collection
 from datetime import datetime
 from pathlib import Path
@@ -15,6 +16,8 @@ from ..core.hashing import sha256_file as _sha256_file
 from ..core.io import atomic_write_text, ensure_relative_path, load_strict_json
 from ..registry import RegisteredStrategy, StrategyRegistry
 from .passport_verify import verify_etf_passport
+
+logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = "etf_strategy_registry_lock/1.0"
 SCHEMA_VERSION_V1_1 = "etf_strategy_registry_lock/1.1"
@@ -77,7 +80,8 @@ def _discover_verified_passports(
     for path in sorted(passports_dir.glob(f"{prefix}*.passport.json")):
         try:
             raw = load_strict_json(path)
-        except Exception:
+        except Exception as exc:
+            logger.warning("Skipping unreadable passport %s: %s", path, exc)
             continue
         if not isinstance(raw, dict):
             continue

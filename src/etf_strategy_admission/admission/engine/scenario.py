@@ -455,6 +455,27 @@ def _run_strategy_scenario(
                         ratio = float(getattr(ca_row, "split_ratio", 1.0) or 1.0)
                         if math.isfinite(ratio) and ratio > 0:
                             current_close[ca_code] = base_px / ratio
+                if not next_bars.empty and "security_code" in next_bars.columns:
+                    ca_codes = {
+                        str(getattr(r, "security_code", getattr(r, "code", "")))
+                        for r in ca_rows
+                    }
+                    if "ex_reference_price" not in next_bars.columns:
+                        next_bars["ex_reference_price"] = np.nan
+                    for ca_code in ca_codes:
+                        adj_px = current_close.get(ca_code)
+                        if (
+                            adj_px is not None
+                            and pd.notna(adj_px)
+                            and math.isfinite(float(adj_px))
+                            and float(adj_px) > 0
+                        ):
+                            mask_c = (
+                                next_bars["security_code"].astype(str).eq(ca_code)
+                                & next_bars["ex_reference_price"].isna()
+                            )
+                            if mask_c.any():
+                                next_bars.loc[mask_c, "ex_reference_price"] = float(adj_px)
         account.apply_delistings(pd.Timestamp(effective), instruments, current_close)
         should_execute = (
             scheduled
@@ -507,9 +528,7 @@ def _run_strategy_scenario(
             exec_records = pd.DataFrame()
             total_fees = 0.0
             total_filled_notional = 0.0
-        close_prices = (
-            prices[prices["trade_date"].eq(effective)].set_index("security_code")["close"].to_dict()
-        )
+        close_prices = dict(close_by_date.get(normalize_trade_date(eff_key), {}))
         account.close_day(
             pd.Timestamp(effective),
             close_prices,

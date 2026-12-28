@@ -13,29 +13,9 @@ import pandas as pd
 
 from ..core.metrics import TRADING_DAYS_PER_YEAR
 from ..core.parsing import normalize_trade_date as _normalize_trade_date
+from ..core.parsing import parse_report_bool_series as _parse_bool_series
 from .metrics import max_drawdown
 from .overfitting import trial_census
-
-
-def _parse_bool_series(values: pd.Series) -> pd.Series:
-    """Strictly parse booleans; NaN, 'false', '0', 'no', '' evaluate to False."""
-
-    def _one(value: Any) -> bool:
-        if pd.isna(value):
-            return False
-        if isinstance(value, (bool, np.bool_)):
-            return bool(value)
-        if isinstance(value, (int, np.integer, float, np.floating)):
-            return bool(value != 0)
-        text = str(value).strip().lower()
-        if text in {"true", "1", "yes", "y", "t"}:
-            return True
-        if text in {"false", "0", "no", "n", "f", "", "none", "nan", "null"}:
-            return False
-        return False
-
-    return pd.Series([_one(v) for v in values], index=values.index, dtype=bool)
-
 
 
 def tracking_error_board(

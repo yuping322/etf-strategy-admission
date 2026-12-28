@@ -21,9 +21,9 @@ import pandas as pd
 from ...accounting import assert_accounting_invariants
 from ...artifacts import sha256_json, write_json
 from ...core.hashing import sha256_file as _file_sha256
-from ...core.io import atomic_write_parquet, load_strict_json
+from ...core.io import load_strict_json
 from ...core.parsing import normalize_trade_date
-from .legacy_replay import _hash_frame
+from .legacy_replay import _atomic_frame, _hash_frame
 
 SCHEMA_VERSION = "paper_session/4.0"
 STATE_SCHEMA_VERSION = "paper_book_state/3.0"
@@ -69,10 +69,6 @@ class ForwardState:
 
 def session_path(root: Path, strategy_id: str, trade_date: str) -> Path:
     return root / f"strategy_id={strategy_id}" / f"trade_date={trade_date}"
-
-
-def _atomic_frame(frame: pd.DataFrame, path: Path) -> None:
-    atomic_write_parquet(path, frame, index=False)
 
 
 def _read_json(path: Path) -> dict[str, Any]:

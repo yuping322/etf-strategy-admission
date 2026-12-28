@@ -28,6 +28,7 @@ from .metrics import (
     max_drawdown,
     normalize_shanghai_dates,
 )
+from .metrics import _ensure_canonical_weight_col as _to_canonical_weights_input
 from .models import CheckResult, GateStatus, ParamSpec, RedTeamPolicy
 
 # Callable signature: (prices, instruments, params) -> canonical target weights DataFrame
@@ -60,16 +61,6 @@ def _breaches_min(value: float, threshold: float) -> bool:
 def _breaches_max(value: float, threshold: float) -> bool:
     """Fail-closed upper-bound breach check: non-finite values always breach."""
     return (not math.isfinite(value)) or value > threshold
-
-
-def _to_canonical_weights_input(weights_df: pd.DataFrame) -> pd.DataFrame:
-    if "target_weight" not in weights_df.columns and "weight" in weights_df.columns:
-        out = weights_df.copy()
-        out["target_weight"] = out["weight"]
-        if "cash_target_weight" not in out.columns:
-            out["cash_target_weight"] = 0.0
-        return out
-    return weights_df
 
 
 def _replay_daily_returns(

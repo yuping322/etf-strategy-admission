@@ -16,6 +16,26 @@ _TRUE_STRINGS = frozenset({"true", "1", "yes", "y", "on"})
 _FALSE_STRINGS = frozenset({"false", "0", "no", "n", "off"})
 
 
+def parse_report_bool_series(values: pd.Series) -> pd.Series:
+    """Interpret historical report flags. Missing and unknown values are false."""
+
+    def _one(value: Any) -> bool:
+        if pd.isna(value):
+            return False
+        if isinstance(value, (bool, np.bool_)):
+            return bool(value)
+        if isinstance(value, (int, np.integer, float, np.floating)):
+            return bool(value != 0)
+        text = str(value).strip().lower()
+        if text in {"true", "1", "yes", "y", "t"}:
+            return True
+        if text in {"false", "0", "no", "n", "f", "", "none", "nan", "null"}:
+            return False
+        return False
+
+    return pd.Series([_one(v) for v in values], index=values.index, dtype=bool)
+
+
 def parse_strict_bool(value: Any, field_name: str = "") -> bool:
     """Strictly parse a boolean value, rejecting ``"false"``/``"0"``/``NaN`` misconversion."""
     label = field_name or "value"

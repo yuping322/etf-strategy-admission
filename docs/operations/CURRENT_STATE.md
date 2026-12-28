@@ -1,5 +1,11 @@
 # 当前状态
 
+## 2026-12-28 · 报告解析、权重列与会话写入复用
+
+- 周期复核和 ETF 复评共用报告布尔列解析，未知值和缺失值仍按假处理。准入配置继续使用严格校验。
+- 红队关卡和指标共用历史权重列适配。前向会话与历史回放共用原子写入入口，保留原接口与文件格式。
+- 未调整策略、门槛、交易时点或账本。
+
 ## 2026-12-28 · R17：全量审计加固与 `etf-strategy-lab` 双锁同步
 
 - **引擎解析与指标/边界加固**：在 `core/parsing.py::resolve_data_engine` 新增受校验的 `default="auto"` 参数，三个过渡采集脚本恢复 `--engine default=None` 并显式传入 `default="qdata"`；`core/metrics.py` 将 `return_drawdown` 纳入 `__all__` 并置于文件末尾（保留 C-21 `max_drawdown` 口径）；`strategy_dispatch.py::_shanghai_timestamp` 对 `None`/`bool`/`NaT` Fail-Closed；`portfolio/fpe_bridge.py` 使用 `require_finite_float` 校验 `max_strategy_weight`、`role.limits` 与 `desc.max_weight`（`[0, 1]`）；`runtime/reporting/daily_report.py::_nav_svg` 过滤非有限净值。

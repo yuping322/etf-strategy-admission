@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
-import numpy as np
 import pandas as pd
 
 from ..artifacts import (
@@ -20,26 +18,9 @@ from ..artifacts import (
 from ..core.hashing import hash_frame_canonical as _hash_frame
 from ..core.io import atomic_write_csv, atomic_write_parquet, atomic_write_text
 from ..core.parsing import normalize_trade_date
+from ..core.parsing import parse_report_bool_series as _parse_strict_bool
 from ..review.metrics import metrics
 from ..rules import RuleSet, load_rules
-
-
-def _parse_strict_bool(values: pd.Series) -> pd.Series:
-    def _one(value: Any) -> bool:
-        if pd.isna(value):
-            return False
-        if isinstance(value, (bool, np.bool_)):
-            return bool(value)
-        if isinstance(value, (int, np.integer, float, np.floating)):
-            return bool(value != 0)
-        text = str(value).strip().lower()
-        if text in {"true", "1", "yes", "y", "t"}:
-            return True
-        if text in {"false", "0", "no", "n", "f", "", "none", "nan", "null"}:
-            return False
-        return False
-
-    return pd.Series([_one(v) for v in values], index=values.index, dtype=bool)
 
 
 @dataclass(frozen=True)

@@ -71,3 +71,14 @@ those immutable artifacts and `latest.html` is presentation-only.
 
 - Portfolio books reuse `paper_session/4.0` under `<state_root>/portfolio/strategy_id=<portfolio_id>/trade_date=YYYY-MM-DD/` alongside `portfolio_target.json`, `risk_breaches.json`, and `../portfolio_book_config.json` (`schema_version: portfolio_book_config/3.0`).
 - `cash.parquet` includes `session_start_cash` (pre-dividend) and `cash_before_execution` (`session_start_cash + dividends`).
+
+## Forward evidence (ADR-022)
+
+Only a settled and unblocked automated or official session may count. Read
+timezone-aware capture times in Asia/Shanghai. The plan must satisfy
+`known_at <= decision_at <= created_at < execution_window_start`, with the
+decision at or after the plan day's close and the window at the next XSHG
+session's 09:30 open. Require a PASS, ON_TIME, T1_SETTLED receipt created
+from execution-day close until strictly before the following XSHG open.
+A missing or ambiguous timestamp, missing validity flag, replay or pending
+plan contributes no forward evidence. Raw accounting and incident rows remain.

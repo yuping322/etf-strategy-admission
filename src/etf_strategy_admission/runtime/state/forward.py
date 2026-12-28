@@ -12,7 +12,7 @@ import json
 import math
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +23,7 @@ from ...artifacts import sha256_json, write_json
 from ...core.hashing import sha256_file as _file_sha256
 from ...core.io import load_strict_json
 from ...core.parsing import normalize_trade_date
+from ...data.trading_calendar import next_session, sessions
 from .legacy_replay import _atomic_frame, _hash_frame
 
 SCHEMA_VERSION = "paper_session/4.0"
@@ -254,7 +255,6 @@ def write_forward_plan_v4(
         "previous_settlement_sha256": previous_settlement_sha256,
         "evidence_class": evidence_class,
         "blocks": list(blocks or []),
-        "created_at": datetime.now(timezone.utc).isoformat(),
     }
     existing_plan = session / "plan_manifest.json"
     if existing_plan.exists():
@@ -265,6 +265,7 @@ def write_forward_plan_v4(
     _atomic_frame(intent, session / "target_portfolio_intent.parquet")
     _atomic_frame(carried_target, session / "carried_target_portfolio_intent.parquet")
     _atomic_frame(planned_orders, session / "planned_orders.parquet")
+    plan["created_at"] = _created_at()
     _write_json_immutable(existing_plan, plan)
     return session
 
@@ -317,11 +318,14 @@ def settle_forward_plan_v4(
         "accounting_status": "PASS",
         "corporate_actions": normalized_actions,
         "split_ratios": normalized_splits,
-        "created_at": datetime.now(timezone.utc).isoformat(),
     }
     settlement_path = session / "settlement_manifest.json"
     if settlement_path.exists():
         existing = _read_json(settlement_path)
+        # An identical retry uses the first append time, never the retry clock.
+        if (existing.get("operational_timeliness") == "LATE_SETTLEMENT"
+                and operational_timeliness == "ON_TIME" and not _settled_in_window(existing)):
+            settlement["operational_timeliness"] = "LATE_SETTLEMENT"
         if not _same_immutable_payload(existing, settlement):
             raise FileExistsError(f"forward settlement hash conflict: {session}")
         return session
@@ -329,6 +333,9 @@ def settle_forward_plan_v4(
     _atomic_frame(holdings, session / "holdings.parquet")
     _atomic_frame(cash, session / "cash.parquet")
     _atomic_frame(daily_pnl, session / "daily_portfolio_pnl.parquet")
+    settlement["created_at"] = _created_at()
+    if operational_timeliness == "ON_TIME" and not _settled_in_window(settlement):
+        settlement["operational_timeliness"] = "LATE_SETTLEMENT"
     _write_json_immutable(settlement_path, settlement)
     return session
 
@@ -587,6 +594,86 @@ def rebuild_forward_state(
     return replayed
 
 
+def _created_at() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _local(value: Any) -> pd.Timestamp:
+    if not isinstance(value, str):
+        raise ValueError("expected an ISO timestamp")
+    ts = pd.Timestamp(datetime.fromisoformat(value))
+    if ts.tzinfo is None:
+        raise ValueError("ambiguous local time")
+    return ts.tz_convert("Asia/Shanghai")
+
+
+def _day(value: Any) -> pd.Timestamp:
+    parsed = date.fromisoformat(value)
+    if parsed.isoformat() != value:
+        raise ValueError("expected YYYY-MM-DD")
+    day = pd.Timestamp(parsed)
+    if day not in sessions(day, day, strict_coverage=True):
+        raise ValueError("expected an XSHG session")
+    return day
+
+
+def _opening(day: pd.Timestamp) -> pd.Timestamp:
+    return next_session(day).tz_localize("Asia/Shanghai") + pd.Timedelta(hours=9, minutes=30)
+
+
+def _settled_in_window(settlement: Mapping[str, Any]) -> bool:
+    try:
+        day = _day(settlement["settlement_date"])
+        close = day.tz_localize("Asia/Shanghai") + pd.Timedelta(hours=15)
+        return bool(close <= _local(settlement["created_at"]) < _opening(day))
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return False
+
+
+def forward_exclusion(plan: Mapping[str, Any], settlement: Mapping[str, Any] | None) -> str:
+    """Empty only for settled forward evidence. Recheck timestamps even on legacy ON_TIME rows."""
+    if plan.get("plan_status") == "MISSED_FORWARD_SESSION":
+        return "missed"
+    try:
+        day = _day(plan["plan_date"])
+        opening = _opening(day)
+        close = day.tz_localize("Asia/Shanghai") + pd.Timedelta(hours=15)
+        decision = _local(plan["decision_at"])
+        if (
+            _day(plan["expected_execution_date"]).date() != opening.date()
+            or _local(plan["execution_window_start"]) != opening
+            or _local(plan["known_at"]) > decision
+            or not close <= decision <= _local(plan["created_at"]) < opening
+        ):
+            return "invalid_or_late_plan"
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return "invalid_or_late_plan"
+    if settlement is None:
+        return "pending"
+    if (
+        settlement.get("operational_timeliness") != "ON_TIME"
+        or settlement.get("settlement_date") != plan["expected_execution_date"]
+        or not _settled_in_window(settlement)
+    ):
+        return "invalid_or_late_settlement"
+    if plan.get("evidence_class") not in {"automated", "official"}:
+        return "non_forward_book"
+    if (
+        plan.get("blocks") != []
+        or plan.get("action") not in {"REBALANCE", "HOLD_LAST_TARGET", "LIQUIDATE_TO_CASH"}
+        or plan.get("plan_status") not in {
+            "READY", "CAPPED", "NOT_SCHEDULED", "NO_REBALANCE_HOLD",
+            "EMPTY_SIGNAL_HOLD", "HOLD_NOT_SCHEDULED",
+        }
+        or settlement.get("accounting_status") != "PASS"
+        or settlement.get("settlement_status") != "T1_SETTLED"
+        or not plan.get("session_id")
+        or settlement.get("session_id") != plan["session_id"]
+    ):
+        return "blocked"
+    return ""
+
+
 def load_forward_daily_pnl(
     root: Path,
     strategy_id: str,
@@ -613,12 +700,9 @@ def load_forward_daily_pnl(
         frame = pd.read_parquet(session / "daily_portfolio_pnl.parquet").copy()
         frame["strategy_id"] = strategy_id
         frame["strategy_version"] = _safe_str(plan.get("strategy_version"))
-        frame["valid_forward_session"] = bool(
-            plan.get("evidence_class") in {"automated", "official"}
-            and not plan.get("blocks")
-            and plan.get("action") in {"REBALANCE", "HOLD_LAST_TARGET", "LIQUIDATE_TO_CASH"}
-            and settlement.get("operational_timeliness") == "ON_TIME"
-        )
+        reason = forward_exclusion(plan, settlement)
+        frame["valid_forward_session"] = not reason
+        frame["forward_exclusion"] = reason
         frame["incident_code"] = ";".join(
             _safe_str(item) for item in (plan.get("blocks") or []) if item is not None
         )

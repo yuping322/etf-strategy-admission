@@ -252,10 +252,10 @@ def _write_plan(
         evidence_set_id="ev",
         freeze_id="frz",
         release_sha256="rel",
-        known_at="2026-08-03T16:00:00+08:00",
-        decision_at="2026-08-03T16:01:00+08:00",
+        known_at=f"{trade_date}T16:00:00+08:00",
+        decision_at=f"{trade_date}T16:01:00+08:00",
         decision_timing_version="t_close_1601/v1",
-        execution_window_start="2026-08-04T09:30:00+08:00",
+        execution_window_start=f"{expected}T09:30:00+08:00",
         previous_settlement_sha256=previous,
         evidence_class=evidence_class,
         blocks=blocks,
@@ -343,7 +343,25 @@ def test_non_rebalance_and_blocked_sessions_execute_zero_trades(
 # ---------------------------------------------------------------------------
 # 2. Explicit liquidation (LIQUIDATE_TO_CASH) & suspended ETF last_prices recovery
 # ---------------------------------------------------------------------------
-def test_explicit_liquidate_to_cash_settles_holdings_to_cash(tmp_path: Path) -> None:
+def _use_session_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    dates = iter(("03", "04", "04", "05"))
+    monkeypatch.setattr(
+        "etf_strategy_admission.runtime.state.forward._created_at",
+        lambda: f"2026-08-{next(dates)}T20:00:00+08:00",
+    )
+
+
+@pytest.mark.parametrize("late_plan", [False, True])
+def test_explicit_liquidate_to_cash_settles_holdings_to_cash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, late_plan: bool,
+) -> None:
+    if late_plan:
+        monkeypatch.setattr(
+            "etf_strategy_admission.runtime.state.forward._created_at",
+            lambda: "2026-08-04T20:00:00+08:00",
+        )
+    else:
+        _use_session_clock(monkeypatch)
     source = Path(__file__).parents[2]
     config = _base_config(tmp_path, source)
     root = tmp_path / "paper"
@@ -385,7 +403,11 @@ def test_explicit_liquidate_to_cash_settles_holdings_to_cash(tmp_path: Path) -> 
     assert rebuilt.holdings == {}
     assert rebuilt.cash > 1_000_000.0
     pnl = load_forward_daily_pnl(root, "s1", 1_000_000.0)
-    assert bool(pnl["valid_forward_session"].all())
+    assert len(pnl) == 1
+    assert json.loads((plan_dir / "settlement_manifest.json").read_text())[
+        "operational_timeliness"
+    ] == "ON_TIME"
+    assert bool(pnl["valid_forward_session"].all()) == (not late_plan)
 
 
 def test_suspended_etf_recovers_last_prices_without_nav_collapse(tmp_path: Path) -> None:
@@ -1077,8 +1099,9 @@ def test_run_daily_paper_enforces_exclusive_flock(tmp_path: Path) -> None:
 # PnL
 # ---------------------------------------------------------------------------
 def test_forward_v4_split_before_execution_and_planned_orders_hash_and_core_keys(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _use_session_clock(monkeypatch)
     root = tmp_path / "book"
     sid = "s_split"
     # Day 1: buy 1000 shares @ 4.0

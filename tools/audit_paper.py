@@ -5,18 +5,49 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 import pandas as pd
 import yaml
-from verify_paper_day import published, trade_day
+from verify_paper_day import _load_strict_json, digest, published, trade_day
+
+from etf_strategy_admission.runtime.state.forward import forward_exclusion
 
 
 def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], text=True).strip()
 
 
-def check(wf: Path, day: str) -> None:
+def evidence_counts(root: Path, portfolio: str) -> Counter[str]:
+    """Count each settled portfolio plan once, including old releases with optimistic labels."""
+    counts: Counter[str] = Counter()
+    book = root / "state" / "portfolio" / f"strategy_id={portfolio}"
+    for path in sorted(book.glob("trade_date=*/plan_manifest.json")):
+        plan = _load_strict_json(path)
+        receipt = path.with_name("settlement_manifest.json")
+        if not receipt.exists():
+            counts["pending"] += 1
+            continue
+        settlement = _load_strict_json(receipt)
+        if settlement.get("plan_manifest_sha256") != digest(path):
+            raise ValueError(f"unbound settlement: {path.parent.name}")
+        counts[forward_exclusion(plan, settlement) or "eligible"] += 1
+        counts["settled"] += 1
+    return counts
+
+
+def summary(counts: Counter[str]) -> str:
+    return (
+        f"已结算 {counts['settled']} · 前瞻 {counts['eligible']} · "
+        f"计划迟到或时间无效 {counts['invalid_or_late_plan']} · "
+        f"结算迟到或时间无效 {counts['invalid_or_late_settlement']} · "
+        f"缺失补记 {counts['missed']} · 非前瞻账本 {counts['non_forward_book']} · "
+        f"受阻 {counts['blocked']} · 待结算 {counts['pending']}"
+    )
+
+
+def check(wf: Path, day: str) -> Counter[str]:
     data = yaml.safe_load(wf.read_text(encoding="utf-8"))
     env = data["env"]
     tag = env["CODE_VERSION_TAG"]
@@ -41,6 +72,7 @@ def check(wf: Path, day: str) -> None:
         try:
             if not published(Path(dest), day, policy["portfolio_id"], required):
                 raise ValueError(f"missing PASS report for {day}")
+            return evidence_counts(Path(dest), policy["portfolio_id"])
         finally:
             git("worktree", "remove", "--force", dest)
 
@@ -55,16 +87,21 @@ def main() -> None:
     if not files or set(actual) != expected or len(files) != len(expected):
         raise SystemExit("Mismatch between combo configs and scheduled workflows")
     failures = 0
+    total: Counter[str] = Counter()
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as out:
         print(f"## ETF paper · {day}", file=out)
+        print("PASS 表示指定日报完整。前瞻统计覆盖各组合当前账本，每笔只列首个排除原因。", file=out)
         for wf in files:
             try:
-                check(wf, day)
-                print(f"- {wf.stem} · PASS", file=out)
+                counts = check(wf, day)
+                total.update(counts)
+                print(f"- {wf.stem} · PASS · {summary(counts)}", file=out)
             except Exception as exc:
                 failures += 1
                 print(f"::error::{wf.stem} {exc}")
                 print(f"- {wf.stem} · FAILED", file=out)
+        print(f"\n已核验 {len(files) - failures}/{len(files)} · {summary(total)}", file=out)
+        print(f"Checked {len(files) - failures}/{len(files)} · {summary(total)}")
     if failures:
         raise SystemExit(f"{failures} paper checks failed for {day}")
 

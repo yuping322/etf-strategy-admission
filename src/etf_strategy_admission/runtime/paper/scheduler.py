@@ -45,6 +45,7 @@ from ...strategy_api import StrategyRequest
 from ...strategy_dispatch import _evaluate_strategy, _shanghai_timestamp, _should_rebalance
 from ..state.forward import (
     ForwardStateCorruptionError,
+    forward_exclusion,
     load_forward_state,
     session_path,
     write_forward_plan_v4,
@@ -982,6 +983,8 @@ def _run_one(
             raise ForwardStateCorruptionError(
                 f"corrupt forward plan manifest: {existing_plan}: {exc}"
             ) from exc
+        receipt = existing_plan.with_name("settlement_manifest.json")
+        settled = load_strict_json(receipt) if receipt.is_file() else None
         existing_blocks = list(existing.get("blocks") or [])
         existing_plan_status = str(existing.get("plan_status") or "")
         existing_action = str(existing.get("action") or "")
@@ -996,11 +999,7 @@ def _run_one(
             "health": {
                 "plan_status": existing_plan_status,
             },
-            "valid_forward_session": bool(
-                config.evidence_mode in {"official", "automated"}
-                and not existing_blocks
-                and existing_action in {"REBALANCE", "HOLD_LAST_TARGET", "LIQUIDATE_TO_CASH"}
-            ),
+            "valid_forward_session": not forward_exclusion(existing, settled),
         }
 
     prices = frames["etf_market_daily"].copy()
@@ -1347,11 +1346,8 @@ def _run_one(
         "artifact_path": str(session_dir),
         "health": health,
         "incident_codes": list(blocks),
-        "valid_forward_session": bool(
-            config.evidence_mode in {"official", "automated"}
-            and not blocks
-            and action in {"REBALANCE", "HOLD_LAST_TARGET", "LIQUIDATE_TO_CASH"}
-        ),
+        # This plan's own T+1 settlement is still outstanding.
+        "valid_forward_session": False,
         **settlement,
     }
 

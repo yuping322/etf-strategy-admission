@@ -32,6 +32,12 @@ class PeriodicReviewResult:
     board: pd.DataFrame
 
 
+def _forward_mask(frame: pd.DataFrame) -> pd.Series:
+    if "valid_forward_session" not in frame:
+        return pd.Series(False, index=frame.index, dtype=bool)
+    return _parse_strict_bool(frame["valid_forward_session"])
+
+
 def review_forward_periodically(
     daily_pnl: pd.DataFrame,
     *,
@@ -60,12 +66,8 @@ def review_forward_periodically(
     fill_ratio_min = float(
         (rule_set.common_paper_gates if rule_set is not None else {}).get("fill_ratio_watch", 0.30)
     )
-    if "valid_forward_session" in frame.columns:
-        mask = _parse_strict_bool(frame["valid_forward_session"])
-        valid = frame.loc[mask].copy()
-    else:
-        mask = pd.Series(True, index=frame.index, dtype=bool)
-        valid = frame
+    mask = _forward_mask(frame)
+    valid = frame.loc[mask].copy()
     n_valid = len(valid)
     reasons: list[str] = []
     hard_blocks: list[str] = []
@@ -86,7 +88,7 @@ def review_forward_periodically(
         # from the denominator merely because they cannot contribute PnL.
         data_rate = float(mask.mean()) if len(frame) else 0.0
     else:
-        data_rate = 1.0 if len(frame) else 0.0
+        data_rate = 0.0
     if hard_blocks:
         reasons.append("unresolved_p0_incident")
     if data_rate < data_validity_min:
@@ -205,7 +207,8 @@ def run_periodic_review(
                 min_sessions=min_sessions,
             )
         )
-        board = longitudinal_board(daily_pnl, cadence=cadence, min_sessions=min_sessions)
+        sample = daily_pnl.loc[_forward_mask(daily_pnl)] if forward else daily_pnl
+        board = longitudinal_board(sample, cadence=cadence, min_sessions=min_sessions)
         atomic_write_parquet(staging / "input_daily_pnl.parquet", daily_pnl, index=False)
         atomic_write_csv(staging / "periodic_review.csv", result.board, index=False)
         atomic_write_csv(staging / "longitudinal_board.csv", board, index=False)

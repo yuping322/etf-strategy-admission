@@ -1,5 +1,10 @@
 # 当前状态
 
+## 2026-12-28 · 前瞻证据复核
+
+- 前瞻复评和分期收益统一只计显式有效样本。计划及结算按真实写入时间与 XSHG 开盘窗口核验，待结算、迟到、补记及工程账本保留会计记录，排除在前瞻之外。见 ADR-022。
+- 每日只读晨检同时列出各组合累计结算、前瞻、待结算和排除原因。未改 A–R 工作流、历史标签、账本或准入门槛。
+
 ## 2026-12-28 · R19：Post-merge R6 收口与 `etf-strategy-lab` 锁同步
 
 - **合入补丁 `fb8c781`**：`TargetWeightAccount.__post_init__` 强校验 `capital_base` 为有限正数；`core/parsing.py::resolve_data_engine` 安全校验非字符串 `qdata.__version__`；`portfolio/aggregator.py` 使用 `coerce_finite_float` 清洗 overlay `max_single_weight`；`tools/audit_paper.py` 清理 worktree 使用 `--force`；补充 Canary C-24 与 `test_resolve_data_engine_handles_non_string_qdata_version`。

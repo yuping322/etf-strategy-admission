@@ -190,13 +190,35 @@ def synthesize_missing_corporate_actions_from_adj_factor(
     if not {"security_code", "trade_date", "close"}.issubset(prices.columns):
         return existing_ca
     existing_keys: set[tuple[str, pd.Timestamp]] = set()
+    existing_split_keys: set[tuple[str, pd.Timestamp]] = set()
     if existing_ca is not None and not existing_ca.empty and "ex_date" in existing_ca.columns:
         code_col = "security_code" if "security_code" in existing_ca.columns else "code"
         if code_col in existing_ca.columns:
             ex_norm = normalize_trade_date(existing_ca["ex_date"])
-            for c, d in zip(existing_ca[code_col].astype(str), ex_norm, strict=False):
+            action_series = (
+                existing_ca["action_type"].astype(str).str.strip().str.lower()
+                if "action_type" in existing_ca.columns
+                else pd.Series([""] * len(existing_ca), index=existing_ca.index)
+            )
+            split_series = (
+                pd.to_numeric(existing_ca["split_ratio"], errors="coerce").fillna(1.0)
+                if "split_ratio" in existing_ca.columns
+                else pd.Series([1.0] * len(existing_ca), index=existing_ca.index)
+            )
+            for c, d, act, sr in zip(
+                existing_ca[code_col].astype(str).str.strip(),
+                ex_norm,
+                action_series,
+                split_series,
+                strict=False,
+            ):
                 if pd.notna(d):
-                    existing_keys.add((c, pd.Timestamp(d)))
+                    key = (c, pd.Timestamp(d))
+                    existing_keys.add(key)
+                    if act in {"split", "reverse_split"} or (
+                        math.isfinite(float(sr)) and abs(float(sr) - 1.0) > 1e-6
+                    ):
+                        existing_split_keys.add(key)
 
     work = prices[["security_code", "trade_date", "close", "adj_factor"]].copy()
     work["trade_date"] = normalize_trade_date(work["trade_date"])
@@ -225,13 +247,13 @@ def synthesize_missing_corporate_actions_from_adj_factor(
 
     synth_rows: list[dict[str, object]] = []
     for row in jumps.itertuples(index=False):
-        code = str(row.security_code)
+        code = str(row.security_code).strip()
         ex_dt = pd.Timestamp(row.trade_date)
-        if (code, ex_dt) in existing_keys:
-            continue
         ratio = float(row.ratio)
         prev_close = float(row.prev_close)
         if ratio >= 1.25 or ratio <= 0.80:
+            if (code, ex_dt) in existing_split_keys:
+                continue
             synth_rows.append(
                 {
                     "ex_date": ex_dt,
@@ -242,6 +264,8 @@ def synthesize_missing_corporate_actions_from_adj_factor(
                 }
             )
         elif not has_existing_ca and ratio >= 1.015:
+            if (code, ex_dt) in existing_keys:
+                continue
             div_ps = prev_close * (1.0 - 1.0 / ratio)
             if div_ps > 0.0:
                 synth_rows.append(
@@ -265,6 +289,51 @@ def synthesize_missing_corporate_actions_from_adj_factor(
 _synthesize_missing_corporate_actions_from_adj_factor = (
     synthesize_missing_corporate_actions_from_adj_factor
 )
+
+
+def resolve_price_basis(
+    provider: object | None = None,
+    *,
+    explicit_price_basis: str | None = None,
+) -> str:
+    """Resolve canonical price_basis across direct, subprocess, and backtest paths.
+
+    Explicit ``explicit_price_basis`` takes precedence so isolated child processes
+    (where ``provider`` is not picklable and passed as ``None``) never silently
+    fall back to ``qfq_legacy``.
+    """
+    if explicit_price_basis is not None and str(explicit_price_basis).strip():
+        return str(explicit_price_basis).strip().lower()
+    if provider is not None:
+        raw = getattr(provider, "price_basis", None)
+        if raw is not None and str(raw).strip():
+            return str(raw).strip().lower()
+    return "qfq_legacy"
+
+
+def resolve_effective_corporate_actions(
+    prices: pd.DataFrame | None,
+    existing_ca: pd.DataFrame | None,
+    *,
+    price_basis: str | None = None,
+    provider: object | None = None,
+) -> pd.DataFrame | None:
+    """Single source of truth for corporate-action resolution across all execution paths.
+
+    - ``raw_with_adj_factor``: combines explicit ``existing_ca`` with any missing
+      major splits/dividends synthesized from ``adj_factor`` jumps.
+    - Non-raw bases (e.g. ``qfq_legacy``): never synthesizes from ``adj_factor`` and
+      suppresses corporate actions to prevent double-counting when prices are already
+      forward-adjusted.
+    """
+    basis = resolve_price_basis(provider, explicit_price_basis=price_basis)
+    if basis != "raw_with_adj_factor":
+        return None
+    return synthesize_missing_corporate_actions_from_adj_factor(
+        prices,
+        existing_ca,
+        price_basis=basis,
+    )
 
 
 def compute_multiplicative_adj_factor(
@@ -683,6 +752,8 @@ __all__ = [
     "derive_corporate_actions_from_adj_factor",
     "reconstruct_clean_adj_factor_from_qfq",
     "resolve_corporate_actions_per_symbol",
+    "resolve_effective_corporate_actions",
+    "resolve_price_basis",
     "synthesize_missing_corporate_actions_from_adj_factor",
     "validate_adjusted_return_bounds",
 ]

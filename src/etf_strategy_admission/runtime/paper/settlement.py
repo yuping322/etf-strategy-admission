@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from ...accounting import TargetWeightAccount
+from ...accounting.target_weight import inject_ex_reference_prices
 from ...artifacts import sha256_json
 from ...config import StrategyAllocation
 from ...core.io import load_strict_json
@@ -303,30 +304,12 @@ def _settle_one_v4(
     )
     account.on_session_start()
     account.apply_corporate_actions(settlement_date, corporate_actions)
-    if (
-        corporate_actions is not None
-        and not corporate_actions.empty
-        and "ex_date" in corporate_actions.columns
-        and not execution_bars.empty
-        and "security_code" in execution_bars.columns
-    ):
-        norm_settlement = normalize_trade_date(settlement_date)
-        ca_ex_norm = normalize_trade_date(corporate_actions["ex_date"])
-        day_ca = corporate_actions.loc[ca_ex_norm.eq(norm_settlement)]
-        if not day_ca.empty:
-            code_col = "security_code" if "security_code" in day_ca.columns else "code"
-            if code_col in day_ca.columns:
-                if "ex_reference_price" not in execution_bars.columns:
-                    execution_bars["ex_reference_price"] = float("nan")
-                for ca_code in day_ca[code_col].astype(str).unique():
-                    adj_px = account.last_prices.get(ca_code)
-                    if adj_px is not None and math.isfinite(float(adj_px)) and float(adj_px) > 0:
-                        mask_c = (
-                            execution_bars["security_code"].astype(str).eq(ca_code)
-                            & execution_bars["ex_reference_price"].isna()
-                        )
-                        if mask_c.any():
-                            execution_bars.loc[mask_c, "ex_reference_price"] = float(adj_px)
+    execution_bars = inject_ex_reference_prices(
+        execution_bars,
+        settlement_date,
+        corporate_actions,
+        account.last_prices,
+    )
     account.apply_delistings(settlement_date, instruments, open_prices)
     for sec_code, raw_open in open_prices.items():
         if raw_open is not None and pd.notna(raw_open):

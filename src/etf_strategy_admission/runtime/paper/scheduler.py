@@ -13,20 +13,21 @@ import shutil
 import tempfile
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 import yaml
 
-from ...artifacts import sha256_json, write_json
+from ...artifacts import sha256_file, sha256_json, write_json
 from ...config import StrategyAllocation
 from ...core.io import load_strict_json
 from ...core.parsing import normalize_trade_date
 from ...data.bundle import verify_bundle_manifest
 from ...data.catalog import DataCatalog, DatasetSpec
 from ...data.contracts import ETFDataProvider, validate_instrument_master, validate_price_panel
+from ...data.corporate_actions import resolve_effective_corporate_actions, resolve_price_basis
 from ...data.trading_calendar import calendar_hash, calendar_id, sessions
 from ...data.universe import build_membership, load_universe_definition, membership_hash
 from ...data.views import StrategyDataView
@@ -57,7 +58,6 @@ from .settlement import (
     _materialize_initial_forward_recovery,
     _next_session,
     _settle_pending_and_recover_gaps,
-    synthesize_missing_corporate_actions_from_adj_factor,
 )
 
 DEFAULT_STRATEGIES = DEFAULT_LEGACY_STRATEGIES
@@ -694,23 +694,49 @@ def _run_daily_paper_locked(
     snapshot = catalog.freeze("1900-01-01", str(as_of.date()), frames=frames)
     bundle_hash = snapshot.fingerprint
     job_date = as_of.date().isoformat()
-    release_token = config.release_sha256[:12] or "workspace"
-    job_id = job_id or f"daily_paper_{job_date}_{bundle_hash[:12]}_{release_token}"
-    job_root = state_root / "jobs" / f"job_id={job_id}"
-    if (job_root / "manifest.json").exists():
-        return load_strict_json(job_root / "manifest.json")
+    resolved_price_basis = resolve_price_basis(provider)
+    resolved_portfolio_policy = portfolio_policy or config.portfolio_policy
     registry_hash = sha256_json(
         [
             {"strategy_id": x.strategy_id, "version": x.version, "card": str(x.card_path)}
             for x in registry.list()
         ]
     )
+    input_fingerprint = _compute_job_input_fingerprint(
+        config=config,
+        registry=registry,
+        job_date=job_date,
+        bundle_hash=bundle_hash,
+        registry_hash=registry_hash,
+        calendar_sha256=calendar_sha256,
+        price_basis=resolved_price_basis,
+        portfolio_policy=resolved_portfolio_policy,
+    )
+    release_token = config.release_sha256[:12] or "workspace"
+    job_id = (
+        job_id
+        or f"daily_paper_{job_date}_{bundle_hash[:12]}_{release_token}_{input_fingerprint[:12]}"
+    )
+    job_root = state_root / "jobs" / f"job_id={job_id}"
+    if (job_root / "manifest.json").exists():
+        existing_manifest = load_strict_json(job_root / "manifest.json")
+        _verify_job_manifest_input_consistency(
+            existing_manifest,
+            job_id=job_id,
+            job_date=job_date,
+            bundle_hash=bundle_hash,
+            release_sha256=config.release_sha256,
+            input_fingerprint=input_fingerprint,
+            config=config,
+        )
+        return existing_manifest
     results: list[dict[str, Any]] = []
     for allocation in config.strategies:
         result = _run_one_isolated(
             config=config,
             allocation=allocation,
             provider=provider,
+            price_basis=resolved_price_basis,
             registry=registry,
             instruments=instruments,
             frames=frames,
@@ -728,7 +754,6 @@ def _run_daily_paper_locked(
         and statuses <= {"FAILED", "BLOCKED_ACCOUNTING", "BLOCKED_DATA", "BLOCKED_SIGNAL"}
         else ("PARTIAL" if statuses - {"PASS"} else "PASS")
     )
-    resolved_portfolio_policy = portfolio_policy or config.portfolio_policy
     portfolio_summary: dict[str, Any] | None = None
     if resolved_portfolio_policy is not None:
         portfolio_summary = _run_portfolio_layer(
@@ -742,8 +767,19 @@ def _run_daily_paper_locked(
             state_root=state_root,
             bundle_hash=bundle_hash,
             registry_hash=registry_hash,
-            price_basis=str(getattr(provider, "price_basis", "qfq_legacy") or "qfq_legacy"),
+            price_basis=resolved_price_basis,
         )
+        pf_status = str(portfolio_summary.get("status", "")).upper()
+        if pf_status not in {"PASS", "READY", "CAPPED"}:
+            if pf_status in {
+                "FAILED",
+                "REJECTED_RISK_LIMIT",
+                "BLOCKED_ACCOUNTING",
+                "BLOCKED_DATA",
+            }:
+                overall = "FAILED"
+            elif overall == "PASS":
+                overall = "PARTIAL"
     manifest: dict[str, Any] = {
         "schema_version": "daily_paper_job/1.0",
         "job_id": job_id,
@@ -754,6 +790,8 @@ def _run_daily_paper_locked(
         "calendar_id": calendar_id(),
         "calendar_sha256": calendar_sha256,
         "data_latest_date": latest_price_date.date().isoformat(),
+        "price_basis": resolved_price_basis,
+        "input_fingerprint": input_fingerprint,
         "release_id": config.release_id,
         "release_sha256": config.release_sha256,
         "governance_receipt": governance_receipt,
@@ -770,8 +808,14 @@ def _run_one_isolated(**kwargs: Any) -> dict[str, Any]:
     config = kwargs["config"]
     state_root = kwargs["state_root"]
     as_of = kwargs["as_of"]
+    explicit_basis = kwargs.get("price_basis")
+    resolved_basis = resolve_price_basis(
+        kwargs.get("provider"),
+        explicit_price_basis=str(explicit_basis) if explicit_basis is not None else None,
+    )
     child_kwargs = {k: v for k, v in kwargs.items() if k != "provider"}
     child_kwargs["provider"] = None
+    child_kwargs["price_basis"] = resolved_basis
     with tempfile.TemporaryDirectory(prefix=f"etf_paper_ipc_{allocation.strategy_id}_") as ipc_dir:
         result_file = Path(ipc_dir) / "result.json"
         process: Any = None
@@ -901,6 +945,7 @@ def _run_one(
     state_root: Path,
     bundle_hash: str,
     registry_hash: str,
+    price_basis: str | None = None,
 ) -> dict[str, Any]:
     registered = registry.resolve(allocation.strategy_id, allocation.version)
     profile_path = registered.profile_path(allocation.profile_id)
@@ -988,10 +1033,92 @@ def _run_one(
         existing_blocks = list(existing.get("blocks") or [])
         existing_plan_status = str(existing.get("plan_status") or "")
         existing_action = str(existing.get("action") or "")
+        plan_status_upper = existing_plan_status.upper()
+        if existing_blocks:
+            idem_status = (
+                plan_status_upper
+                if plan_status_upper
+                in {"BLOCKED_ACCOUNTING", "BLOCKED_SIGNAL", "BLOCKED_DATA", "FAILED"}
+                else "BLOCKED_DATA"
+            )
+        elif plan_status_upper in {
+            "BLOCKED_ACCOUNTING",
+            "BLOCKED_SIGNAL",
+            "BLOCKED_DATA",
+            "FAILED",
+            "REJECTED_RISK_LIMIT",
+        }:
+            idem_status = plan_status_upper
+        else:
+            idem_status = "PASS"
+        idem_settlement: dict[str, Any] = {}
+        strat_book = book_root / f"strategy_id={allocation.strategy_id}"
+        settled_session: Path | None = None
+        if strat_book.exists():
+            for cand in sorted(
+                strat_book.glob("trade_date=*/settlement_manifest.json"), reverse=True
+            ):
+                try:
+                    sm = load_strict_json(cand)
+                except (OSError, ValueError, json.JSONDecodeError):
+                    continue
+                if str(sm.get("settlement_date", "")) == current_date:
+                    settled_session = cand.parent
+                    break
+        if settled_session is not None:
+            pnl_path = settled_session / "daily_portfolio_pnl.parquet"
+            cash_path = settled_session / "cash.parquet"
+            exec_path = settled_session / "execution.parquet"
+            if pnl_path.exists():
+                pnl_df = pd.read_parquet(pnl_path)
+                if not pnl_df.empty:
+                    last_pnl = pnl_df.iloc[-1]
+                    nav_v = (
+                        float(last_pnl["nav"])
+                        if "nav" in last_pnl and pd.notna(last_pnl["nav"])
+                        else state.nav
+                    )
+                    nav_open_v = (
+                        float(last_pnl["nav_open"])
+                        if "nav_open" in last_pnl and pd.notna(last_pnl["nav_open"])
+                        else nav_v
+                    )
+                    idem_settlement["settlement_date"] = current_date
+                    idem_settlement["nav"] = nav_v
+                    idem_settlement["daily_pnl"] = nav_v - nav_open_v
+                    if "fill_ratio" in last_pnl and pd.notna(last_pnl["fill_ratio"]):
+                        idem_settlement["fill_ratio"] = float(last_pnl["fill_ratio"])
+                    if "actual_target_drift" in last_pnl and pd.notna(
+                        last_pnl["actual_target_drift"]
+                    ):
+                        idem_settlement["target_drift"] = float(last_pnl["actual_target_drift"])
+            if cash_path.exists():
+                cash_df = pd.read_parquet(cash_path)
+                if (
+                    not cash_df.empty
+                    and "cash" in cash_df.columns
+                    and pd.notna(cash_df["cash"].iloc[-1])
+                ):
+                    idem_settlement["cash"] = float(cash_df["cash"].iloc[-1])
+            if exec_path.exists():
+                exec_df = pd.read_parquet(exec_path)
+                if not exec_df.empty:
+                    fee_cols = [
+                        c
+                        for c in ("commission", "exchange_fee", "tax", "premium_discount_cost")
+                        if c in exec_df.columns
+                    ]
+                    if fee_cols:
+                        idem_settlement["fees"] = float(exec_df[fee_cols].sum().sum())
+                    if "slippage_cost" in exec_df.columns:
+                        idem_settlement["slippage"] = float(exec_df["slippage_cost"].sum())
+                    if "filled_notional" in exec_df.columns:
+                        idem_settlement["filled_notional"] = float(exec_df["filled_notional"].sum())
+            idem_settlement["settlement_artifact_path"] = str(settled_session)
         return {
             "strategy_id": allocation.strategy_id,
             "version": allocation.version,
-            "status": "BLOCKED_DATA" if existing_blocks else "PASS",
+            "status": idem_status,
             "phase": "IDEMPOTENT",
             "action": existing_action,
             "blocks": existing_blocks,
@@ -999,20 +1126,21 @@ def _run_one(
             "health": {
                 "plan_status": existing_plan_status,
             },
-            "valid_forward_session": not forward_exclusion(existing, settled),
+            "valid_forward_session": bool(
+                idem_status == "PASS" and not forward_exclusion(existing, settled)
+            ),
+            **idem_settlement,
         }
 
     prices = frames["etf_market_daily"].copy()
     prices["trade_date"] = normalize_trade_date(prices["trade_date"])
     settlement: dict[str, Any] = {}
     if state.last_plan_date:
-        resolved_basis = str(getattr(provider, "price_basis", "qfq_legacy") or "qfq_legacy")
-        effective_ca = (
-            synthesize_missing_corporate_actions_from_adj_factor(
-                prices, frames.get("corporate_actions"), price_basis=resolved_basis
-            )
-            if resolved_basis == "raw_with_adj_factor"
-            else frames.get("corporate_actions")
+        effective_ca = resolve_effective_corporate_actions(
+            prices,
+            frames.get("corporate_actions"),
+            price_basis=price_basis,
+            provider=provider,
         )
         settlement = _settle_pending_and_recover_gaps(
             config,
@@ -1498,6 +1626,8 @@ def _ensure_book_config(
     payload = {
         "schema_version": "paper_book_config/2.0",
         "book_id": config.book_id,
+        "mode": config.mode,
+        "evidence_mode": config.evidence_mode,
         "session_schema_version": "paper_session/4.0",
         "state_schema_version": "paper_book_state/3.0",
         "initial_capital": config.initial_capital,
@@ -1508,10 +1638,151 @@ def _ensure_book_config(
     }
     if path.exists():
         existing = load_strict_json(path)
-        if existing != payload:
-            raise ValueError(f"paper book config conflict: {path}")
+        legacy_required = (
+            "schema_version",
+            "book_id",
+            "session_schema_version",
+            "state_schema_version",
+            "initial_capital",
+            "account_isolation",
+            "strategies",
+        )
+        for key in legacy_required:
+            if existing.get(key) != payload[key]:
+                raise ValueError(f"paper book config conflict ({key}): {path}")
+        for iso_key in ("mode", "evidence_mode"):
+            if iso_key in existing and existing[iso_key] != payload[iso_key]:
+                raise ValueError(
+                    f"paper book config conflict ({iso_key}): "
+                    f"existing={existing[iso_key]!r} vs requested={payload[iso_key]!r} ({path})"
+                )
+        extra_keys = set(existing) - set(payload)
+        if extra_keys:
+            raise ValueError(
+                f"paper book config conflict (unexpected keys {sorted(extra_keys)}): {path}"
+            )
         return
     write_json(path, payload)
+
+
+def _compute_job_input_fingerprint(
+    *,
+    config: DailyPaperConfig,
+    registry: StrategyRegistry,
+    job_date: str,
+    bundle_hash: str,
+    registry_hash: str,
+    calendar_sha256: str,
+    price_basis: str,
+    portfolio_policy: Path | None,
+) -> str:
+    """Compute a complete, deterministic fingerprint of all job inputs affecting outputs."""
+    strategy_entries: list[dict[str, Any]] = []
+    for alloc in config.strategies:
+        card_sha = ""
+        profile_sha = ""
+        try:
+            reg = registry.resolve(alloc.strategy_id, alloc.version)
+            if reg.card_path.exists():
+                card_sha = sha256_file(reg.card_path)
+            ppath = reg.profile_path(alloc.profile_id)
+            if ppath is not None and ppath.exists():
+                profile_sha = sha256_file(ppath)
+        except KeyError:
+            pass
+        strategy_entries.append(
+            {
+                "strategy_id": alloc.strategy_id,
+                "version": alloc.version,
+                "profile_id": alloc.profile_id,
+                "allocation": round(float(alloc.allocation), 10),
+                "required": bool(alloc.required),
+                "card_sha256": card_sha,
+                "profile_sha256": profile_sha,
+            }
+        )
+    universe_sha = (
+        sha256_file(config.universe_memberships)
+        if config.universe_memberships is not None and config.universe_memberships.exists()
+        else ""
+    )
+    portfolio_policy_sha = (
+        sha256_file(portfolio_policy)
+        if portfolio_policy is not None and portfolio_policy.exists()
+        else ""
+    )
+    def _opt_file_sha(path: Path | None) -> str:
+        return sha256_file(path) if path is not None and path.exists() else ""
+
+    payload = {
+        "schema_version": "daily_paper_job_inputs/1.0",
+        "trade_date": job_date,
+        "timezone": config.timezone,
+        "bundle_sha256": bundle_hash,
+        "registry_sha256": registry_hash,
+        "calendar_sha256": calendar_sha256,
+        "price_basis": price_basis,
+        "release_id": config.release_id,
+        "release_sha256": config.release_sha256,
+        "book_id": config.book_id,
+        "mode": config.mode,
+        "evidence_mode": config.evidence_mode,
+        "evidence_set_id": config.evidence_set_id,
+        "initial_capital": round(float(config.initial_capital), 8),
+        "decision_timing_version": config.decision_timing_version,
+        "forward_start_after": config.forward_start_after,
+        "hard_risk_blocks": bool(config.hard_risk_blocks),
+        "data_policy_sha256": _opt_file_sha(config.data_policy),
+        "forward_eligibility_sha256": _opt_file_sha(config.forward_eligibility),
+        "release_manifest_sha256": _opt_file_sha(config.release_manifest),
+        "technical_evidence_set_sha256": _opt_file_sha(config.technical_evidence_set),
+        "scenario": asdict(config.scenario),
+        "strategies": strategy_entries,
+        "universe_memberships_sha256": universe_sha,
+        "portfolio_policy_sha256": portfolio_policy_sha,
+    }
+    return sha256_json(payload)
+
+
+def _verify_job_manifest_input_consistency(
+    existing: dict[str, Any],
+    *,
+    job_id: str,
+    job_date: str,
+    bundle_hash: str,
+    release_sha256: str,
+    input_fingerprint: str,
+    config: DailyPaperConfig,
+) -> None:
+    """Verify an existing job manifest matches the requested computation inputs."""
+    existing_fp = existing.get("input_fingerprint")
+    if isinstance(existing_fp, str) and existing_fp:
+        if existing_fp != input_fingerprint:
+            raise ValueError(
+                f"job_id={job_id!r} already exists with different computation inputs "
+                f"(existing={existing_fp[:12]}, requested={input_fingerprint[:12]})"
+            )
+        return
+    if str(existing.get("trade_date", "")) != job_date:
+        raise ValueError(
+            f"job_id={job_id!r} trade_date conflict: "
+            f"existing={existing.get('trade_date')!r} vs requested={job_date!r}"
+        )
+    if str(existing.get("bundle_sha256", "")) != bundle_hash:
+        raise ValueError(f"job_id={job_id!r} bundle_sha256 conflict")
+    if str(existing.get("release_sha256", "")) != release_sha256:
+        raise ValueError(f"job_id={job_id!r} release_sha256 conflict")
+    existing_strats = [
+        (str(item.get("strategy_id", "")), str(item.get("version", "")))
+        for item in existing.get("strategies", [])
+        if isinstance(item, dict)
+    ]
+    requested_strats = [(alloc.strategy_id, alloc.version) for alloc in config.strategies]
+    if existing_strats != requested_strats:
+        raise ValueError(
+            f"job_id={job_id!r} strategy set conflict: "
+            f"existing={existing_strats} vs requested={requested_strats}"
+        )
 
 
 def _write_terminal_job(

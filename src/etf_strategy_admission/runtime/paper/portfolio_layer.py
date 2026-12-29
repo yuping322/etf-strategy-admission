@@ -14,6 +14,7 @@ from ...artifacts import sha256_file, write_json
 from ...config import StrategyAllocation
 from ...core.metrics import ASHARE_TRADING_DAYS_PER_YEAR
 from ...core.parsing import coerce_finite_int, normalize_trade_date
+from ...data.corporate_actions import resolve_effective_corporate_actions
 from ...portfolio.aggregator import PortfolioAllocator, load_portfolio_policy
 from ..state.forward import (
     ForwardStateCorruptionError,
@@ -27,7 +28,6 @@ from .settlement import (
     _build_simulated_target_orders,
     _next_session,
     _settle_pending_and_recover_gaps,
-    synthesize_missing_corporate_actions_from_adj_factor,
 )
 
 if TYPE_CHECKING:
@@ -112,12 +112,10 @@ def _run_portfolio_layer(
     )
     settlement: dict[str, Any] = {}
     if state.last_plan_date:
-        effective_pf_ca = (
-            synthesize_missing_corporate_actions_from_adj_factor(
-                prices, frames.get("corporate_actions"), price_basis=price_basis
-            )
-            if price_basis == "raw_with_adj_factor"
-            else frames.get("corporate_actions")
+        effective_pf_ca = resolve_effective_corporate_actions(
+            prices,
+            frames.get("corporate_actions"),
+            price_basis=price_basis,
         )
         settlement = _settle_pending_and_recover_gaps(
             config,
@@ -135,14 +133,6 @@ def _run_portfolio_layer(
     policy_pairs = {(spec.strategy_id, spec.version) for spec in policy.strategy_weights}
     strategy_targets: dict[tuple[str, str], dict[str, float]] = {}
     failed_sub_strategies: list[str] = []
-    bad_statuses = {
-        "FAILED",
-        "BLOCKED_DATA",
-        "BLOCKED_SIGNAL",
-        "BLOCKED_ACCOUNTING",
-        "TIMED_OUT",
-        "DATA_BLOCKED",
-    }
     for row in strategy_results:
         sid = str(row.get("strategy_id", ""))
         ver = str(row.get("version", ""))
@@ -150,7 +140,7 @@ def _run_portfolio_layer(
             continue
         status_str = str(row.get("status", "")).upper()
         artifact_raw = row.get("artifact_path")
-        if status_str in bad_statuses or not artifact_raw:
+        if status_str not in {"PASS", "READY"} or not artifact_raw:
             failed_sub_strategies.append(f"SUBSTRATEGY_FAILED:{sid}/{ver}")
             continue
         session_dir = Path(str(artifact_raw))

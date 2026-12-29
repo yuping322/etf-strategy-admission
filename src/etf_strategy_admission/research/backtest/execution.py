@@ -9,6 +9,7 @@ from typing import Any
 import pandas as pd
 
 from ...accounting import TargetWeightAccount
+from ...accounting.target_weight import inject_ex_reference_prices
 from ...execution import execute_rebalance
 from ...models import ExecutionScenario
 
@@ -52,12 +53,16 @@ def extract_day_prices(
     open_prices = {
         str(r.security_code): float(r.open)
         for r in day_bars.itertuples(index=False)
-        if pd.notna(getattr(r, "open", None)) and float(getattr(r, "open")) > 0
+        if pd.notna(getattr(r, "open", None))
+        and math.isfinite(float(getattr(r, "open")))
+        and float(getattr(r, "open")) > 0
     }
     close_prices = {
         str(r.security_code): float(r.close)
         for r in day_bars.itertuples(index=False)
-        if pd.notna(getattr(r, "close", None)) and float(getattr(r, "close")) > 0
+        if pd.notna(getattr(r, "close", None))
+        and math.isfinite(float(getattr(r, "close")))
+        and float(getattr(r, "close")) > 0
     }
     return open_prices, close_prices
 
@@ -82,6 +87,9 @@ def settle_account_day(
     account.on_session_start()
     if corporate_actions is not None:
         account.apply_corporate_actions(dt, corporate_actions)
+    day_bars = inject_ex_reference_prices(
+        day_bars, dt, corporate_actions, account.last_prices
+    )
     account.apply_delistings(dt, instruments, open_prices)
 
     if should_execute:

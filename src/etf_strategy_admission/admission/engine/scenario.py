@@ -18,6 +18,7 @@ from ...core.io import atomic_write_parquet
 from ...core.parsing import normalize_trade_date
 from ...data.contracts import ETFDataProvider
 from ...data.corporate_actions import (
+    resolve_effective_corporate_actions,
     synthesize_missing_corporate_actions_from_adj_factor,
 )
 from ...data.views import StrategyDataView
@@ -191,15 +192,10 @@ def _run_strategy_scenario(
             )
         else:
             prepared_frames[_name] = _PreparedFrame(kind="static", frame=_cur)
-    resolved_price_basis = str(getattr(provider, "price_basis", "qfq_legacy") or "qfq_legacy")
-    ca_frame_orig = (
-        _synthesize_missing_corporate_actions_from_adj_factor(
-            data_frames.get("etf_market_daily"),
-            data_frames.get("corporate_actions"),
-            price_basis=resolved_price_basis,
-        )
-        if resolved_price_basis == "raw_with_adj_factor"
-        else data_frames.get("corporate_actions")
+    ca_frame_orig = resolve_effective_corporate_actions(
+        data_frames.get("etf_market_daily"),
+        data_frames.get("corporate_actions"),
+        provider=provider,
     )
     if ca_frame_orig is not None:
         data_frames = dict(data_frames)

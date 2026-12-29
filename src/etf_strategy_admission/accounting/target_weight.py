@@ -105,6 +105,82 @@ def deduplicate_day_corporate_actions(day_ca: pd.DataFrame) -> pd.DataFrame:
     return reset_df
 
 
+def inject_ex_reference_prices(
+    day_bars: pd.DataFrame,
+    ex_date: pd.Timestamp,
+    corporate_actions: pd.DataFrame | None,
+    adjusted_last_prices: Mapping[str, float] | None = None,
+) -> pd.DataFrame:
+    """Inject ``ex_reference_price`` into ``day_bars`` on corporate-action ex-dates.
+
+    Prevents false ``LIMIT_DOWN_LOCKED`` / ``LIMIT_UP_LOCKED`` rejections when raw
+    prices drop mechanically on a split or large cash dividend while ``prev_close``
+    still holds the pre-ex-date raw close.
+    """
+    if (
+        corporate_actions is None
+        or corporate_actions.empty
+        or "ex_date" not in corporate_actions.columns
+        or day_bars is None
+        or day_bars.empty
+        or "security_code" not in day_bars.columns
+    ):
+        return day_bars
+    norm_ex = normalize_trade_date(ex_date)
+    ca_ex_norm = normalize_trade_date(corporate_actions["ex_date"])
+    day_ca = corporate_actions.loc[ca_ex_norm.eq(norm_ex)]
+    if day_ca.empty:
+        return day_bars
+    day_ca = deduplicate_day_corporate_actions(day_ca)
+    code_col = "security_code" if "security_code" in day_ca.columns else "code"
+    if code_col not in day_ca.columns:
+        return day_bars
+
+    out = day_bars.copy()
+    if "ex_reference_price" not in out.columns:
+        out["ex_reference_price"] = float("nan")
+
+    # Compute per-code split ratio and cash dividend fallback from day_ca in case
+    # adjusted_last_prices does not contain a newly bought symbol.
+    ca_div_by_code: dict[str, float] = {}
+    ca_split_by_code: dict[str, float] = {}
+    for row in day_ca.itertuples(index=False):
+        c = str(getattr(row, code_col)).strip()
+        act = str(getattr(row, "action_type", "")).strip().lower()
+        div = float(getattr(row, "cash_per_share", 0.0) or 0.0)
+        ratio = float(getattr(row, "split_ratio", 1.0) or 1.0)
+        if act == "cash_dividend" and math.isfinite(div) and div > 0:
+            ca_div_by_code[c] = ca_div_by_code.get(c, 0.0) + div
+        if act in {"split", "reverse_split"} and math.isfinite(ratio) and ratio > 0:
+            ca_split_by_code[c] = ca_split_by_code.get(c, 1.0) * ratio
+
+    for ca_code in day_ca[code_col].astype(str).str.strip().unique():
+        mask_c = (
+            out["security_code"].astype(str).str.strip().eq(ca_code)
+            & out["ex_reference_price"].isna()
+        )
+        if not mask_c.any():
+            continue
+        adj_px: float | None = None
+        if adjusted_last_prices is not None:
+            cand = adjusted_last_prices.get(ca_code)
+            if cand is not None and math.isfinite(float(cand)) and float(cand) > 0:
+                adj_px = float(cand)
+        if adj_px is None and "prev_close" in out.columns:
+            prev_vals = pd.to_numeric(out.loc[mask_c, "prev_close"], errors="coerce").dropna()
+            if not prev_vals.empty:
+                pc = float(prev_vals.iloc[0])
+                if math.isfinite(pc) and pc > 0:
+                    ratio = ca_split_by_code.get(ca_code, 1.0)
+                    div = ca_div_by_code.get(ca_code, 0.0)
+                    cand_px = (pc - div) / ratio
+                    if math.isfinite(cand_px) and cand_px > 0:
+                        adj_px = cand_px
+        if adj_px is not None:
+            out.loc[mask_c, "ex_reference_price"] = adj_px
+    return out
+
+
 @dataclass
 class TargetWeightAccount:
     capital_base: float = 1_000_000.0
@@ -426,7 +502,10 @@ class TargetWeightAccount:
             raw_close = close_prices.get(code)
             recorded_close = (
                 float(raw_close)
-                if raw_close is not None and pd.notna(raw_close)
+                if raw_close is not None
+                and pd.notna(raw_close)
+                and math.isfinite(float(raw_close))
+                and float(raw_close) > 0
                 else (price if price > 0 else float("nan"))
             )
             self.holding_rows.append(

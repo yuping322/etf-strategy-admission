@@ -106,10 +106,18 @@ def render_daily_report(job_manifest: Path, report_root: Path) -> Path:
         history = _nav_history(state_root, sid_raw)
         nav = _last_number(artifacts.get("daily_pnl"), "nav", row.get("nav"))
         daily_pnl = row.get("daily_pnl")
+        if daily_pnl is None:
+            _nav_open = _last_number(artifacts.get("daily_pnl"), "nav_open")
+            _nav_close = _last_number(artifacts.get("daily_pnl"), "nav_close", nav)
+            if _nav_open is not None and _nav_close is not None:
+                daily_pnl = _nav_close - _nav_open
         cash = _last_number(artifacts.get("cash"), "cash", row.get("cash"))
         holdings = artifacts.get("holdings", pd.DataFrame())
         execution = artifacts.get("execution", pd.DataFrame())
-        fees = row.get("fees", _frame_sum(execution, "commission", "exchange_fee", "tax"))
+        fees = row.get(
+            "fees",
+            _frame_sum(execution, "commission", "exchange_fee", "tax", "premium_discount_cost"),
+        )
         slippage = row.get("slippage", _frame_sum(execution, "slippage_cost"))
         fill_ratio = row.get("fill_ratio", _last_number(artifacts.get("daily_pnl"), "fill_ratio"))
         drift = row.get(
@@ -126,7 +134,15 @@ def render_daily_report(job_manifest: Path, report_root: Path) -> Path:
             "Slippage": slippage,
             "Fill ratio": fill_ratio,
             "Target drift": drift,
-            "Positions": int(len(holdings)) if isinstance(holdings, pd.DataFrame) else 0,
+            "Positions": (
+                int(
+                    (
+                        pd.to_numeric(holdings["shares"], errors="coerce").fillna(0.0) > 1e-12
+                    ).sum()
+                )
+                if isinstance(holdings, pd.DataFrame) and "shares" in holdings.columns
+                else (int(len(holdings)) if isinstance(holdings, pd.DataFrame) else 0)
+            ),
             "Action": plan.get("action", row.get("action", "")),
             "Next execution": plan.get("expected_execution_date", ""),
         }

@@ -1,5 +1,11 @@
 # 当前状态
 
+## 2026-12-28 · R20：封板后深度正确性审计与根因修复（跨进程复权、任务幂等与会计对账）
+
+- **跨进程复权透传与公司行动 SSOT**：在 `data/corporate_actions.py` 新增 `resolve_price_basis` / `resolve_effective_corporate_actions` 统一单策略纸盘、组合纸盘、回测与准入路径的公司行动解析；`runtime/paper/scheduler.py` 显式向 `_run_one_isolated()` / `_run_one()` / `_run_portfolio_layer()` 透传 `price_basis`，消除子进程 `provider=None` 静默回退 `qfq_legacy` 导致的 1 拆 2 净值腰斩缺陷；同步修复同日分红+缺失拆分合成冲突与 `runtime/state/forward.py` 重复公司行动去重。
+- **任务输入指纹幂等与状态隔离**：`scheduler.py` 新增 `_compute_job_input_fingerprint` 与 `_verify_job_manifest_input_consistency`，默认 `job_id` 纳入完整计算输入指纹，消除同日不同策略集合/配置静默复用旧结果；`_ensure_book_config` 隔离 `official_paper` 与 `experimental_paper`；`_run_one` 幂等分支保持拦截状态并回填当日结算指标；组合层 `REJECTED_RISK_LIMIT`/`FAILED`/`BLOCKED_*` 严格阻断外层 `PASS`。
+- **除权参考价、异常价防护与日报对账**：在 `accounting/target_weight.py` 抽离 `inject_ex_reference_prices` 供 `research/backtest/execution.py` 与 `runtime/paper/settlement.py` 共用；`extract_day_prices` 与 `close_day` 阻断 `+inf`/非正价；`runtime/reporting/daily_report.py` 补全 `premium_discount_cost`、剔除 0 股空仓行并回退 `daily_pnl`。新增 12 项回归测试（`tests/unit/test_post_freeze_correctness_audit.py`），未修改 `.github/workflows/paper-*`、`paper-state/*`、`dependency/*.lock.yaml` 或历史 tag。
+
 ## 2026-12-28 · 前瞻证据复核
 
 - 前瞻复评和分期收益统一只计显式有效样本。计划及结算按真实写入时间与 XSHG 开盘窗口核验，待结算、迟到、补记及工程账本保留会计记录，排除在前瞻之外。见 ADR-022。

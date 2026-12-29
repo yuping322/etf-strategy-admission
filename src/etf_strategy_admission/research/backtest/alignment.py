@@ -9,7 +9,8 @@ import pandas as pd
 
 from ...core.parsing import normalize_trade_date
 from ...data.contracts import ETFDataProvider, validate_price_panel
-from ...runner import _parse_known_at_utc, synthesize_missing_corporate_actions_from_adj_factor
+from ...data.corporate_actions import resolve_effective_corporate_actions, resolve_price_basis
+from ...runner import _parse_known_at_utc
 
 OPTIONAL_DATASET_NAMES: tuple[str, ...] = (
     "etf_nav_iopv",
@@ -117,17 +118,11 @@ def align_market_data(
 
     start_str = str(prices["trade_date"].min().date())
     end_str = str(prices["trade_date"].max().date())
-    resolved_basis = price_basis or str(
-        getattr(provider, "price_basis", "qfq_legacy") or "qfq_legacy"
-    )
-    corporate_actions = (
-        synthesize_missing_corporate_actions_from_adj_factor(
-            prices,
-            _safe_dataset(provider, "corporate_actions", start_str, end_str),
-            price_basis=resolved_basis,
-        )
-        if resolved_basis == "raw_with_adj_factor"
-        else None
+    resolved_basis = resolve_price_basis(provider, explicit_price_basis=price_basis)
+    corporate_actions = resolve_effective_corporate_actions(
+        prices,
+        _safe_dataset(provider, "corporate_actions", start_str, end_str),
+        price_basis=resolved_basis,
     )
 
     optional_frames: dict[str, pd.DataFrame] = {}

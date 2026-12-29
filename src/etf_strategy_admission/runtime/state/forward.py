@@ -19,6 +19,7 @@ from typing import Any
 import pandas as pd
 
 from ...accounting import assert_accounting_invariants
+from ...accounting.target_weight import deduplicate_day_corporate_actions
 from ...artifacts import sha256_json, write_json
 from ...core.hashing import sha256_file as _file_sha256
 from ...core.io import load_strict_json
@@ -127,6 +128,7 @@ def _normalize_corporate_actions(
                 target_dt = normalize_trade_date(settlement_date)
                 ex_dates = normalize_trade_date(frame["ex_date"])
                 frame = frame.loc[ex_dates.eq(target_dt)]
+            frame = deduplicate_day_corporate_actions(frame)
             for row in frame.itertuples(index=False):
                 code = _safe_str(getattr(row, "security_code", getattr(row, "code", "")))
                 atype = _safe_str(getattr(row, "action_type", "")).strip().lower()

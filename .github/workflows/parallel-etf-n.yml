@@ -1,0 +1,129 @@
+name: 并行一代｜ETF N · 核心成长｜20261229
+on:
+  schedule:
+    - cron: '19 23,1,4 * * *'
+  workflow_dispatch:
+    inputs:
+      initialize:
+        description: 仅限空账首次建户，日常补跑请保持关闭
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: shadow_N_growth_20261229_r1
+  cancel-in-progress: false
+jobs:
+  paper:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONPATH: src:.
+      TAG: sim-etf-n-growth-20261229-r1
+      PIN: '80e9fe401677007dccc7438d08da621808bac006'
+      BOOK: shadow_N_growth_20261229_r1
+      ROOT: var/parallel_n
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - name: Check tag and restore only this account
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIRST: ${{ inputs.initialize == true }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PIN"
+          api="repos/$GITHUB_REPOSITORY/releases"
+          id=$(gh api "$api/tags/$TAG" --jq .id)
+          gh api --paginate "$api/$id/assets?per_page=100" \
+            --jq '.[] | [.name,.state,.digest] | @tsv' > "$RUNNER_TEMP/list"
+          if [[ ! -s "$RUNNER_TEMP/list" ]]; then
+            test "$FIRST" = true
+            echo "LAST=" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          test "$FIRST" = false
+          read -r name state digest < <(LC_ALL=C sort "$RUNNER_TEMP/list" | tail -1)
+          [[ "$name" =~ ^${BOOK}-([0-9]{4}-[0-9]{2}-[0-9]{2})\.tar\.gz$ ]]
+          day="${BASH_REMATCH[1]}"
+          test "$state" = uploaded
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "$name" -D "$RUNNER_TEMP"
+          archive="$RUNNER_TEMP/$name"
+          test "sha256:$(sha256sum "$archive" | cut -d' ' -f1)" = "$digest"
+          python3 - "$archive" "$ROOT" <<'PY'
+          import sys, tarfile
+          from pathlib import Path
+          with tarfile.open(sys.argv[1]) as f:
+              root = Path(sys.argv[2]).resolve()
+              for item in f:
+                  if not (item.isdir() or item.isfile()) or not Path(item.name).resolve().is_relative_to(root):
+                      raise ValueError("unsafe ledger")
+              f.extractall(filter="data")
+          PY
+          echo "LAST=$day" >> "$GITHUB_ENV"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: paper-state/combo-n-core-growth-4
+          path: var/input
+          sparse-checkout: bundles
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          enable-cache: false
+      - name: Install frozen environment
+        run: |
+          set -euo pipefail
+          uv sync --frozen --no-dev --python 3.12.12
+          LAB_SHA="$(.venv/bin/python -c 'import yaml; print(yaml.safe_load(open("dependency/etf_strategy_lab.lock.yaml"))["commit_sha"])')"
+          uv pip install --python .venv/bin/python --no-deps "git+https://github.com/yuping322/etf-strategy-lab.git@${LAB_SHA}" -r requirements-qdata.txt
+      - name: Refresh a delayed market snapshot locally without writing to its source
+        run: |
+          set -euo pipefail
+          day=$(.venv/bin/python -c 'from tools.forward.coverage import target, ZONE, pd; print(target(pd.Timestamp.now(tz=ZONE)))')
+          if [[ "$day" > "$LAST" && ! -d "var/input/bundles/bundle_date=$day" ]]; then
+            prev=$(find var/input/bundles -maxdepth 1 -type d -name 'bundle_date=*' | sort | tail -1)
+            [[ -n "$prev" && "$prev" < "var/input/bundles/bundle_date=$day" ]]
+            .venv/bin/python - <<'PY'
+          import yaml
+          with open("config/data_sources.yaml") as f:
+              doc = yaml.safe_load(f)
+          for item in doc["sources"]:
+              if item["source_id"] == "tencent_fqkline":
+                  item["endpoint"] = "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get"
+          with open("var/sources.yaml", "w") as f:
+              yaml.safe_dump(doc, f)
+          PY
+            .venv/bin/python scripts/update_tencent_etf_bundle.py --engine legacy \
+              --previous "$prev" --output-root var/input/bundles --target-date "$day" \
+              --pointer var/updated.txt --source-config var/sources.yaml \
+              --universe-config config/universe_memberships.yaml --catalog config/instrument_catalog.yaml
+            echo "市场快照延迟，使用本次独立增量更新 $day" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and replay N
+        id: settle
+        run: .venv/bin/python -m tools.parallel_n
+      - name: Append verified daily ledger without replacing history
+        if: steps.settle.outputs.day != env.LAST
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DAY: ${{ steps.settle.outputs.day }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$DAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$DAY" > "$LAST" ]]
+          name="$BOOK-$DAY.tar.gz"
+          tar -czf "$RUNNER_TEMP/$name" "$ROOT"
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "$RUNNER_TEMP/$name"
+          echo "[账本 $DAY]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG/$name)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        if: steps.settle.outputs.day != env.LAST
+        with:
+          name: report-${{ env.BOOK }}-${{ steps.settle.outputs.day }}
+          path: var/parallel_n/head.json
+          retention-days: 60
+          if-no-files-found: error

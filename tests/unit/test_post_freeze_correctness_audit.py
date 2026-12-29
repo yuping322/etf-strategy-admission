@@ -419,6 +419,25 @@ def test_p0_2_same_day_job_id_idempotency_and_input_consistency(tmp_path: Path) 
         strategy_filter=("strat_a",),
     )
     assert res_a_fee["job_id"] != res_a["job_id"]
+    assert res_all["status"] == "PASS"
+    assert res_a_fee["status"] == "FAILED"
+    assert res_a_fee["strategies"][0]["status"] == "BLOCKED_ACCOUNTING"
+
+    manifest = Path(res_a["strategies"][0]["artifact_path"]) / "plan_manifest.json"
+    original = manifest.read_bytes()
+    rows["2026-08-03"][0].update(open=3.0, high=3.03, low=2.97, close=3.0)
+    changed = _build_split_bundle(tmp_path / "b2", dates=["2026-08-03"], rows_by_date=rows)
+    conflict = run_daily_paper(
+        cfg, provider=changed, registry=reg, target_date="2026-08-03", strategy_filter=("strat_a",)
+    )
+    assert conflict["status"] == "FAILED"
+    assert conflict["strategies"][0]["status"] == "BLOCKED_ACCOUNTING"
+    assert manifest.read_bytes() == original
+    clean = run_daily_paper(
+        replace(cfg, state_dir=tmp_path / "fresh"), provider=changed, registry=reg,
+        target_date="2026-08-03", strategy_filter=("strat_a",),
+    )
+    assert clean["status"] == "PASS"
 
     run_daily_paper(
         cfg,
@@ -498,6 +517,13 @@ def test_p0_3_portfolio_risk_reject_must_not_mark_job_pass(tmp_path: Path) -> No
     manifest = run_daily_paper(cfg, provider=prov, registry=reg, target_date="2026-08-03")
     assert manifest["portfolio"]["status"] == "REJECTED_RISK_LIMIT"
     assert manifest["status"] != "PASS"
+    plan = Path(manifest["portfolio"]["artifact_path"]) / "plan_manifest.json"
+    original = plan.read_bytes()
+    changed = replace(cfg, scenario=replace(cfg.scenario, commission_rate=0.005))
+    conflict = run_daily_paper(changed, provider=prov, registry=reg, target_date="2026-08-03")
+    assert conflict["portfolio"]["status"] == "BLOCKED_ACCOUNTING"
+    assert conflict["status"] == "FAILED"
+    assert plan.read_bytes() == original
 
 
 def test_p1_4_duplicate_corporate_actions_not_double_recorded_in_forward_settlement(

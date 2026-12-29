@@ -13,7 +13,7 @@ import shutil
 import tempfile
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -772,6 +772,7 @@ def _run_daily_paper_locked(
             bundle_hash=bundle_hash,
             registry_hash=registry_hash,
             price_basis=resolved_price_basis,
+            input_fingerprint=input_fingerprint,
         )
         pf_status = str(portfolio_summary.get("status", "")).upper()
         if pf_status not in {"PASS", "READY", "CAPPED"}:
@@ -1025,6 +1026,17 @@ def _run_one(
     existing_plan = (
         session_path(book_root, allocation.strategy_id, current_date) / "plan_manifest.json"
     )
+    # Scope identity to this strategy so a filtered run can be reused by a full run.
+    plan_fingerprint = _compute_job_input_fingerprint(
+        config=replace(config, strategies=(allocation,)),
+        registry=registry,
+        job_date=current_date,
+        bundle_hash=bundle_hash,
+        registry_hash=registry_hash,
+        calendar_sha256=calendar_hash(calendar),
+        price_basis=resolve_price_basis(provider, explicit_price_basis=price_basis),
+        portfolio_policy=None,
+    )
     if existing_plan.exists():
         try:
             existing = load_strict_json(existing_plan)
@@ -1045,6 +1057,18 @@ def _run_one(
         elif existing_blocks or plan_status_upper in {"BLOCKED_SIGNAL", "BLOCKED_DATA"}:
             idem_status = "BLOCKED_DATA"
         else:
+            if (
+                existing.get("config_sha256") != plan_fingerprint
+                or existing.get("data_bundle_sha256") != bundle_hash
+                or existing.get("strategy_id") != allocation.strategy_id
+                or existing.get("strategy_version") != allocation.version
+                or existing.get("plan_date") != current_date
+                or existing.get("release_sha256") != config.release_sha256
+                or existing.get("decision_timing_version") != config.decision_timing_version
+            ):
+                raise ForwardStateCorruptionError(
+                    f"forward plan input conflict: {existing_plan}. Use a new book for replay."
+                )
             idem_status = "PASS"
         idem_settlement: dict[str, Any] = {}
         strat_book = book_root / f"strategy_id={allocation.strategy_id}"
@@ -1420,14 +1444,7 @@ def _run_one(
         intent=valid,
         carried_target=carried,
         planned_orders=planned,
-        config_sha256=sha256_json(
-            {
-                "strategy": allocation.strategy_id,
-                "profile": profile.sha256,
-                "capital": config.initial_capital,
-                "decision_timing_version": config.decision_timing_version,
-            }
-        ),
+        config_sha256=plan_fingerprint,
         data_bundle_sha256=bundle_hash,
         data_policy_id=_artifact_id(config.data_policy),
         evidence_set_id=config.evidence_set_id,
@@ -1672,6 +1689,9 @@ def _compute_job_input_fingerprint(
     portfolio_policy: Path | None,
 ) -> str:
     """Compute a complete, deterministic fingerprint of all job inputs affecting outputs."""
+    def _opt_file_sha(path: Path | None) -> str:
+        return sha256_file(path) if path is not None and path.exists() else ""
+
     strategy_entries: list[dict[str, Any]] = []
     for alloc in config.strategies:
         card_sha = ""
@@ -1690,7 +1710,12 @@ def _compute_job_input_fingerprint(
                 "strategy_id": alloc.strategy_id,
                 "version": alloc.version,
                 "profile_id": alloc.profile_id,
-                "allocation": round(float(alloc.allocation), 10),
+                "allocation": float(alloc.allocation),
+                "enabled": alloc.enabled,
+                "run_state": alloc.run_state,
+                "forward_start_after": alloc.forward_start_after,
+                "forward_eligibility_sha256": _opt_file_sha(alloc.forward_eligibility),
+                "freeze_manifest_sha256": _opt_file_sha(alloc.freeze_manifest),
                 "required": bool(alloc.required),
                 "card_sha256": card_sha,
                 "profile_sha256": profile_sha,
@@ -1706,11 +1731,8 @@ def _compute_job_input_fingerprint(
         if portfolio_policy is not None and portfolio_policy.exists()
         else ""
     )
-    def _opt_file_sha(path: Path | None) -> str:
-        return sha256_file(path) if path is not None and path.exists() else ""
-
     payload = {
-        "schema_version": "daily_paper_job_inputs/1.0",
+        "schema_version": "daily_paper_job_inputs/2.0",
         "trade_date": job_date,
         "timezone": config.timezone,
         "bundle_sha256": bundle_hash,
@@ -1723,7 +1745,7 @@ def _compute_job_input_fingerprint(
         "mode": config.mode,
         "evidence_mode": config.evidence_mode,
         "evidence_set_id": config.evidence_set_id,
-        "initial_capital": round(float(config.initial_capital), 8),
+        "initial_capital": float(config.initial_capital),
         "decision_timing_version": config.decision_timing_version,
         "forward_start_after": config.forward_start_after,
         "hard_risk_blocks": bool(config.hard_risk_blocks),
@@ -1778,6 +1800,7 @@ def _verify_job_manifest_input_consistency(
             f"job_id={job_id!r} strategy set conflict: "
             f"existing={existing_strats} vs requested={requested_strats}"
         )
+    raise ValueError(f"job_id={job_id!r} has no verifiable input fingerprint")
 
 
 def _write_terminal_job(

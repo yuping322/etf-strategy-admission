@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import logging
 import math
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
 
-from ...artifacts import sha256_file, write_json
+from ...artifacts import sha256_file, sha256_json, write_json
 from ...config import StrategyAllocation
 from ...core.io import load_strict_json
 from ...core.metrics import ASHARE_TRADING_DAYS_PER_YEAR
@@ -69,6 +70,7 @@ def _run_portfolio_layer(
     bundle_hash: str,
     registry_hash: str,
     price_basis: str = "qfq_legacy",
+    input_fingerprint: str | None = None,
 ) -> dict[str, Any]:
     """Aggregate strategy intents via PortfolioAllocator and maintain net portfolio book (WP3)."""
     policy = load_portfolio_policy(policy_path)
@@ -111,6 +113,31 @@ def _run_portfolio_layer(
             },
         )
     trade_date_str = as_of.date().isoformat()
+    existing_plan = session_path(portfolio_book_root, portfolio_id, trade_date_str)
+    plan_path = existing_plan / "plan_manifest.json"
+    plan_fingerprint = input_fingerprint or sha256_json(
+        {
+            "policy": policy_sha,
+            "registry": registry_hash,
+            "price_basis": price_basis,
+            "scenario": asdict(config.scenario),
+            "initial_capital": config.initial_capital,
+        }
+    )
+    if plan_path.exists():
+        previous = load_strict_json(plan_path)
+        if (
+            previous.get("config_sha256") != plan_fingerprint
+            or previous.get("data_bundle_sha256") != bundle_hash
+            or previous.get("release_sha256") != config.release_sha256
+            or previous.get("decision_timing_version") != config.decision_timing_version
+        ):
+            return {
+                "status": "BLOCKED_ACCOUNTING",
+                "portfolio_id": portfolio_id,
+                "blocks": ["portfolio plan input conflict"],
+                "artifact_path": str(existing_plan),
+            }
     prices = frames["etf_market_daily"].copy()
     prices["trade_date"] = normalize_trade_date(prices["trade_date"])
 
@@ -371,8 +398,7 @@ def _run_portfolio_layer(
     effective_plan_status = (
         "REJECTED_RISK_LIMIT" if aggregation.status == "REJECTED" else aggregation.status
     )
-    existing_plan = session_path(portfolio_book_root, portfolio_id, trade_date_str)
-    if not (existing_plan / "plan_manifest.json").exists():
+    if not plan_path.exists():
         known_at = _known_at(frames, as_of)
         effective_next = next_exec
         decision_at = _decision_timestamp(
@@ -401,7 +427,7 @@ def _run_portfolio_layer(
             intent=target_frame,
             carried_target=target_frame,
             planned_orders=planned_orders,
-            config_sha256=sha256_file(policy_path),
+            config_sha256=plan_fingerprint,
             data_bundle_sha256=bundle_hash,
             data_policy_id="portfolio_policy/1.0",
             evidence_set_id=config.evidence_set_id or registry_hash[:12],

@@ -7,27 +7,27 @@
   "cache_status": "REPLAYED",
   "cash": 9182.699337116035,
   "holding_sessions": {
-    "159985.SZ": 4,
-    "511010.SH": 4,
-    "511260.SH": 4
+    "159985.SZ": 5,
+    "511010.SH": 5,
+    "511260.SH": 5
   },
   "holdings": {
     "159985.SZ": 105300.0,
     "511010.SH": 2700.0,
     "511260.SH": 2800.0
   },
-  "last_plan_date": "2026-12-25",
+  "last_plan_date": "2026-12-28",
   "last_rebalance_date": "2026-12-22",
-  "last_settled_date": "2026-12-28",
-  "last_settlement_sha256": "e8b3db11a6b0643e25473bcdc115b2628af2aa7a3f7b651d6b899f1fcc8a80b5",
+  "last_settled_date": "2026-12-29",
+  "last_settlement_sha256": "0eb6a30bb5dc3138c5043a4ebc790703f6b27fd32cfb5b91a5fef517f7ae6869",
   "last_target_snapshot": "216f64510b59bf8bdbb14a67c8868fbebda2050c36aef98c8b17f67a62e73a49",
-  "nav": 994151.0993371161,
+  "nav": 993286.999337116,
   "peak_nav": 1000352.999337116,
   "peak_prices": {
     "159985.SZ": 2.221,
-    "511010.SH": 140.812,
+    "511010.SH": 140.844,
     "511260.SH": 134.823481
   },
-  "replay_sha256": "211d7c2ed5ef1ae3e2895fba0be6438f2bd030ef4ab6b22b53973065f7a3b71e",
+  "replay_sha256": "e6baec1574d9e2def03cb9d7363f55aaa6c22c3a2e961076906a710fa56d3d0c",
   "schema_version": "paper_book_state/3.0"
 }

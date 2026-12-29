@@ -1,5 +1,9 @@
 # 实施计划
 
+## 2026-12-29 · 下一阶段工作清单
+
+[ETF 下一阶段工作计划](ETF_FORWARD_WORK_PLAN.md)列出前五个交易日的核验任务、四套研究原件、首个共同有效结算日的验收条件，以及研究索引、个人动量复盘和 20 / 60 / 120 日复评安排。
+
 ## 2026-12-29 · N/P 独立观察与证据复评
 
 [操作手册](../operations/FORWARD_EVIDENCE_RUNBOOK.md)和[实施方案](../plans/ETF_FORWARD_EVIDENCE_PLAN.md)已归档。只读核对 A–R 和个人账，历史组合 97 条结算均未取得前瞻资格。个人账 90 份 v2 冻结指向 v1 的 DataBlocked 判决。现有记录不补认证。

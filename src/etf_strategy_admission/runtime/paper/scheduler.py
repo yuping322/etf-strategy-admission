@@ -33,6 +33,7 @@ from ...data.universe import build_membership, load_universe_definition, members
 from ...data.views import StrategyDataView
 from ...intent.validation import validate_intents
 from ...models import DecisionContext, ExecutionScenario, PortfolioStateView, PositionSnapshot
+from ...portfolio.aggregator import load_portfolio_policy
 from ...profiles import load_profile
 from ...registry import StrategyRegistry
 from ...registry_capabilities import (
@@ -45,9 +46,11 @@ from ...runtime_spec import build_runtime_spec
 from ...strategy_api import StrategyRequest
 from ...strategy_dispatch import _evaluate_strategy, _shanghai_timestamp, _should_rebalance
 from ..state.forward import (
+    PLAN_ACTIONS,
     ForwardStateCorruptionError,
     forward_exclusion,
     load_forward_state,
+    rebuild_forward_state,
     session_path,
     write_forward_plan_v4,
 )
@@ -733,6 +736,16 @@ def _run_daily_paper_locked(
             input_fingerprint=input_fingerprint,
             config=config,
         )
+        _verify_job_plans(
+            existing_manifest,
+            config,
+            state_root,
+            registry,
+            registry_hash,
+            calendar_sha256,
+            resolved_price_basis,
+            resolved_portfolio_policy,
+        )
         return existing_manifest
     results: list[dict[str, Any]] = []
     for allocation in config.strategies:
@@ -1142,6 +1155,7 @@ def _run_one(
             "action": existing_action,
             "blocks": existing_blocks,
             "artifact_path": str(existing_plan.parent),
+            "plan_manifest_sha256": sha256_file(existing_plan),
             "health": {
                 "plan_status": existing_plan_status,
             },
@@ -1484,6 +1498,7 @@ def _run_one(
         "membership_sha256": membership_hash_value,
         "intent_rows": len(valid),
         "artifact_path": str(session_dir),
+        "plan_manifest_sha256": sha256_file(session_dir / "plan_manifest.json"),
         "health": health,
         "incident_codes": list(blocks),
         # This plan's own T+1 settlement is still outstanding.
@@ -1779,7 +1794,10 @@ def _verify_job_manifest_input_consistency(
                 f"job_id={job_id!r} already exists with different computation inputs "
                 f"(existing={existing_fp[:12]}, requested={input_fingerprint[:12]})"
             )
-        return
+    else:
+        raise ValueError(f"job_id={job_id!r} has no verifiable input fingerprint")
+    if existing.get("job_id") != job_id:
+        raise ValueError(f"job_id={job_id!r} identity conflict")
     if str(existing.get("trade_date", "")) != job_date:
         raise ValueError(
             f"job_id={job_id!r} trade_date conflict: "
@@ -1800,7 +1818,95 @@ def _verify_job_manifest_input_consistency(
             f"job_id={job_id!r} strategy set conflict: "
             f"existing={existing_strats} vs requested={requested_strats}"
         )
-    raise ValueError(f"job_id={job_id!r} has no verifiable input fingerprint")
+
+
+def _verify_job_plans(
+    job: dict[str, Any],
+    config: DailyPaperConfig,
+    state_root: Path,
+    registry: StrategyRegistry,
+    registry_hash: str,
+    calendar_sha256: str,
+    price_basis: str,
+    policy: Path | None,
+) -> None:
+    """A cached input fingerprint cannot attest to the current ledger files."""
+    day = job["trade_date"]
+
+    def verify(row: dict[str, Any], book: str, sid: str, version: str, fingerprint: str) -> None:
+        root = state_root / book
+        session = session_path(root, sid, day)
+        path = session / "plan_manifest.json"
+        try:
+            if session.resolve() != session or path.is_symlink():
+                raise ValueError("unexpected session path")
+            plan = load_strict_json(path)
+            expected_status = row["status"] if book == "portfolio" else row["health"]["plan_status"]
+            if (
+                plan["strategy_id"] != sid
+                or plan["strategy_version"] != version
+                or plan["plan_date"] != day
+                or plan["plan_status"] != expected_status
+                or expected_status not in {
+                    "READY", "CAPPED", "NOT_SCHEDULED", "NO_REBALANCE_HOLD",
+                    "EMPTY_SIGNAL_HOLD", "HOLD_NOT_SCHEDULED",
+                }
+                or not plan.get("planned_orders_sha256")
+                or row.get("blocks")
+                or plan["action"] != row["action"]
+                or plan["action"] not in PLAN_ACTIONS
+                or plan["blocks"] != []
+                or plan["config_sha256"] != fingerprint
+                or plan["data_bundle_sha256"] != job["bundle_sha256"]
+                or plan["release_sha256"] != config.release_sha256
+                or plan["decision_timing_version"] != config.decision_timing_version
+                or (
+                    "plan_manifest_sha256" in row
+                    and row["plan_manifest_sha256"] != sha256_file(path)
+                )
+            ):
+                raise ValueError("plan and job disagree")
+            # The replay reader can infer an empty target for missing data.
+            # A successful retry must also prove every immutable file exists.
+            for name in (
+                "target_portfolio_intent",
+                "carried_target_portfolio_intent",
+                "planned_orders",
+            ):
+                file = session / f"{name}.parquet"
+                if not file.is_file() or file.is_symlink():
+                    raise ValueError(f"missing or redirected {file.name}")
+            rebuild_forward_state(root, sid, config.initial_capital, persist_cache=False)
+        except (KeyError, OSError, TypeError, ValueError) as exc:
+            raise ForwardStateCorruptionError(f"invalid cached plan {path}: {exc}") from exc
+
+    for row, alloc in zip(job["strategies"], config.strategies, strict=True):
+        if row["status"] != "PASS":
+            if job["status"] == "PASS":
+                raise ForwardStateCorruptionError("cached PASS contains a failed strategy")
+            continue
+        fingerprint = _compute_job_input_fingerprint(
+            config=replace(config, strategies=(alloc,)),
+            registry=registry,
+            job_date=day,
+            bundle_hash=job["bundle_sha256"],
+            registry_hash=registry_hash,
+            calendar_sha256=calendar_sha256,
+            price_basis=price_basis,
+            portfolio_policy=None,
+        )
+        verify(row, "paper", alloc.strategy_id, alloc.version, fingerprint)
+    summary = job.get("portfolio")
+    if policy is not None:
+        pid = load_portfolio_policy(policy).portfolio_id
+        if not isinstance(summary, dict) or summary.get("portfolio_id") != pid:
+            raise ForwardStateCorruptionError("missing or inconsistent cached portfolio")
+        if summary.get("status") in {"READY", "CAPPED", "PASS"}:
+            verify(summary, "portfolio", pid, "portfolio_v1", job["input_fingerprint"])
+        elif job["status"] == "PASS":
+            raise ForwardStateCorruptionError("cached PASS contains a failed portfolio")
+    elif summary is not None:
+        raise ForwardStateCorruptionError("unexpected cached portfolio")
 
 
 def _write_terminal_job(

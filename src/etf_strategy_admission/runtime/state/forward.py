@@ -357,7 +357,7 @@ def read_forward_target(session: Path) -> pd.DataFrame:
 
 
 def rebuild_forward_state(
-    root: Path, strategy_id: str, capital_base: float = 1_000_000.0
+    root: Path, strategy_id: str, capital_base: float = 1_000_000.0, *, persist_cache: bool = True
 ) -> ForwardState:
     """Replay all v4 sessions and validate the append-only chain."""
     strategy_root = root / f"strategy_id={strategy_id}"
@@ -592,7 +592,8 @@ def rebuild_forward_state(
         except (OSError, json.JSONDecodeError, TypeError, ForwardStateCorruptionError):
             cache_status = "CACHE_REBUILT"
     replayed = ForwardState(**{**asdict(replayed), "cache_status": cache_status})
-    _write_state_cache(root, strategy_id, replayed)
+    if persist_cache:
+        _write_state_cache(root, strategy_id, replayed)
     return replayed
 
 

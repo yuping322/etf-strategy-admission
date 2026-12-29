@@ -1,4 +1,5 @@
 import ast
+import hashlib
 import json
 from pathlib import Path
 
@@ -36,22 +37,52 @@ def test_skip_only_verified_paper_day(tmp_path: Path) -> None:
             dict(
                 **base,
                 data_latest_date=day,
-                portfolio={"portfolio_id": "pf", "status": "CAPPED"},
-                strategies=[{"strategy_id": "one", "status": "PASS"}],
+                job_id=job_id.removeprefix("job_id="),
+                portfolio={"portfolio_id": "pf", "status": "CAPPED", "action": "NO_POSITION"},
+                strategies=[
+                    {
+                        "strategy_id": "one",
+                        "status": "PASS",
+                        "version": "v1",
+                        "health": {"plan_status": "NOT_SCHEDULED"},
+                        "action": "NO_POSITION",
+                    }
+                ],
             )
         )
     )
+    empty = hashlib.sha256(b"empty").hexdigest()
     plan.write_text(
         json.dumps(
             dict(
+                schema_version="paper_session/4.0",
+                action="NO_POSITION",
+                planned_orders_sha256=empty,
+                target_snapshot_sha256=empty,
                 plan_date=day,
                 plan_status="CAPPED",
                 strategy_id="pf",
+                strategy_version="portfolio_v1",
                 blocks=[],
                 data_bundle_sha256="bundle",
                 release_sha256="code",
             )
         )
+    )
+    strategy = root / f"state/paper/strategy_id=one/trade_date={day}/plan_manifest.json"
+    strategy.parent.mkdir(parents=True)
+    for folder in [plan.parent, strategy.parent]:
+        for name in (
+            "target_portfolio_intent",
+            "carried_target_portfolio_intent",
+            "planned_orders",
+        ):
+            pd.DataFrame().to_parquet(folder / f"{name}.parquet")
+    single = dict(
+        json.loads(plan.read_text()),
+        strategy_id="one",
+        strategy_version="v1",
+        plan_status="NOT_SCHEDULED",
     )
     index = report.parent / "index.html"
     index.write_text("report")
@@ -65,6 +96,28 @@ def test_skip_only_verified_paper_day(tmp_path: Path) -> None:
             )
         )
     )
+    with pytest.raises(ValueError, match="Missing or redirected strategy plan"):
+        published(root, day, "pf", {"one"})
+    strategy.write_text("{bad")
+    with pytest.raises(ValueError):
+        published(root, day, "pf", {"one"})
+    for field, bad in [
+        ("strategy_version", "old"),
+        ("plan_date", "1999-01-01"),
+        ("blocks", ["BLOCKED"]),
+        ("plan_status", "BLOCKED_SIGNAL"),
+        ("release_sha256", "other"),
+        ("data_bundle_sha256", "other"),
+    ]:
+        strategy.write_text(json.dumps({**single, field: bad}))
+        with pytest.raises(ValueError, match="Inconsistent strategy plan"):
+            published(root, day, "pf", {"one"})
+    strategy.write_text(json.dumps(single))
+    orders = strategy.parent / "planned_orders.parquet"
+    pd.DataFrame({"amount": [1]}).to_parquet(orders)
+    with pytest.raises(ValueError, match="Plan data digest mismatch"):
+        published(root, day, "pf", {"one"})
+    pd.DataFrame().to_parquet(orders)
     assert published(root, day, "pf", {"one"})
     with pytest.raises(ValueError):
         published(root, day, "pf", {"missing"})

@@ -458,6 +458,89 @@ def test_p0_2_same_day_job_id_idempotency_and_input_consistency(tmp_path: Path) 
         )
 
 
+def test_cached_job_rechecks_strategy_and_portfolio_without_repair(tmp_path: Path) -> None:
+    day = "2026-08-03"
+    registry = _make_registry(tmp_path, [("strat_a", "v1", "p1", {"510300.SH": 1.0})])
+    rows = {
+        day: [
+            dict(
+                security_code="510300.SH", open=2.0, high=2.02, low=1.98, close=2.0, adj_factor=1.0
+            )
+        ]
+    }
+    provider = _build_split_bundle(tmp_path / "bundle", dates=[day], rows_by_date=rows)
+    policy = tmp_path / "policy.yaml"
+    policy.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "portfolio_policy/1.0",
+                "portfolio_id": "test_pf",
+                "allocation_mode": "fixed_weight",
+                "breach_policy": "reject",
+                "strategy_weights": [{"strategy_id": "strat_a", "version": "v1", "weight": 1.0}],
+                "limits": {
+                    "max_single_etf_weight": 1.0,
+                    "max_total_exposure": 1.0,
+                    "max_clone_group_weight": 1.0,
+                    "max_sleeve_weight": 1.0,
+                },
+            }
+        )
+    )
+    cfg = DailyPaperConfig(
+        schema_version="etf_daily_paper/2.0",
+        timezone="Asia/Shanghai",
+        state_dir=tmp_path / "state",
+        report_dir=tmp_path / "reports",
+        mode="experimental_paper",
+        book_id="test_repeat",
+        initial_capital=1_000_000.0,
+        strategies=(
+            StrategyAllocation(
+                strategy_id="strat_a", version="v1", allocation=1.0, profile_id="p1"
+            ),
+        ),
+        scenario=ExecutionScenario(scenario_id="paper_next_open_v1"),
+        universe_memberships=_write_universe_yaml(tmp_path / "u.yaml", "audit_pool", ["510300.SH"]),
+        portfolio_policy=policy,
+        strategy_timeout_seconds=30,
+    )
+
+    def run():
+        return run_daily_paper(cfg, provider=provider, registry=registry, target_date=day)
+
+    job = run()
+    assert job["status"] == "PASS"
+    assert run()["job_id"] == job["job_id"]
+    cached = cfg.state_dir / "jobs" / f"job_id={job['job_id']}" / "manifest.json"
+    expected = cached.read_bytes()
+    for row in (job["strategies"][0], job["portfolio"]):
+        path = Path(row["artifact_path"]) / "plan_manifest.json"
+        original = path.read_bytes()
+        path.rename(path.with_suffix(".backup"))
+        with pytest.raises(ValueError, match="invalid cached plan"):
+            run()
+        assert not path.exists()
+        for corrupt in [
+            b"{bad",
+            original + b" ",
+            json.dumps({**json.loads(original), "blocks": ["bad"]}).encode(),
+        ]:
+            path.write_bytes(corrupt)
+            with pytest.raises(ValueError, match="invalid cached plan"):
+                run()
+            assert path.read_bytes() == corrupt
+        path.write_bytes(original)
+        orders = path.parent / "planned_orders.parquet"
+        data = orders.read_bytes()
+        pd.DataFrame({"quantity": [99]}).to_parquet(orders)
+        with pytest.raises(ValueError, match="invalid cached plan"):
+            run()
+        orders.write_bytes(data)
+        assert cached.read_bytes() == expected
+    assert run()["status"] == "PASS"
+
+
 def test_p0_3_portfolio_risk_reject_must_not_mark_job_pass(tmp_path: Path) -> None:
     """When portfolio layer rejects due to hard risk limit, job overall status cannot be PASS."""
     universe_path = _write_universe_yaml(tmp_path / "universe.yaml", "audit_pool", ["510300.SH"])

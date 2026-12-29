@@ -46,6 +46,63 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _frame_digest(frame: pd.DataFrame) -> str:
+    """Match paper_session/4.0 without importing helpers absent from pinned wheels."""
+    if frame.empty:
+        return hashlib.sha256(b"empty").hexdigest()
+    canonical = frame.copy()
+    for column in canonical.columns:
+        series = canonical[column]
+        if pd.api.types.is_datetime64_any_dtype(series.dtype):
+            canonical[column] = (
+                pd.to_datetime(series, errors="coerce", utc=True)
+                .dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+                .fillna("<NA>")
+            )
+    ordered = (
+        canonical.sort_index(axis=1)
+        .sort_values(list(canonical.columns), kind="mergesort")
+        .reset_index(drop=True)
+    )
+    return hashlib.sha256(
+        pd.util.hash_pandas_object(ordered, index=True).to_numpy().tobytes()
+    ).hexdigest()
+
+
+def _verify_plan_files(folder: Path, plan: dict[str, Any], row: dict[str, Any]) -> None:
+    path = folder / "plan_manifest.json"
+    if "plan_manifest_sha256" in row and digest(path) != row["plan_manifest_sha256"]:
+        raise ValueError(f"Plan digest mismatch: {path}")
+    if plan["schema_version"] != "paper_session/4.0" or plan["action"] != row["action"]:
+        raise ValueError(f"Invalid plan identity: {path}")
+    if plan["action"] not in {"REBALANCE", "HOLD_LAST_TARGET", "NO_POSITION", "LIQUIDATE_TO_CASH"}:
+        raise ValueError(f"Invalid plan action: {path}")
+    for name in ("target_portfolio_intent", "carried_target_portfolio_intent", "planned_orders"):
+        file = folder / f"{name}.parquet"
+        if not file.is_file() or file.is_symlink():
+            raise ValueError(f"Missing or redirected plan artifact: {file}")
+    if plan["action"] == "LIQUIDATE_TO_CASH":
+        target = pd.DataFrame()
+    else:
+        name = (
+            "target_portfolio_intent"
+            if plan["action"] == "REBALANCE"
+            else "carried_target_portfolio_intent"
+        )
+        target = pd.read_parquet(folder / f"{name}.parquet")
+    orders = pd.read_parquet(folder / "planned_orders.parquet")
+    if (
+        _frame_digest(target) != plan["target_snapshot_sha256"]
+        or _frame_digest(orders) != plan["planned_orders_sha256"]
+    ):
+        raise ValueError(f"Plan data digest mismatch: {path}")
+    settlement = folder / "settlement_manifest.json"
+    if settlement.exists() and _load_strict_json(settlement)["plan_manifest_sha256"] != digest(
+        path
+    ):
+        raise ValueError(f"Plan settlement mismatch: {path}")
+
+
 def published(root: Path, day: str, portfolio: str, required: set[str]) -> bool:
     folder = root / "state" / "portfolio" / f"strategy_id={portfolio}" / f"trade_date={day}"
     for report in sorted((root / "reports").glob(f"date={day}*/manifest.json")):
@@ -58,25 +115,66 @@ def published(root: Path, day: str, portfolio: str, required: set[str]) -> bool:
         job_path = root / "state" / "jobs" / job_dir / "manifest.json"
         job = _load_strict_json(job_path)
         pf = job.get("portfolio") or {}
-        plan = _load_strict_json(folder / "plan_manifest.json")
+        plan_path = folder / "plan_manifest.json"
+        if plan_path.is_symlink() or not folder.resolve().is_relative_to(root.resolve()):
+            raise ValueError(f"Redirected portfolio plan: {plan_path}")
+        plan = _load_strict_json(plan_path)
         passed = {r["strategy_id"] for r in job["strategies"] if r["status"] == "PASS"}
         if not (
             digest(job_path) == meta["job_manifest_sha256"]
             and digest(report.parent / "index.html") == meta["index_sha256"]
             and job["status"] == "PASS"
+            and job_dir == f"job_id={job['job_id']}"
+            and plan["strategy_version"] == "portfolio_v1"
             and job["trade_date"] == job["data_latest_date"] == plan["plan_date"] == day
             and job["bundle_sha256"] == plan["data_bundle_sha256"] == meta["bundle_sha256"]
             and job["release_sha256"] == plan["release_sha256"] == meta["release_sha256"]
             and pf["portfolio_id"] == plan["strategy_id"] == portfolio
             and pf["status"] == plan["plan_status"] in {"READY", "CAPPED"}
-            and not plan["blocks"]
+            and plan["blocks"] == []
             and required <= passed
         ):
             raise ValueError(f"Inconsistent published receipts for {portfolio} on {day}")
-        print(f"{portfolio} {day} PASS ({job_dir})", file=sys.stderr)
+        _verify_plan_files(folder, plan, pf)
+        seen = set()
         for row in job["strategies"]:
+            sid = row["strategy_id"]
+            if not isinstance(sid, str) or not sid or Path(sid).name != sid or sid in seen:
+                raise ValueError(f"Invalid or duplicate strategy in {job_path}")
+            seen.add(sid)
             if row["status"] != "PASS":
-                print(f"::warning::Optional {row['strategy_id']} {row['status']}", file=sys.stderr)
+                print(f"::warning::Optional {sid} {row['status']}", file=sys.stderr)
+                continue
+            # The recorded artifact_path may belong to a different runner.
+            session = root / "state" / "paper" / f"strategy_id={sid}" / f"trade_date={day}"
+            path = session / "plan_manifest.json"
+            if (
+                not path.is_file()
+                or path.is_symlink()
+                or not session.resolve().is_relative_to(root.resolve())
+            ):
+                raise ValueError(f"Missing or redirected strategy plan: {path}")
+            single = _load_strict_json(path)
+            if not (
+                single["strategy_id"] == sid
+                and single["strategy_version"] == row["version"]
+                and single["plan_date"] == day
+                and single["data_bundle_sha256"] == job["bundle_sha256"]
+                and single["release_sha256"] == job["release_sha256"]
+                and single["blocks"] == []
+                and single["plan_status"] == row["health"]["plan_status"]
+                and single["plan_status"]
+                in {
+                    "READY",
+                    "NOT_SCHEDULED",
+                    "HOLD_NOT_SCHEDULED",
+                    "NO_REBALANCE_HOLD",
+                    "EMPTY_SIGNAL_HOLD",
+                }
+            ):
+                raise ValueError(f"Inconsistent strategy plan: {path}")
+            _verify_plan_files(session, single, row)
+        print(f"{portfolio} {day} PASS ({job_dir})", file=sys.stderr)
         return True
     return False
 

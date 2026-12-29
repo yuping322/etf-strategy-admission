@@ -519,4 +519,5 @@ def _run_portfolio_layer(
             for code, contrib in aggregation.post_cap_attribution_by_code.items()
         },
         "artifact_path": str(existing_plan),
+        "plan_manifest_sha256": sha256_file(plan_path),
     }

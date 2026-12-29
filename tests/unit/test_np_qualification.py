@@ -145,3 +145,45 @@ def test_integer_future_signal_cannot_pass_cutoff(tmp_path, value):
     dump(path, baseline)
     with pytest.raises(ValueError, match="signal after cutoff"):
         q.inspect_source(folder, key, digest, "2026-12-28")
+
+
+def test_readiness_keeps_old_disputes_separate(tmp_path):
+    from tools.forward.readiness import assess
+
+    pd.DataFrame(
+        [
+            dict(
+                book="personal",
+                net_return=0.0,
+                due=True,
+                execution_date="2026-12-01",
+                chain_ok=True,
+                settled=True,
+                valid_forward_session=True,
+                technical_pass=False,
+                reason="late",
+                deadline="2026-12-02",
+                release="old",
+            )
+        ]
+    ).to_csv(tmp_path / "coverage.csv", index=False)
+    pd.DataFrame([dict(freeze_id="old", issues="unbound_status")]).to_csv(
+        tmp_path / "personal_baselines.csv", index=False
+    )
+    pnl = tmp_path / "pnl.parquet"
+    pd.DataFrame(
+        [
+            dict(
+                trade_date="2026-12-01",
+                strategy_id="etf_momentum_return",
+                strategy_version="v2",
+                valid_forward_session=True,
+                net_return=0.0,
+            )
+        ]
+    ).to_parquet(pnl)
+    result = assess(tmp_path, tmp_path / "absent", tmp_path / "review", pnl)
+    assert result["personal_history"] == "blocked"
+    assert result["np_enrollment"] == "blocked"
+    assert result["disagreements"] == 1
+    assert result["np_required"] == 4

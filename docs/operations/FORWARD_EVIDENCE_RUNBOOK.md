@@ -97,3 +97,13 @@ python -m tools.forward review --archive "$NEW" --out "$OUT/registered-$T"
 `review.json` 保存分母、分段计数、完整账风险、合格日表现、订单执行和最新宏观桶暴露。`pair.csv` 列出两侧状态、目标、成交和持仓是否不同，连续配对目标分歧合为一段。`paired_difference.csv` 只保留共同有效日，存在配对后另出月表。`bucket_difference.csv` 是完整账的分桶损益差。滑点加倍固定原成交量，移除单桶固定其他归因，利率上行 80 bp 仅按有久期配置的持仓线性估算，缺映射标的另列。上述估算不重做成交或改变原净值。
 
 复评时保留实验假设、批次和截止日，记录支持与反驳证据、留观或停止原因及重开条件。个人动量、R 风险控制和其他组合继续单独观察，不能共用 N/P 的证据或累计天数。
+
+## 切换前只读检查
+
+使用同一窗口的独立 audit 和个人复评输入，分别统计原账标记、技术通过与审计认可。先核对日期和每日净收益。按 [ADR-025](../decisions/ADR-025-baseline-binding.md) 核实冻结，另查四份登记来源。
+
+```bash
+python -m tools.forward.readiness --audit "$OUT/audit" --pnl "$REVIEW/input_daily_pnl.parquet" --source "$SOURCE" --out "$OUT/preflight"
+```
+
+退出 2 表示存在阻断，查看 review.json、disputes.csv 和 required_sources.csv。退出 0 也只表示可以继续检查。历史差异不会阻止独立的 N/P 新登记。个人账不得沿用未绑定的 run_status.json。

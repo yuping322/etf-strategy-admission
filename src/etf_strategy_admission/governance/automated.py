@@ -24,6 +24,7 @@ from ..artifacts import sha256_file, sha256_json
 from ..data.bundle import verify_bundle_manifest
 from ..data.source_adapters import load_source_config
 from ..primitives import load_strict_json
+from .baseline import check_baseline
 from .store import _file_sha256, persist_immutable_artifact
 
 
@@ -505,25 +506,26 @@ def build_automated_freeze(
         blocks.append("equivalence_strategy_id_mismatch")
     if equivalence.get("strategy_version") != strategy_version:
         blocks.append("equivalence_strategy_version_mismatch")
-    if trial.get("strategy_id") and trial.get("strategy_id") != strategy_id:
-        blocks.append("trial_census_strategy_id_mismatch")
-    if trial.get("strategy_version") and trial.get("strategy_version") != strategy_version:
-        blocks.append("trial_census_strategy_version_mismatch")
-    if baseline.get("strategy_id") and baseline.get("strategy_id") != strategy_id:
-        blocks.append("baseline_strategy_id_mismatch")
-    if baseline.get("strategy_version") and baseline.get("strategy_version") != strategy_version:
-        blocks.append("baseline_strategy_version_mismatch")
+    for name, artifact in (("trial_census", trial), ("baseline", baseline)):
+        if artifact.get("strategy_id") != strategy_id:
+            blocks.append(f"{name}_strategy_id_mismatch")
+        if artifact.get("strategy_version") != strategy_version:
+            blocks.append(f"{name}_strategy_version_mismatch")
     if trial.get("trial_census_status", trial.get("status")) not in {"populated", "complete", "ok"}:
         blocks.append("trial_census_incomplete")
     if trial_matrix is not None:
         _, matrix_issues = _trial_matrix_receipt(trial_matrix, trial)
         blocks.extend(matrix_issues)
-    if str(baseline.get("status", baseline.get("run_status", "PASS"))) in {
-        "BLOCK",
-        "FAILED",
-        "DataBlocked",
-    }:
-        blocks.append("baseline_run_blocked")
+    blocks.extend(
+        check_baseline(
+            baseline_run,
+            baseline,
+            trial,
+            trial_matrix,
+            dependency_hashes.get("profile_sha256", ""),
+            observed_through,
+        )
+    )
     if not release_manifest.exists():
         blocks.append("release_manifest_missing")
     payload = {
@@ -538,6 +540,7 @@ def build_automated_freeze(
         "trial_matrix_sha256": (
             _file_sha256(trial_matrix) if trial_matrix and trial_matrix.exists() else ""
         ),
+        "baseline_binding": "decision_trial_v1",
         "baseline_run_sha256": _file_sha256(baseline_run),
         "release_manifest_sha256": (
             _file_sha256(release_manifest) if release_manifest.exists() else ""
@@ -598,6 +601,8 @@ def build_automated_eligibility(
         blocks.append("trial_census_strategy_id_mismatch")
     if trial_raw.get("strategy_version") and trial_raw.get("strategy_version") != strategy_version:
         blocks.append("trial_census_strategy_version_mismatch")
+    if freeze_raw.get("baseline_binding") != "decision_trial_v1" or trial_matrix is None:
+        blocks.append("freeze_baseline_unverified")
     if freeze_raw.get("technical_status") != "PASS":
         blocks.append("freeze_blocked")
     if policy_raw.get("technical_status") != "PASS":
@@ -835,6 +840,16 @@ def load_technical_evidence_set(path: Path) -> tuple[dict[str, Any], dict[str, P
     for key, expected_hash in expected_ai_hashes.items():
         if ai_hashes.get(key) != expected_hash:
             raise ValueError(f"technical evidence ai_audit input_hashes mismatch: {key}")
+    if (
+        freeze_raw.get("baseline_binding") != "decision_trial_v1"
+        or freeze_raw.get("technical_status") != "PASS"
+        or freeze_raw.get("hard_blocks")
+        or eligibility_raw.get("allowed") is not True
+        or eligibility_raw.get("freeze_sha256") != _file_sha256(resolved["freeze"])
+        or freeze_raw.get("trial_matrix_sha256") != expected_ai_hashes["trial_matrix"]
+        or freeze_raw.get("trial_census_sha256") != _file_sha256(resolved["trial_census"])
+    ):
+        raise ValueError("technical evidence baseline binding missing or inconsistent")
     return evidence, resolved
 
 

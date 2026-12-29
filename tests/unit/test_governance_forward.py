@@ -68,7 +68,16 @@ def _artifacts(tmp_path: Path) -> tuple[Path, Path, Path, Path, Path]:
     trial_path = tmp_path / "trial_census.json"
     write_json(trial_path, {"trial_census_status": "complete", "trial_census_id": "trial-1"})
     baseline_path = tmp_path / "baseline.json"
-    write_json(baseline_path, {"status": "PASS", "hard_blocks": []})
+    write_json(
+        baseline_path,
+        {
+            "status": "PASS",
+            "decision": "PASS",
+            "strategy_id": "etf_momentum_return",
+            "strategy_version": "v2",
+            "hard_blocks": [],
+        },
+    )
     return candidate, approval_path, policy_path, trial_path, baseline_path
 
 

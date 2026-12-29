@@ -132,6 +132,7 @@ def _build_governance_fixtures(
         {
             "status": "PASS",
             "hard_blocks": [],
+            "decision": "PASS",
             "strategy_id": strategy_id,
             "strategy_version": strategy_version,
         },
@@ -196,13 +197,7 @@ def _make_wheel(
     strategy_id: str = "etf_demo",
     readme_body: str = "Simple demo wheel.",
 ) -> Path:
-    metadata = (
-        f"Metadata-Version: 2.1\n"
-        f"Name: {dist_name}\n"
-        f"Version: {version}\n"
-        f"\n"
-        f"{readme_body}\n"
-    )
+    metadata = f"Metadata-Version: 2.1\nName: {dist_name}\nVersion: {version}\n\n{readme_body}\n"
     dist_info = f"{dist_name.replace('-', '_')}-{version}.dist-info"
     with zipfile.ZipFile(wheel_path, "w") as zf:
         zf.writestr(f"{dist_info}/METADATA", metadata)
@@ -390,11 +385,29 @@ def _build_automated_chain(
     release = {"release_sha256": "rel-hash-1"}
     release_path = root / "release.json"
     write_json(release_path, release)
-    baseline = {
-        "status": "PASS",
-        "strategy_id": strategy_id,
-        "strategy_version": strategy_version,
-    }
+    from etf_strategy_admission.artifacts import sha256_file
+
+    trial["profile_id"] = "p1"
+    write_json(trial_path, trial)
+    baseline = dict(
+        strategy_id=strategy_id,
+        strategy_version=strategy_version,
+        status="COMPLETE",
+        decision="PASS",
+        run_id="r1",
+        profile_id="p1",
+        profile_sha256="c1",
+        rule_sha256="rules",
+        execution="paper_next_open_v2",
+    )
+    for key in ("snapshot_manifest", "run_manifest", "decision_file"):
+        file = root / (key + ".json")
+        write_json(file, baseline)
+        baseline[key] = file.name
+        baseline[key + "_sha256"] = sha256_file(file)
+    matrix_path.write_text(
+        matrix_path.read_text().replace(",m1,", "," + baseline["run_manifest_sha256"] + ",")
+    )
     baseline_path = root / "baseline.json"
     write_json(baseline_path, baseline)
 
@@ -420,7 +433,7 @@ def _build_automated_chain(
     freeze = build_automated_freeze(
         strategy_id=strategy_id,
         strategy_version=strategy_version,
-        dependency_hashes={"dep": "h1"},
+        dependency_hashes={"dep": "h1", "profile_sha256": "c1"},
         data_policy=policy_path,
         equivalence_audit=equiv_path,
         trial_census=trial_path,
@@ -759,11 +772,7 @@ def test_wheel_lock_blocks_path_traversal_missing_filename_and_readme_spoofing(
     wheel_dir = tmp_path / "wheels"
     wheel_dir.mkdir()
     # README contains spoofed Version: and Name: lines after the blank line
-    spoofed_readme = (
-        "Usage instructions:\n"
-        "Name: evil_spoof\n"
-        "Version: 9.9.9\n"
-    )
+    spoofed_readme = "Usage instructions:\nName: evil_spoof\nVersion: 9.9.9\n"
     whl = _make_wheel(
         wheel_dir / "etf_demo-1.2.3-py3-none-any.whl",
         dist_name="etf_demo",
@@ -908,3 +917,26 @@ def test_release_integrity_rejects_nan_json_and_covers_critical_configs(tmp_path
     nan_receipt = ri.verify(rel_root)
     assert nan_receipt["status"] == "BLOCK"
     assert "release_manifest_invalid_json" in nan_receipt["issues"]
+
+
+def test_freeze_rejects_unbound_baseline_or_cross_run_trial(tmp_path: Path) -> None:
+    from etf_strategy_admission.governance.baseline import check_baseline
+
+    chain = _build_automated_chain(tmp_path, strategy_id="strat_a", strategy_version="v2")
+    path = chain["baseline_path"]
+    base = json.loads(path.read_text())
+    trial = json.loads(chain["trial_path"].read_text())
+
+    def check(doc):
+        return check_baseline(path, doc, trial, chain["matrix_path"], "c1", "2026-07-31")
+
+    assert not check(base)
+    assert check({"status": "COMPLETE"}) == ["baseline_identity_missing"]
+    assert check(dict(base, strategy_version="v1"))
+    assert check(dict(base, hard_blocks=["data"]))
+    assert check(dict(base, decision="DataBlocked"))
+    assert check(dict(base, status="unknown"))
+    assert check(dict(base, decision_file_sha256="0" * 64))
+    matrix = chain["matrix_path"]
+    matrix.write_text(matrix.read_text().replace(",r1,", ",r2,"))
+    assert check(base) == ["baseline_trial_mismatch"]

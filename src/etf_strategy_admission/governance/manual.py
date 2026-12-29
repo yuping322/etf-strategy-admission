@@ -409,14 +409,20 @@ def build_strategy_freeze(
         raise ValueError("baseline run must be a readable immutable JSON artifact") from exc
     if not isinstance(baseline_raw, dict):
         raise ValueError("baseline run must be a readable immutable JSON artifact")
-    if (baseline_raw.get("strategy_id") and baseline_raw.get("strategy_id") != strategy_id) or (
-        baseline_raw.get("strategy_version")
-        and baseline_raw.get("strategy_version") != strategy_version
+    if (baseline_raw.get("strategy_id") != strategy_id) or (
+        baseline_raw.get("strategy_version") != strategy_version
     ):
         raise ValueError("baseline run identity mismatch")
-    baseline_status = str(baseline_raw.get("status", baseline_raw.get("run_status", "PASS")))
+    baseline_status = str(baseline_raw.get("status", baseline_raw.get("run_status", "")))
     baseline_blocks = baseline_raw.get("hard_blocks", baseline_raw.get("hard_block_codes", []))
-    if baseline_status in {"BLOCK", "FAILED", "DataBlocked"} or baseline_blocks:
+    if (
+        baseline_status not in {"COMPLETE", "PASS"}
+        or baseline_blocks
+        or baseline_raw.get("hard_block_codes")
+        or baseline_raw.get("decision") not in ("PASS", "PROMOTE")
+        or baseline_raw.get("errors")
+        or baseline_raw.get("run_status", baseline_status) != baseline_status
+    ):
         raise ValueError("strategy freeze baseline has hard blocks")
     required = {
         "card_sha256": card_sha256,

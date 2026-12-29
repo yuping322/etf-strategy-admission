@@ -424,7 +424,7 @@ set +e
   --report-dir "$REPORT_ROOT" \
   --parquet-root "$ACTIVE_BUNDLE" \
   --project-root "$REPO_ROOT" \
-  "${REGISTRY_ARGS[@]}" > "$JOB_JSON"
+  ${REGISTRY_ARGS[@]+"${REGISTRY_ARGS[@]}"} > "$JOB_JSON"
 RUN_RC=$?
 set -e
 

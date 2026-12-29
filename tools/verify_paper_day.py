@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import subprocess
 import sys
 from datetime import date
 from pathlib import Path
@@ -80,17 +81,110 @@ def published(root: Path, day: str, portfolio: str, required: set[str]) -> bool:
     return False
 
 
+def missing_days(last: str, target: str) -> list[str]:
+    if last >= target:
+        raise ValueError(f"Cannot insert unverified {target} behind {last}")
+    calendar = sessions(last, target, strict_coverage=True)
+    days = [s.date().isoformat() for s in calendar]
+    if not days or days[0] != last or days[-1] != target:
+        raise ValueError(f"Invalid XSHG range {last} to {target}")
+    return days[1:-1]
+
+
+def pinned_command(config: Path, root: Path) -> list[str]:
+    """Reuse only the known options of this combo's pinned pipeline."""
+    app = config.parent.parent
+    sha = subprocess.check_output(["git", "-C", str(app), "rev-parse", "HEAD"], text=True).strip()
+    if sha != os.environ["CODE_VERSION_SHA"]:
+        raise ValueError("No gap replay on a runtime override")
+    workflow = os.environ["GITHUB_WORKFLOW_REF"].split("/.github/workflows/")[1].split("@")[0]
+    source = subprocess.check_output(
+        ["git", "-C", str(app), "show", f"{os.environ['GITHUB_SHA']}:.github/workflows/{workflow}"],
+        text=True,
+    )
+    doc = yaml.safe_load(source)
+    if (
+        doc["env"]["CODE_VERSION_SHA"] != sha
+        or doc["env"]["STATE_BRANCH"] != os.environ["STATE_BRANCH"]
+    ):
+        raise ValueError("Unexpected replay release or ledger")
+    job = next(iter(doc["jobs"].values()))
+    script = next(s["run"] for s in job["steps"] if s.get("id") == "paper")
+    flags = [flag for flag in ("--sync-macro", "--sync-nav") if flag in script.split()]
+    return [
+        "bash",
+        str(app / "tools/run_gha_combo_paper.sh"),
+        "--combo",
+        os.environ["COMBO_NAME"],
+        "--config",
+        str(config),
+        "--work-root",
+        str(root.resolve()),
+        "--version-tag",
+        os.environ["CODE_VERSION_TAG"],
+        *flags,
+    ]
+
+
+def replay_before(
+    root: Path, config: Path, target: str, portfolio: str, required: set[str]
+) -> None:
+    """Fill the unpublished tail inside the existing per-combo concurrency lock."""
+    book = root / "state" / "portfolio" / f"strategy_id={portfolio}"
+    plans = sorted(book.glob("trade_date=*/plan_manifest.json"))
+    if not plans:
+        if (root / "state" / "portfolio").exists() or list((root / "reports").glob("date=*")):
+            raise ValueError("Cannot reconstruct an existing book without its last plan")
+        return  # Original first-run path only.
+    last = plans[-1].parent.name.removeprefix("trade_date=")
+    days = missing_days(last, target)
+    if not days:
+        return
+    if not published(root, last, portfolio, required):
+        raise ValueError(f"Unverified prior session {last}")
+    command = pinned_command(config, root)
+    for day in days:
+        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as out:
+            print(f"### {portfolio} · {day} 补跑，仅计模拟账务，不计前瞻", file=out)
+        subprocess.run([*command, "--target-date", day], check=True)
+        if not published(root, day, portfolio, required):
+            raise ValueError(f"Missing replay receipt {day}")
+        prior = book / f"trade_date={last}"
+        receipt = prior / "settlement_manifest.json"
+        settlement = _load_strict_json(receipt)
+        plan = _load_strict_json(book / f"trade_date={day}" / "plan_manifest.json")
+        if not (
+            settlement["settlement_date"] == day
+            and settlement["settlement_status"] == "T1_SETTLED"
+            and settlement["accounting_status"] == "PASS"
+            and settlement["plan_manifest_sha256"] == digest(prior / "plan_manifest.json")
+            and plan["previous_settlement_sha256"] == digest(receipt)
+            and plan["release_sha256"] == os.environ["CODE_VERSION_SHA"]
+            and plan["evidence_class"] == "engineering"
+        ):
+            raise ValueError(f"Invalid settlement chain on {day}")
+        # The workflow commits the index even if the final day's data fetch fails.
+        # Stage verified gap state with its reports so no orphan PASS can be published.
+        subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+        last = day
+
+
 def main() -> None:
     mode, target, config, state = sys.argv[1:]
     cfg = yaml.safe_load(Path(config).read_text(encoding="utf-8"))
     policy_path = Path(config).parent / cfg["portfolio_policy"]
     policy = yaml.safe_load(policy_path.read_text(encoding="utf-8"))
     required = {s["strategy_id"] for s in cfg["strategies"] if s["enabled"] and s["required"]}
-    day = trade_day(target, pd.Timestamp.now(tz="Asia/Shanghai"))
+    now = pd.Timestamp.now(tz="Asia/Shanghai")
+    day = trade_day(target, now)
     ok = published(Path(state), day, policy["portfolio_id"], required)
     if mode == "verify" and not ok:
         raise SystemExit(f"Missing PASS receipt for {day}")
     if mode == "prepare":
+        if not ok:
+            if day > trade_day("latest_closed", now):
+                raise ValueError(f"Session not yet closed: {day}")
+            replay_before(Path(state), Path(config), day, policy["portfolio_id"], required)
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
             print(f"published={str(ok).lower()}", file=out)
             print(f"day={day}", file=out)

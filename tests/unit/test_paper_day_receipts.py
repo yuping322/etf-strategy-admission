@@ -163,3 +163,94 @@ def test_all_paper_workflows_pin_python_and_use_main_calendar() -> None:
             paper_step["env"].get("ETF_XSHG_CALENDAR_OVERRIDES")
             == "${{ runner.temp }}/xshg_calendar_overrides.yaml"
         )
+
+
+def test_only_replay_intervening_exchange_days() -> None:
+    from tools.verify_paper_day import missing_days
+
+    assert missing_days("2026-12-24", "2026-12-29") == ["2026-12-25", "2026-12-28"]
+    assert missing_days("2026-12-25", "2026-12-28") == []
+    with pytest.raises(ValueError):
+        missing_days("2026-12-28", "2026-12-25")
+    with pytest.raises(ValueError):
+        missing_days("2026-12-24", "2026-12-26")
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_prepare_runs_verified_days_before_latest(tmp_path, monkeypatch, fail):
+    from tools import verify_paper_day as tool
+
+    book = tmp_path / "state/portfolio/strategy_id=pf"
+    prior = book / "trade_date=2026-12-24"
+    prior.mkdir(parents=True)
+    (prior / "plan_manifest.json").write_text("{}")
+    calls = []
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    monkeypatch.setenv("CODE_VERSION_SHA", "locked")
+    monkeypatch.setattr(tool, "pinned_command", lambda *a: ["pipeline", "--sync-nav"])
+    monkeypatch.setattr(tool, "published", lambda root, day, *a: not fail or day == "2026-12-24")
+
+    def run(cmd, check):
+        nonlocal prior
+        assert check
+        if cmd[0] == "git":
+            calls.append("checkpoint")
+            return
+        assert cmd[:3] == ["pipeline", "--sync-nav", "--target-date"]
+        day = cmd[-1]
+        calls.append(day)
+        receipt = prior / "settlement_manifest.json"
+        receipt.write_text(
+            json.dumps(
+                {
+                    "settlement_date": day,
+                    "settlement_status": "T1_SETTLED",
+                    "accounting_status": "PASS",
+                    "plan_manifest_sha256": digest(prior / "plan_manifest.json"),
+                }
+            )
+        )
+        prior = book / f"trade_date={day}"
+        prior.mkdir()
+        (prior / "plan_manifest.json").write_text(
+            json.dumps(
+                {
+                    "previous_settlement_sha256": digest(receipt),
+                    "release_sha256": "locked",
+                    "evidence_class": "engineering",
+                }
+            )
+        )
+
+    monkeypatch.setattr(tool.subprocess, "run", run)
+    args = (tmp_path, Path("app/config/a.yaml"), "2026-12-29", "pf", {"a"})
+    if fail:
+        with pytest.raises(ValueError, match="Missing replay receipt"):
+            tool.replay_before(*args)
+        assert calls == ["2026-12-25"]
+    else:
+        tool.replay_before(*args)
+        assert calls == ["2026-12-25", "checkpoint", "2026-12-28", "checkpoint"]
+        tool.replay_before(*args)
+        assert len(calls) == 4
+
+
+def test_pinned_gap_invocations_keep_every_combo_option(monkeypatch, tmp_path):
+    from tools import verify_paper_day as tool
+
+    for wf in Path(".github/workflows").glob("paper-combo-*.yml"):
+        source = wf.read_text()
+        env = yaml.safe_load(source)["env"]
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setenv("GITHUB_WORKFLOW_REF", f"owner/repo/{wf}@refs/heads/main")
+        monkeypatch.setenv("GITHUB_SHA", "workflow-commit")
+
+        def output(cmd, text):
+            return env["CODE_VERSION_SHA"] if "rev-parse" in cmd else source
+
+        monkeypatch.setattr(tool.subprocess, "check_output", output)
+        cmd = tool.pinned_command(Path("app") / env["CONFIG_REL"], tmp_path)
+        assert env["CODE_VERSION_TAG"] in cmd
+        for flag in ("--sync-nav", "--sync-macro"):
+            assert (flag in cmd) == (flag in source)

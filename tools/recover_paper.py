@@ -1,10 +1,11 @@
-"""Retry a missing ETF report once before the independent daily audit."""
+"""Start closed ETF books early and retry missing reports with the pinned workflows."""
 
 from __future__ import annotations
 
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -26,7 +27,11 @@ def recover(wf: Path, day: str, prior: str, apply: bool) -> str:
     tree = git("ls-tree", "--name-only", f"origin/{env['STATE_BRANCH']}:reports")
     if any(folder >= f"date={day}" for folder in tree.splitlines() if folder.startswith("date=")):
         raise ValueError("Existing report needs review")
-    check(wf, prior)
+    # Select the last existing report, not a fabricated hold for a missed session.
+    dates = [folder[5:15] for folder in tree.splitlines() if folder.startswith("date=")]
+    if not dates or max(dates) > prior:
+        raise ValueError("No verified prior book")
+    check(wf, max(dates))
     runs = json.loads(
         subprocess.check_output(
             [
@@ -53,9 +58,7 @@ def recover(wf: Path, day: str, prior: str, apply: bool) -> str:
 
 def main() -> None:
     now = pd.Timestamp.now(tz="Asia/Shanghai")
-    if now.hour >= 17 and os.getenv("APPLY") == "true":
-        raise SystemExit("Catch-up window closed before the next regular run")
-    day = trade_day("auto", now.normalize() - pd.Timedelta(minutes=1))
+    day = trade_day("latest_closed", now)
     prior = trade_day("auto", pd.Timestamp(day, tz="Asia/Shanghai") - pd.Timedelta(minutes=1))
     workflows = sorted(Path(".github/workflows").glob("paper-combo-*.yml"))
     if not workflows:
@@ -66,6 +69,8 @@ def main() -> None:
         for wf in workflows:
             try:
                 status = recover(wf, day, prior, os.getenv("APPLY") == "true")
+                if status.startswith("dispatched"):
+                    time.sleep(20)  # avoid a simultaneous burst of 18 market data updates
             except Exception as exc:
                 status = str(exc)
                 failures += 1

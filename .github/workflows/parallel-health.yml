@@ -1,0 +1,64 @@
+name: 并行一代｜三户日报巡检｜20261229
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: '13 5 * * *'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: parallel-health-20261229
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 80e9fe401677007dccc7438d08da621808bac006
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          enable-cache: false
+      - run: uv sync --frozen --no-dev --python 3.12.12
+      - name: Check preceding session, last successful run and latest published account
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONPATH: src:.
+        shell: bash
+        run: |
+          set -euo pipefail
+          day=$(.venv/bin/python - <<'PY'
+          from tools.forward.coverage import pd, target, ZONE
+          print(target(pd.Timestamp.now(tz=ZONE).normalize()))
+          PY
+          )
+          [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
+          echo "## 并行一代 · 应完成交易日 $day" >> "$GITHUB_STEP_SUMMARY"
+          echo "| 独立模拟账户 | 最新存档 | 最近成功运行 UTC | 状态 |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          failed=0
+          inspect_account() {
+            local repo="yuping322/$1" workflow="$2" tag="$3" book="$4" title="$5"
+            local api="repos/$repo" id newest recent stamp status
+            id=$(gh api "$api/releases/tags/$tag" --jq .id)
+            newest=$(gh api --paginate "$api/releases/$id/assets?per_page=100" \
+              --jq '.[]|select(.state=="uploaded" and (.digest|startswith("sha256:")))|.name' | LC_ALL=C sort | tail -1)
+            recent=$(gh api "$api/actions/workflows/$workflow/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].created_at // ""')
+            status=正常
+            stamp=0
+            if [[ -n "$recent" ]]; then stamp=$(date -d "$recent" +%s); fi
+            if [[ ! "$newest" =~ ^${book}-([0-9]{4}-[0-9]{2}-[0-9]{2})\.tar\.gz$ ]] ||
+               [[ "${BASH_REMATCH[1]}" < "$day" ]] || (( $(date +%s) - stamp > 86400 )); then
+              echo "::error::$title 缺少有效账本或近24小时未成功，请检查 ${workflow}，补跑时不要勾选初始化。"
+              status=待核查
+              failed=1
+            fi
+            echo "| [$title](https://github.com/$repo/actions/workflows/$workflow) | [$newest](https://github.com/$repo/releases/tag/$tag) | $recent | $status |" >> "$GITHUB_STEP_SUMMARY"
+          }
+          inspect_account short-alpha-admission parallel-stock-40.yml sim-stock40-capital-20261229-r1 parallel_stock_40_20261229_r1 '股票40 · 资金约束'
+          inspect_account short-alpha-admission parallel-stock-42.yml sim-stock42-rebalance-20261229-r1 parallel_stock_42_20261229_r1 '股票42 · 分批调仓'
+          inspect_account etf-strategy-admission parallel-etf-n.yml sim-etf-n-growth-20261229-r1 shadow_N_growth_20261229_r1 'ETF N · 核心成长'
+          exit "$failed"

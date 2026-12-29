@@ -923,7 +923,9 @@ def test_p1_8_idempotent_strategy_reuse_preserves_metrics_and_blocked_status(
         registry_hash="r1",
         price_basis="raw_with_adj_factor",
     )
-    assert r3_idem["status"] != "PASS"
+    assert r3_idem["status"] == "BLOCKED_DATA"
+    assert r3_idem["health"]["plan_status"] == "BLOCKED_SIGNAL"
+    assert not r3_idem["valid_forward_session"]
 
 
 def test_p2_9_daily_report_reconciles_fees_positions_and_daily_pnl(tmp_path: Path) -> None:

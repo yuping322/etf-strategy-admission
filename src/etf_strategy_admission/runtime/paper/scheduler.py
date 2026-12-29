@@ -1034,21 +1034,12 @@ def _run_one(
         existing_plan_status = str(existing.get("plan_status") or "")
         existing_action = str(existing.get("action") or "")
         plan_status_upper = existing_plan_status.upper()
-        if existing_blocks:
-            idem_status = (
-                plan_status_upper
-                if plan_status_upper
-                in {"BLOCKED_ACCOUNTING", "BLOCKED_SIGNAL", "BLOCKED_DATA", "FAILED"}
-                else "BLOCKED_DATA"
-            )
-        elif plan_status_upper in {
-            "BLOCKED_ACCOUNTING",
-            "BLOCKED_SIGNAL",
-            "BLOCKED_DATA",
-            "FAILED",
-            "REJECTED_RISK_LIMIT",
-        }:
+        # BLOCKED_SIGNAL describes a plan, not the job. Match the first run's
+        # status even for legacy signal blocks without a reason list.
+        if plan_status_upper in {"BLOCKED_ACCOUNTING", "FAILED", "REJECTED_RISK_LIMIT"}:
             idem_status = plan_status_upper
+        elif existing_blocks or plan_status_upper in {"BLOCKED_SIGNAL", "BLOCKED_DATA"}:
+            idem_status = "BLOCKED_DATA"
         else:
             idem_status = "PASS"
         idem_settlement: dict[str, Any] = {}

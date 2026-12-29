@@ -1,5 +1,9 @@
 # 当前状态
 
+## 2026-12-29 · 模拟盘重试状态
+
+数据拦截时，首次运行与重复运行的任务状态均为 BLOCKED_DATA。计划层保留 BLOCKED_SIGNAL，旧计划即使缺少原因列表也不计入前瞻。
+
 ## 2026-12-28 · R20：封板后深度正确性审计与根因修复（跨进程复权、任务幂等与会计对账）
 
 - **跨进程复权透传与公司行动 SSOT**：在 `data/corporate_actions.py` 新增 `resolve_price_basis` / `resolve_effective_corporate_actions` 统一单策略纸盘、组合纸盘、回测与准入路径的公司行动解析；`runtime/paper/scheduler.py` 显式向 `_run_one_isolated()` / `_run_one()` / `_run_portfolio_layer()` 透传 `price_basis`，消除子进程 `provider=None` 静默回退 `qfq_legacy` 导致的 1 拆 2 净值腰斩缺陷；同步修复同日分红+缺失拆分合成冲突与 `runtime/state/forward.py` 重复公司行动去重。

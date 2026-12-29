@@ -93,6 +93,10 @@ def _iter_config_schema_specs(cfg_dir: Path) -> tuple[tuple[str, str, str], ...]
         if daily_name not in seen:
             specs.append((daily_name, "etf_daily_paper/1.0", f"daily_paper_combo_{combo_id}"))
             seen.add(daily_name)
+    for name, schema in (("books", "forward_books"), ("experiment", "forward_experiment")):
+        filename = f"forward/{name}.yaml"
+        if (cfg_dir / filename).is_file():
+            specs.append((filename, f"{schema}/1.0", f"forward_{name}"))
     return tuple(specs)
 
 

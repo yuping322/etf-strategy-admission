@@ -1,0 +1,15 @@
+schema_version: forward_experiment/1.0
+experiment_id: lowvol_substitution_v1
+hypothesis: 将全球趋势的10个百分点替换为低波质量能增加扣费后收益且不加重回撤
+control: P
+candidate: N
+observed_through: '2026-12-28'
+rules: config/etf_decision_rules/3.0/rules.yaml
+members:
+  N: config/daily_paper_combo_n.yaml
+  P: config/daily_paper_combo_p.yaml
+sensitivity: [remove_largest_contributor, double_slippage]
+rehearsal:
+  '2026-12-24': 37b0ff243b71cd8d1bea7a04e25adc019a8eed2e
+  '2026-12-25': e6805bf565d95151d380c1c44334681caea5585a
+  '2026-12-28': 59a2c0611e5861a8356834ec37664fa8a1091429

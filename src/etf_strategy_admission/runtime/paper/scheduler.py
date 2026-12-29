@@ -326,7 +326,11 @@ def run_daily_paper(
             raise ValueError(f"no enabled strategies match strategy_filter: {sorted(wanted)}")
     config = DailyPaperConfig(**{**config.__dict__, "strategies": active_strategies})
     automated_mode = config.mode == "personal_paper" or config.evidence_mode == "automated"
-    if automated_mode or config.technical_evidence_set is not None:
+    if config.technical_evidence_set is not None and (
+        config.mode != "personal_paper" or config.evidence_mode != "automated"
+    ):
+        raise ValueError("technical evidence requires personal_paper and automated mode")
+    if automated_mode:
         if config.technical_evidence_set is None:
             raise ValueError("personal forward requires --technical-evidence-set")
         if technical_evidence_loader is None:

@@ -5,3 +5,5 @@ golden strategy `etf_momentum_return/v2` when the automated freeze, data
 policy, equivalence audit, AI audit, trial census and release manifest all
 pass. Personal mode uses `lifecycle_status=personal_paper` and
 `evidence_class=automated`; it never asks for a user approval.
+
+[ADR-023](../docs/decisions/ADR-023-forward-evidence.md) separately reuses the member format inside a registered N/P research archive with a portfolio certificate and dedicated loader. Those records grant no standalone personal or production permission.

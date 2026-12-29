@@ -12,9 +12,11 @@ import pandas as pd
 
 from ...artifacts import sha256_file, write_json
 from ...config import StrategyAllocation
+from ...core.io import load_strict_json
 from ...core.metrics import ASHARE_TRADING_DAYS_PER_YEAR
 from ...core.parsing import coerce_finite_int, normalize_trade_date
 from ...data.corporate_actions import resolve_effective_corporate_actions
+from ...data.trading_calendar import next_session
 from ...portfolio.aggregator import PortfolioAllocator, load_portfolio_policy
 from ..state.forward import (
     ForwardStateCorruptionError,
@@ -87,7 +89,17 @@ def _run_portfolio_layer(
     portfolio_id = policy.portfolio_id
     policy_sha = sha256_file(policy_path)
     pbc_path = portfolio_book_root / "portfolio_book_config.json"
-    if not pbc_path.exists():
+    next_exec = _next_session(calendar, as_of)
+    if next_exec is None:
+        next_exec = next_session(as_of)
+    if pbc_path.exists():
+        existing = load_strict_json(pbc_path)
+        if (
+            existing.get("portfolio_id") != portfolio_id
+            or existing.get("portfolio_policy_sha256") != policy_sha
+        ):
+            raise ValueError("portfolio policy changed, use a new book")
+    else:
         write_json(
             pbc_path,
             {
@@ -311,7 +323,6 @@ def _run_portfolio_layer(
                     if w > 0:
                         prev_weights[code] = prev_weights.get(code, 0.0) + w
                 effective_target_weights = prev_weights
-    next_exec = _next_session(calendar, as_of)
     target_rows = [
         {
             "trade_date": as_of,
@@ -363,9 +374,7 @@ def _run_portfolio_layer(
     existing_plan = session_path(portfolio_book_root, portfolio_id, trade_date_str)
     if not (existing_plan / "plan_manifest.json").exists():
         known_at = _known_at(frames, as_of)
-        effective_next = (
-            next_exec if next_exec is not None else pd.Timestamp(as_of) + pd.tseries.offsets.BDay(1)
-        )
+        effective_next = next_exec
         decision_at = _decision_timestamp(
             as_of,
             effective_next,

@@ -1,0 +1,65 @@
+name: ETF independent N-P observation
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: '53 14 * * 1-5'
+    - cron: '37 23 * * 1-5'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: np-observation-v1
+  cancel-in-progress: false
+jobs:
+  observe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONPATH: src:.
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Read N snapshot without checking out its code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: paper-state/combo-n-core-growth-4
+          path: var/input
+          sparse-checkout: bundles
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+      - name: Install the pinned execution environment
+        run: |
+          uv sync --frozen --no-dev --python 3.12.12
+          LAB_SHA="$(.venv/bin/python -c 'import yaml; print(yaml.safe_load(open("dependency/etf_strategy_lab.lock.yaml", encoding="utf-8"))["commit_sha"])')"
+          uv pip install --python .venv/bin/python --no-deps "git+https://github.com/yuping322/etf-strategy-lab.git@${LAB_SHA}" -r requirements-qdata.txt
+      - name: Restore last successful observation from this workflow only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/forward-daily.yml/runs?branch=main&status=success&per_page=100" > var/runs.json
+          prior=$(jq -r --arg repo "$GITHUB_REPOSITORY" '[.workflow_runs[] | select(.head_repository.full_name==$repo) | .id][0] // empty' var/runs.json)
+          if [ -n "$prior" ]; then
+            gh run download "$prior" --name np-state-v1 --dir var/transfer
+            .venv/bin/python -m tools.forward.daily restore
+          fi
+      - name: Run isolated paper observation and replay
+        run: |
+          .venv/bin/python -m tools.forward.daily observe
+          cat var/daily-report/board.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: np-state-v1
+          path: var/transfer
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: np-review
+          path: var/daily-report
+          retention-days: 30
+          if-no-files-found: error

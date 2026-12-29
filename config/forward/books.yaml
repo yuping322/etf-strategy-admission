@@ -1,0 +1,111 @@
+schema_version: forward_books/1.0
+through: '2026-12-28'
+books:
+  A:
+    branch: paper-state/combo-a-core-def
+    revision: 20d8c0f2f68b586f3239e9fdc38a743b86a40348
+    release: c9d9d3ff3af390c10d54729455001a2013b98451
+    first_plan: '2026-12-14'
+    portfolio: combo_a_core_def_v1
+  B:
+    branch: paper-state/combo-b-balanced-6
+    revision: 8882ee5253c709616131c48c40245cbc083357ce
+    release: c9d9d3ff3af390c10d54729455001a2013b98451
+    first_plan: '2026-12-14'
+    portfolio: combo_b_balanced_6_v1
+  C:
+    branch: paper-state/combo-c-alpha-div
+    revision: 724d67c94613273a91663697ce998edacd388010
+    release: c9d9d3ff3af390c10d54729455001a2013b98451
+    first_plan: '2026-12-14'
+    portfolio: combo_c_alpha_div_v1
+  D:
+    branch: paper-state/combo-d-nextgen-6
+    revision: 92a365f830df30d0f86fd076c375433b5f088ab5
+    release: 07328474ffb619eb1cd968240bc99e900ca9ab30
+    first_plan: '2026-12-21'
+    portfolio: combo_d_nextgen_6_v1
+  E:
+    branch: paper-state/combo-e-macro-qdii-5
+    revision: 4a72e28fefe5bedb3c2d8cf2568b56cfcbaf4c7f
+    release: 07328474ffb619eb1cd968240bc99e900ca9ab30
+    first_plan: '2026-12-21'
+    portfolio: combo_e_macro_qdii_5_v1
+  F:
+    branch: paper-state/combo-f-all-weather-5
+    revision: 59c0409364f2c1ec42ae6b7c05378d57f10eee62
+    release: a6e38c7bcaf5c5f3e835f927bf4aaf8c4f85cb2e
+    first_plan: '2026-12-18'
+    portfolio: combo_f_all_weather_5_v1
+  G:
+    branch: paper-state/combo-g-zero-eq-all-weather-4
+    revision: 312f732dfec3c318efd35703ee6fc9bb864eb56d
+    release: a6e38c7bcaf5c5f3e835f927bf4aaf8c4f85cb2e
+    first_plan: '2026-12-18'
+    portfolio: combo_g_zero_eq_all_weather_4_v1
+  H:
+    branch: paper-state/combo-h-growth-all-weather-3
+    revision: 2cdefea3be12b9c3aebaf58ddeb6ac5970411709
+    release: 07328474ffb619eb1cd968240bc99e900ca9ab30
+    first_plan: '2026-12-21'
+    portfolio: combo_h_growth_all_weather_3_v1
+  I:
+    branch: paper-state/combo-i-global-offensive-2
+    revision: 63dd1e460600297a59562079438935bbd44a8d60
+    release: 07328474ffb619eb1cd968240bc99e900ca9ab30
+    first_plan: '2026-12-21'
+    portfolio: combo_i_global_offensive_2_v1
+  J:
+    branch: paper-state/combo-j-g70-lowvol-exfi30
+    revision: 8a505a19bcfcbec0755bca4063770fe25f6c1ce2
+    release: a6e38c7bcaf5c5f3e835f927bf4aaf8c4f85cb2e
+    first_plan: '2026-12-21'
+    portfolio: combo_j_g70_lowvol_exfi30_v1
+  K:
+    branch: paper-state/combo-k-g55-exfi20-gates25
+    revision: 9327f443102853eb1fec8d4e54ace47b451bebb4
+    release: 07328474ffb619eb1cd968240bc99e900ca9ab30
+    first_plan: '2026-12-21'
+    portfolio: combo_k_g55_exfi20_gates25_v1
+  L:
+    branch: paper-state/combo-l-all-weather-alpha
+    revision: fde0f3d98314d200f6916e6dfd38599d02296dec
+    release: a6e38c7bcaf5c5f3e835f927bf4aaf8c4f85cb2e
+    first_plan: '2026-12-21'
+    portfolio: combo_l_all_weather_alpha_v1
+  M:
+    branch: paper-state/combo-m-core-steady-4
+    revision: d13429dee6e494c3c52d7cc17a1ad6966430007f
+    release: 658f36fd9b801081d4c6fc9d2659175be5b9b3b6
+    first_plan: '2026-12-22'
+    portfolio: combo_m_core_steady_4_v1
+  N:
+    branch: paper-state/combo-n-core-growth-4
+    revision: 59a2c0611e5861a8356834ec37664fa8a1091429
+    release: 658f36fd9b801081d4c6fc9d2659175be5b9b3b6
+    first_plan: '2026-12-22'
+    portfolio: combo_n_core_growth_4_v1
+  O:
+    branch: paper-state/combo-o-core-steady-macd-4
+    revision: e3449de3eb2bdb38b3d8ba2f35cd9b8c7f8a91e4
+    release: cca56795a348365843692f939b3cf9def3da26c6
+    first_plan: '2026-12-22'
+    portfolio: combo_o_core_steady_macd_4_v1
+  P:
+    branch: paper-state/combo-p-core-growth-pure3
+    revision: ebc3541d1a3e559a211439115e8f1fcf2605f93c
+    release: cca56795a348365843692f939b3cf9def3da26c6
+    first_plan: '2026-12-22'
+    portfolio: combo_p_core_growth_pure3_v1
+  Q:
+    branch: paper-state/combo-q-ortho-def30
+    revision: ea049ad4e5c794e897345bd3a3a57b8f2901a725
+    release: 5b5dbb3717025ed99f1f6422bc7039bbbe5f21e6
+    first_plan: '2026-12-24'
+    portfolio: combo_q_ortho_def30_5_v1
+  R:
+    branch: paper-state/combo-r-ortho-def30-vcap
+    revision: 3a148731c819a14a4cb7a364bc8f891b78503022
+    release: 5b5dbb3717025ed99f1f6422bc7039bbbe5f21e6
+    first_plan: '2026-12-24'
+    portfolio: combo_r_ortho_def30_vcap_5_v1

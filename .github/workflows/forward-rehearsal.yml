@@ -1,0 +1,43 @@
+name: ETF forward evidence rehearsal
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: forward-np-rehearsal
+  cancel-in-progress: false
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PYTHONPATH: src:.
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+      - name: Install pinned dependencies
+        run: |
+          uv sync --frozen --group dev --python 3.12
+          LAB_SHA="$(.venv/bin/python -c 'import yaml; print(yaml.safe_load(open("dependency/etf_strategy_lab.lock.yaml", encoding="utf-8"))["commit_sha"])')"
+          uv pip install --python .venv/bin/python --no-deps "git+https://github.com/yuping322/etf-strategy-lab.git@${LAB_SHA}" -r requirements-qdata.txt
+          .venv/bin/etf-admission registry-verify --installed --lock dependency/strategy_registry.lock.yaml
+      - name: Audit, rehearse, retry and replay
+        run: |
+          .venv/bin/python -m tools.forward audit --out var/audit
+          .venv/bin/python -m tools.forward rehearse --archive var/shadow
+          .venv/bin/python -m tools.forward rehearse --archive var/shadow
+          .venv/bin/python -m tools.forward verify --archive var/shadow
+          .venv/bin/python -m tools.forward review --archive var/shadow --out var/review
+          cat var/audit/coverage_summary.md var/review/board.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: forward-engineering-review
+          path: |
+            var/audit
+            var/review
+          retention-days: 30
+          if-no-files-found: error

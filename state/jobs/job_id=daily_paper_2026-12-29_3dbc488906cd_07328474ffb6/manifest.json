@@ -1,0 +1,123 @@
+{
+  "bundle_sha256": "3dbc488906cd7470616ddb8815ad35ce13bbcfde85d4f3027aff0a0f4abb8b00",
+  "calendar_id": "XSHG/exchange_calendars/v2+b877f75f",
+  "calendar_sha256": "ab718da28c2c9730fb56dcf86bfb18cbe14e4fa183d7b447c34a655f7a2394df",
+  "data_latest_date": "2026-12-29",
+  "governance_receipt": null,
+  "job_id": "daily_paper_2026-12-29_3dbc488906cd_07328474ffb6",
+  "portfolio": {
+    "action": "REBALANCE",
+    "artifact_path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_i_global_offensive_2_v1/trade_date=2026-12-29",
+    "attribution_by_code": {
+      "159985.SZ": {
+        "etf_global_offensive_trend/v1": 0.315
+      },
+      "511010.SH": {
+        "etf_contrarian_fear_greed/v1": 0.3,
+        "etf_global_offensive_trend/v1": 0.385
+      }
+    },
+    "blocks": [],
+    "breaches": [],
+    "cash": 8801.408771872288,
+    "cash_weight": 0.0,
+    "daily_pnl": -1104.6000000000931,
+    "fees": 0.0,
+    "fill_ratio": 0.0,
+    "filled_notional": 0.0,
+    "nav": 985562.4087718723,
+    "portfolio_id": "combo_i_global_offensive_2_v1",
+    "post_cap_attribution_by_code": {
+      "159985.SZ": {
+        "etf_global_offensive_trend/v1": 0.315
+      },
+      "511010.SH": {
+        "etf_contrarian_fear_greed/v1": 0.3,
+        "etf_global_offensive_trend/v1": 0.385
+      }
+    },
+    "settlement_artifact_path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_i_global_offensive_2_v1/trade_date=2026-12-28",
+    "settlement_date": "2026-12-29",
+    "slippage": 0.0,
+    "status": "READY",
+    "target_drift": 0.009885075441625146,
+    "target_weights": {
+      "159985.SZ": 0.315,
+      "511010.SH": 0.685
+    }
+  },
+  "registry_sha256": "a17c1803b051ae24fd8a449ffbd9f8f2199c10c4ad6dd41bd4467879db3c6761",
+  "release_id": "paper-combo-i-global-offensive-2-r2",
+  "release_sha256": "07328474ffb619eb1cd968240bc99e900ca9ab30",
+  "schema_version": "daily_paper_job/1.0",
+  "status": "PASS",
+  "strategies": [
+    {
+      "action": "HOLD_LAST_TARGET",
+      "artifact_path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_global_offensive_trend/trade_date=2026-12-29",
+      "blocks": [],
+      "cash": 628.8241951321252,
+      "daily_pnl": -1672.5000000001164,
+      "fees": 0.0,
+      "fill_ratio": 1.0,
+      "filled_notional": 0.0,
+      "health": {
+        "data_freshness": "PASS",
+        "pit_status": "PASS",
+        "plan_status": "NOT_SCHEDULED",
+        "rebalance_actual": false,
+        "rebalance_expected": false,
+        "settlement_status": "T1_SETTLED",
+        "target_rows": 2
+      },
+      "incident_codes": [],
+      "intent_rows": 0,
+      "membership_sha256": "fbc5921011c196ace43933e2a3eeac5f3dec9bf8f71cd2815efbf931ca0783a7",
+      "nav": 979475.124195132,
+      "phase": "T_PLANNED",
+      "pretrade_nav_open": 981147.6241951322,
+      "settlement_artifact_path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_global_offensive_trend/trade_date=2026-12-28",
+      "settlement_date": "2026-12-29",
+      "slippage": 0.0,
+      "status": "PASS",
+      "strategy_id": "etf_global_offensive_trend",
+      "target_drift": 0.011443992410752002,
+      "valid_forward_session": false,
+      "version": "v1"
+    },
+    {
+      "action": "HOLD_LAST_TARGET",
+      "artifact_path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_contrarian_fear_greed/trade_date=2026-12-29",
+      "blocks": [],
+      "cash": 13858.136074040085,
+      "daily_pnl": 223.99999999988358,
+      "fees": 0.0,
+      "fill_ratio": 1.0,
+      "filled_notional": 0.0,
+      "health": {
+        "data_freshness": "PASS",
+        "pit_status": "PASS",
+        "plan_status": "NO_REBALANCE_HOLD",
+        "rebalance_actual": false,
+        "rebalance_expected": true,
+        "settlement_status": "T1_SETTLED",
+        "target_rows": 1
+      },
+      "incident_codes": [],
+      "intent_rows": 0,
+      "membership_sha256": "75536e84435b10399f48223c4c69c165a27cf44d3faafd42b42e849cfe0b4641",
+      "nav": 999766.1360740401,
+      "phase": "T_PLANNED",
+      "pretrade_nav_open": 999542.1360740402,
+      "settlement_artifact_path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_contrarian_fear_greed/trade_date=2026-12-28",
+      "settlement_date": "2026-12-29",
+      "slippage": 0.0,
+      "status": "PASS",
+      "strategy_id": "etf_contrarian_fear_greed",
+      "target_drift": 0.013861377750259973,
+      "valid_forward_session": false,
+      "version": "v1"
+    }
+  ],
+  "trade_date": "2026-12-29"
+}

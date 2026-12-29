@@ -28,7 +28,7 @@ import pandas as pd
 
 from ..cards import load_card
 from ..core.metrics import TRADING_DAYS_PER_YEAR
-from ..core.parsing import normalize_trade_date, require_finite_float
+from ..core.parsing import checked_session_index, normalize_trade_date, require_finite_float
 from ..portfolio.enhancements import compute_absorption_ratio_zscore
 from ..registry import StrategyRegistry
 from ..taxonomy import classify_card
@@ -257,13 +257,27 @@ def run_fpe_strategy_budget(
         raise ValueError(
             "need at least 2 strategies present in both strategy_returns and descriptors"
         )
-    clean_rets = strategy_returns[cols].dropna(how="any").sort_index()
-    if len(clean_rets) < 30:
-        raise ValueError("need at least 30 aligned return sessions for FPE StrategyBudgetModel")
-
     as_of_dt = as_of or datetime.now(timezone.utc)
+    if pd.isna(as_of_dt):
+        raise ValueError("Invalid as_of")
     if as_of_dt.tzinfo is None:
         as_of_dt = as_of_dt.replace(tzinfo=timezone.utc)
+    cutoff = pd.Timestamp(as_of_dt).tz_convert("Asia/Shanghai").tz_localize(None)
+
+    def through_cutoff(frame: pd.DataFrame) -> pd.DataFrame:
+        dated = frame.set_axis(checked_session_index(frame.index))
+        past = dated.loc[dated.index <= cutoff].sort_index()
+        if past.index.normalize().has_duplicates:
+            raise ValueError("Duplicate return session")
+        return past
+
+    clean_rets = through_cutoff(strategy_returns[cols]).dropna(how="any")
+    if len(clean_rets) < 30:
+        raise ValueError("need at least 30 aligned return sessions for FPE StrategyBudgetModel")
+    if benchmark_returns is not None:
+        benchmark_returns = through_cutoff(benchmark_returns.to_frame()).iloc[:, 0]
+    if asset_returns_for_e5 is not None:
+        asset_returns_for_e5 = through_cutoff(asset_returns_for_e5)
 
     eff_max_total = float(max_total_allocation)
     macro_summary: dict[str, Any] = {}
@@ -296,6 +310,7 @@ def run_fpe_strategy_budget(
         if (
             not isinstance(role, RoleEvidence)
             or role.strategy_id != sid
+            or not isinstance(role.evidence_id, str)
             or not role.evidence_id.strip()
             or not role.is_eligible_standalone
         ):
@@ -305,15 +320,20 @@ def run_fpe_strategy_budget(
         desc_cap = require_finite_float(desc.max_weight, f"desc.max_weight[{sid}]")
         if not 0.0 <= desc_cap <= 1.0:
             raise ValueError(f"Invalid descriptor max_weight for {sid}: {desc.max_weight!r}")
-        raw_cap = role.limits["max_weight"] if "max_weight" in role.limits else desc_cap
-        reviewed_cap = require_finite_float(raw_cap, f"role_evidence.limits.max_weight[{sid}]")
-        if not 0.0 <= reviewed_cap <= 1.0:
-            raise ValueError(f"Invalid role_evidence max_weight for {sid}")
+        reviewed_cap = min(desc_cap, global_max_weight)
+        for field in ("max_role_budget", "max_weight"):
+            if field in role.limits:
+                cap = require_finite_float(
+                    role.limits[field], f"role_evidence.limits.{field}[{sid}]"
+                )
+                if not 0.0 <= cap <= 1.0:
+                    raise ValueError(f"Invalid role_evidence {field} for {sid}")
+                reviewed_cap = min(reviewed_cap, cap)
         metadata[sid] = StrategyMetadata(
             strategy_id=sid,
             version=desc.version,
             family_id=desc.family_id if enforce_family_exclusivity else None,
-            max_weight=min(reviewed_cap, desc_cap, global_max_weight),
+            max_weight=reviewed_cap,
             card_sha256=desc.card_sha256,
             current_weight=curr_map.get(sid, 0.0),
             role=role,
@@ -411,7 +431,8 @@ def compute_lookthrough_asset_exposure(
     filtered: dict[str, float] = {}
     prem_map = nav_premium_by_code or {}
     cb_set = cross_border_codes or set()
-    for code, w in raw_etf.items():
+
+    def premium_blocked(code: str) -> bool:
         prem = prem_map.get(code)
         if (
             code in cb_set
@@ -420,8 +441,12 @@ def compute_lookthrough_asset_exposure(
             and prem > max_qdii_premium_pct
         ):
             blocked_high_premium[code] = float(prem)
-            continue
-        filtered[code] = w
+            return True
+        return False
+
+    for code, w in raw_etf.items():
+        if not premium_blocked(code):
+            filtered[code] = w
 
     capped: dict[str, float] = {
         c: min(w, float(max_single_etf_weight)) for c, w in filtered.items()
@@ -446,7 +471,7 @@ def compute_lookthrough_asset_exposure(
     if (
         trimmed_weight > 1e-12
         and defensive_overflow_code
-        and defensive_overflow_code not in blocked_high_premium
+        and not premium_blocked(defensive_overflow_code)
     ):
         room = max(0.0, float(max_single_etf_weight) - capped.get(defensive_overflow_code, 0.0))
         sleeve_room = max(0.0, 1.0 - gross_invested)

@@ -265,6 +265,26 @@ def test_fpe_strategy_budget_end_to_end_when_fpe_installed() -> None:
     assert out["e5_absorption_zscore"] is not None
     assert "regime_label" in out["macro_regime"]
 
+    from dataclasses import replace
+
+    evidence[sids[0]] = replace(
+        evidence[sids[0]], limits={"max_role_budget": .01, "max_weight": .35}
+    )
+    results = [
+        run_fpe_strategy_budget(
+            role_evidence=evidence,
+            strategy_returns=strat_rets.iloc[:n],
+            descriptors=descs,
+            benchmark_returns=bench.iloc[:n],
+            asset_returns_for_e5=asset_rets.iloc[:n],
+            as_of=dates[199].tz_localize("Asia/Shanghai").to_pydatetime(),
+        )
+        for n in (200, len(dates))
+    ]
+    assert results[0]["allocations"].get(sids[0], 0.) <= .01000001
+    for key in ("allocations", "macro_regime", "e5_absorption_zscore"):
+        assert results[0][key] == results[1][key]
+
 
 def test_provider_nav_iopv_filename_fallback(tmp_path: Path) -> None:
     """ParquetETFProvider resolves etf_nav_iopv.parquet when nav_iopv.parquet is absent."""
@@ -350,3 +370,13 @@ def test_fpe_policy_builder_daily_turnover_penalty_and_solver() -> None:
     assert abs(float(obj["uncertainty_penalty"]) - 1.0) < 1e-12
     assert pol["solver"]["method"] == "CLARABEL"
     assert float(pol["selection_epsilon"]) == 1e-9
+
+
+def test_defensive_overflow_also_checks_premium():
+    result = compute_lookthrough_asset_exposure(
+        {"A": 1.}, {"A": {"510300.SH": 1.}}, defensive_overflow_code="513100.SH",
+        nav_premium_by_code={"513100.SH": .10}, cross_border_codes={"513100.SH"},
+    )
+    assert "513100.SH" not in result["etf_weights"]
+    assert result["blocked_high_premium"] == {"513100.SH": .10}
+    assert result["cash_weight"] == pytest.approx(.70)

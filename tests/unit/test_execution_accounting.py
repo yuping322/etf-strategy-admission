@@ -143,3 +143,22 @@ def test_next_close_scenario_uses_close_price() -> None:
         instrument_master=provider.instrument_master(),
     )
     assert result.records.iloc[0]["reference_price"] == 4.5
+
+
+def test_cash_checks_reject_nonfinite_flows():
+    import pytest
+
+    daily = pd.DataFrame([{
+        "nav": 100., "capital_usage": .5, "fill_ratio": 1., "cash_before": 100.,
+        "cash_after": 50., "buy_notional": 50., "sell_notional": 0., "explicit_fees": 0.,
+        "dividends": 0., "other_cash_flow": 0.,
+    }])
+    ledger = daily.rename(columns={
+        "cash_before": "session_start_cash", "cash_after": "cash", "explicit_fees": "fees",
+    })
+    assert_accounting_invariants(daily, cash_ledger=ledger)
+    for col in ("buy_notional", "sell_notional", "explicit_fees", "dividends", "other_cash_flow"):
+        with pytest.raises(ValueError, match="non-finite"):
+            assert_accounting_invariants(daily.assign(**{col: float("nan")}))
+    with pytest.raises(ValueError, match="non-finite"):
+        assert_accounting_invariants(daily, cash_ledger=ledger.assign(fees=float("inf")))

@@ -19,6 +19,7 @@ from etf_strategy_admission.automated_governance import (
     persist_ai_audit,
 )
 from etf_strategy_admission.core.hashing import sha256_file
+from etf_strategy_admission.core.parsing import checked_session_index
 from etf_strategy_admission.data.trading_calendar import next_session, sessions
 from etf_strategy_admission.dependency.equivalence import compare_signal_frames
 
@@ -120,12 +121,13 @@ def inspect_source(folder, key, digest, cutoff):
         frame = pd.read_parquet(path)
         require(
             {"trade_date", "security_code", "target_weight"}.issubset(frame)
-            and not frame.duplicated(["trade_date", "security_code"]).any()
             and frame.security_code.fillna("").str.strip().ne("").all()
             and pd.to_numeric(frame.target_weight, errors="coerce").between(0, 1).all(),
             "invalid signal export",
         )
-        dates = pd.to_datetime(frame.trade_date)
+        dates = checked_session_index(pd.Index(frame.trade_date))
+        frame["trade_date"] = dates.normalize()
+        require(not frame.duplicated(["trade_date", "security_code"]).any(), "duplicate signal")
         require(
             len(frame) > 0 and (dates <= pd.Timestamp(cutoff)).all(),
             "signal after cutoff",

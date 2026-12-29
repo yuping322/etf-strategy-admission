@@ -128,3 +128,20 @@ def test_reject_damaged_transfer_before_install(tmp_path):
     with pytest.raises(ValueError, match="invalid observation"):
         restore(target, transfer)
     assert not target.exists()
+
+
+@pytest.mark.parametrize("value", [20270104, "2027-01-04"])
+def test_integer_future_signal_cannot_pass_cutoff(tmp_path, value):
+    key, digest = next(iter(experiment()[2].items()))
+    folder = tmp_path.joinpath(*key)
+    source(folder, key, digest)
+    path = folder / "baseline.json"
+    baseline = read(path)
+    for name in ("expected", "actual"):
+        file = folder / f"{name}.parquet"
+        pd.read_parquet(file).assign(trade_date=value).to_parquet(file, index=False)
+        baseline[name + "_sha256"] = sha256_file(file)
+    path.unlink()
+    dump(path, baseline)
+    with pytest.raises(ValueError, match="signal after cutoff"):
+        q.inspect_source(folder, key, digest, "2026-12-28")

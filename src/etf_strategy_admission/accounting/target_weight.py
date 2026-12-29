@@ -646,6 +646,8 @@ def assert_accounting_invariants(
     cash_ledger: pd.DataFrame | None = None,
     holdings: pd.DataFrame | None = None,
 ) -> None:
+    if not math.isfinite(tolerance) or tolerance < 0:
+        raise ValueError("invalid accounting tolerance")
     if daily.empty:
         return
     for col in (
@@ -657,6 +659,12 @@ def assert_accounting_invariants(
         "cash_weight",
         "cash_after",
         "cash_before",
+        "capital_invested",
+        "buy_notional",
+        "sell_notional",
+        "explicit_fees",
+        "dividends",
+        "other_cash_flow",
     ):
         if col in daily.columns:
             vals = pd.to_numeric(daily[col], errors="coerce").to_numpy(dtype=float)
@@ -707,7 +715,8 @@ def assert_accounting_invariants(
             axis=1,
         ).max(axis=1)
         eff_tol_daily = (scale_daily * 1e-12).clip(lower=tolerance)
-        if (actual_delta - expected_delta).abs().gt(eff_tol_daily).any():
+        residual = (actual_delta - expected_delta).abs()
+        if not np.isfinite(residual).all() or residual.gt(eff_tol_daily).any():
             raise ValueError("cash conservation invariant violated")
     if cash_ledger is not None and not cash_ledger.empty:
         if "cash" in cash_ledger.columns and (cash_ledger["cash"] < -tolerance).any():
@@ -720,6 +729,10 @@ def assert_accounting_invariants(
             "fees",
             "dividends",
         }
+        for col in (ledger_cols | {"other_cash_flow"}).intersection(cash_ledger.columns):
+            vals = pd.to_numeric(cash_ledger[col], errors="coerce").to_numpy(dtype=float)
+            if not np.isfinite(vals).all():
+                raise ValueError(f"non-finite value in cash_ledger: {col}")
         if ledger_cols.issubset(cash_ledger.columns):
             other_cf = (
                 cash_ledger["other_cash_flow"] if "other_cash_flow" in cash_ledger.columns else 0.0
@@ -742,8 +755,11 @@ def assert_accounting_invariants(
                 axis=1,
             ).max(axis=1)
             eff_tol_ledger = (scale_ledger * 1e-12).clip(lower=tolerance)
-            if (actual - expected).abs().gt(eff_tol_ledger).any():
+            residual = (actual - expected).abs()
+            if not np.isfinite(residual).all() or residual.gt(eff_tol_ledger).any():
                 raise ValueError("cash conservation invariant violated in cash_ledger")
     if holdings is not None and not holdings.empty and "shares" in holdings.columns:
+        if not np.isfinite(holdings["shares"].to_numpy(dtype=float)).all():
+            raise ValueError("non-finite shares in holdings")
         if (holdings["shares"] < -tolerance).any():
             raise ValueError("short position (negative shares) invariant violated in holdings")

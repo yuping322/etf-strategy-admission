@@ -16,6 +16,26 @@ _TRUE_STRINGS = frozenset({"true", "1", "yes", "y", "on"})
 _FALSE_STRINGS = frozenset({"false", "0", "no", "n", "off"})
 
 
+def checked_session_index(values: pd.Index) -> pd.DatetimeIndex:
+    """Decode calendar dates without treating numeric inputs as epoch offsets."""
+    if isinstance(values, pd.DatetimeIndex):
+        stamps = values
+    else:
+        decoded = []
+        for value in values:
+            if isinstance(value, (int, float, np.number, bool)):
+                if not isinstance(value, (int, np.integer)) or len(str(value)) != 8:
+                    raise ValueError("Expected YYYYMMDD integer trade dates")
+                value = str(value)
+            decoded.append(pd.Timestamp(value))
+        stamps = pd.DatetimeIndex(decoded)
+    if stamps.hasnans:
+        raise ValueError("Invalid trade_date")
+    if stamps.tz is not None:
+        stamps = stamps.tz_convert(SHANGHAI_TZ).tz_localize(None)
+    return stamps
+
+
 def parse_report_bool_series(values: pd.Series) -> pd.Series:
     """Interpret historical report flags. Missing and unknown values are false."""
 

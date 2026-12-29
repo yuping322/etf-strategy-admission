@@ -51,6 +51,7 @@ fi
 ALERT_SENT=0
 STAGE="init"
 PREP_OUTPUT=""
+JOB_OUTPUT=""
 LOCK_MODE=""
 
 notify_webhook() {
@@ -124,6 +125,7 @@ cleanup_and_trap() {
     alert "unhandled_exit_at_${STAGE}" "$rc"
   fi
   [ -n "$PREP_OUTPUT" ] && rm -f "$PREP_OUTPUT"
+  [ -n "$JOB_OUTPUT" ] && rm -f "$JOB_OUTPUT"
   if [ "$LOCK_MODE" = "mkdir" ]; then
     /bin/rm -f "$LOCK_DIR/pid"
     rmdir "$LOCK_DIR" 2>/dev/null || true
@@ -305,54 +307,48 @@ if [ ! -f "$EVIDENCE_SET" ]; then
 fi
 
 STAGE="daily_paper_run"
+JOB_OUTPUT="$(mktemp)"
 set +e
 perl -e 'alarm 1800; exec @ARGV' "$CLI" daily-paper-run \
   --config "$CONFIG" --technical-evidence-set "$EVIDENCE_SET" \
   --target-date auto --state-dir "$STATE_ROOT" --report-dir "$REPORT_ROOT" \
   --project-root "$RELEASE_ROOT/source" --parquet-root "$ACTIVE_BUNDLE" \
-  --installed-registry
+  --installed-registry > "$JOB_OUTPUT"
 code=$?
 set -e
 
 STAGE="periodic_review"
 REVIEW_ROOT="$STATE_ROOT/reviews"
-SKIP_PERIODIC_REVIEW=0
+cat "$JOB_OUTPUT"
 if [ "$code" -ne 0 ]; then
-  SKIP_PERIODIC_REVIEW=1
-else
-  LATEST_JOB_FOR_REVIEW="$($PYTHON -c '
-import json, pathlib, sys
-root = pathlib.Path(sys.argv[1])
-manifests = list(root.glob("job_id=*/manifest.json"))
-if manifests:
-    latest = max(manifests, key=lambda p: p.stat().st_mtime)
-    try:
-        print(json.load(open(latest, encoding="utf-8"), parse_constant=lambda k: (_ for _ in ()).throw(ValueError(k))).get("status", ""))
-    except Exception:
-        print("CORRUPT_MANIFEST")
-' "$STATE_ROOT/jobs" 2>/dev/null || printf '%s' "CORRUPT_MANIFEST")"
-  if [ "$LATEST_JOB_FOR_REVIEW" = "NO_NEW_SESSION" ] || [ "$LATEST_JOB_FOR_REVIEW" = "DATA_BLOCKED" ] || [ "$LATEST_JOB_FOR_REVIEW" = "CORRUPT_MANIFEST" ]; then
-    SKIP_PERIODIC_REVIEW=1
-  fi
+  alert "daily_personal_forward_failed" "$code"
+  exit "$code"
 fi
-if [ "$SKIP_PERIODIC_REVIEW" -eq 0 ]; then
+RECEIPTS="etf_strategy_admission.runtime.paper.cron_receipts"
+if ! current="$("$PYTHON" -m "$RECEIPTS" job "$JOB_OUTPUT" "$STATE_ROOT/jobs" \
+    "$ETF_ADMISSION_RELEASE_ID" "$ETF_ADMISSION_RELEASE_SHA256")"; then
+  alert "CORRUPT_MANIFEST" 2
+  exit 2
+fi
+IFS=$'\t' read -r JOB_MANIFEST JOB_STATUS REVIEW_KEY <<< "$current"
+if [ "$JOB_STATUS" = "PASS" ]; then
 ENABLED_STRATEGIES="$($PYTHON -c '
 import sys, yaml
 cfg = yaml.safe_load(open(sys.argv[1], encoding="utf-8")) or {}
 for item in cfg.get("strategies") or []:
     if item.get("enabled", True) and str(item.get("run_state", "")).upper() != "DISABLED":
-        print(f"{item[\"strategy_id\"]}\t{item[\"version\"]}")
+        print(item["strategy_id"], item["version"], sep="\t")
 ' "$CONFIG")"
 
 EVIDENCE_IDENTITY="$($PYTHON -c '
 import json, sys
 raw = json.load(open(sys.argv[1], encoding="utf-8"), parse_constant=lambda k: (_ for _ in ()).throw(ValueError(k)))
-print(f"{raw.get(\"strategy_id\", \"\")}\t{raw.get(\"strategy_version\", \"\")}")
+print(raw.get("strategy_id", ""), raw.get("strategy_version", ""), sep="\t")
 ' "$EVIDENCE_SET" 2>/dev/null || true)"
 
 while IFS=$'\t' read -r sid ver; do
   [ -z "$sid" ] && continue
-  REVIEW_ID="personal_forward_review_${sid}_${ver}_$(date +%F)_${ETF_ADMISSION_RELEASE_SHA256:0:12}"
+  REVIEW_ID="personal_forward_review_${sid}_${ver}_${REVIEW_KEY}"
   if [ ! -d "$REVIEW_ROOT/$REVIEW_ID" ]; then
     ev_args=()
     if [ "${sid}	${ver}" = "$EVIDENCE_IDENTITY" ]; then
@@ -370,7 +366,12 @@ while IFS=$'\t' read -r sid ver; do
     if [ "$review_code" -ne 0 ]; then
       alert "automated_forward_review_failed:${sid}/${ver}" "$review_code"
       code="$review_code"
+      continue
     fi
+  fi
+  if ! "$PYTHON" -m "$RECEIPTS" review "$REVIEW_ROOT/$REVIEW_ID" "$sid" "$ver"; then
+    alert "personal_review_blocked:${sid}/${ver}" 1
+    code=1
   fi
 done <<< "$ENABLED_STRATEGIES"
 
@@ -390,7 +391,8 @@ if pp:
 ' "$CONFIG" 2>/dev/null || true)"
 
 if [ -n "$PORTFOLIO_ID" ] && [ -d "$STATE_ROOT/portfolio/strategy_id=$PORTFOLIO_ID" ]; then
-  P_REVIEW_ID="portfolio_forward_review_${PORTFOLIO_ID}_$(date +%F)_${ETF_ADMISSION_RELEASE_SHA256:0:12}"
+  p_review_code=0
+  P_REVIEW_ID="portfolio_forward_review_${PORTFOLIO_ID}_${REVIEW_KEY}"
   if [ ! -d "$REVIEW_ROOT/$P_REVIEW_ID" ]; then
     set +e
     "$CLI" forward-periodic-review \
@@ -407,6 +409,10 @@ if [ -n "$PORTFOLIO_ID" ] && [ -d "$STATE_ROOT/portfolio/strategy_id=$PORTFOLIO_
       code="$p_review_code"
     fi
   fi
+  if [ "$p_review_code" -eq 0 ] && ! "$PYTHON" -m "$RECEIPTS" review "$REVIEW_ROOT/$P_REVIEW_ID" "$PORTFOLIO_ID" portfolio_v1; then
+    alert "portfolio_review_blocked:${PORTFOLIO_ID}" 1
+    code=1
+  fi
 fi
 
 fi
@@ -414,8 +420,9 @@ fi
 STAGE="notify_and_heartbeat"
 if [ "$source_update_failed" -eq 1 ]; then
   alert "data_source_update_failed" "$fetch_code"
+  exit "$fetch_code"
 elif [ "$code" -ne 0 ]; then
-  alert "daily_personal_forward_failed" "$code"
+  if [ "$ALERT_SENT" -eq 0 ]; then alert "daily_personal_forward_failed" "$code"; fi
 else
   CAL_WARNING="$($PYTHON -c '
 import datetime, pathlib, sys, yaml
@@ -429,20 +436,10 @@ if p.is_file():
         if days_left < 60:
             print(f"[WARNING] XSHG 日历覆写将在 {days_left} 天后到期 ({end_s})")
 ' "$ETF_XSHG_CALENDAR_OVERRIDES" 2>/dev/null || true)"
-  LATEST_JOB_MANIFEST="$($PYTHON -c '
-import pathlib, sys
-root = pathlib.Path(sys.argv[1])
-manifests = list(root.glob("job_id=*/manifest.json"))
-if manifests:
-    print(max(manifests, key=lambda p: p.stat().st_mtime))
-' "$STATE_ROOT/jobs")"
-  if [ -n "$LATEST_JOB_MANIFEST" ] && [ -f "$LATEST_JOB_MANIFEST" ]; then
-    JOB_STATUS="$($PYTHON -c 'import json,sys; _r=lambda k: (_ for _ in ()).throw(ValueError(k)); print(json.load(open(sys.argv[1], encoding="utf-8"), parse_constant=_r).get("status", ""))' "$LATEST_JOB_MANIFEST" 2>/dev/null || true)"
-    if [ "$JOB_STATUS" != "NO_NEW_SESSION" ] || [ "${ETF_ADMISSION_NOTIFY_HOLIDAY:-0}" = "1" ]; then
-      warn_args=()
-      [ -n "$CAL_WARNING" ] && warn_args+=(--calendar-warning "$CAL_WARNING")
-      notify_webhook --level info --job-manifest "$LATEST_JOB_MANIFEST" ${warn_args[@]+"${warn_args[@]}"}
-    fi
+  if [ "$JOB_STATUS" != "NO_NEW_SESSION" ] || [ "${ETF_ADMISSION_NOTIFY_HOLIDAY:-0}" = "1" ]; then
+    warn_args=()
+    [ -n "$CAL_WARNING" ] && warn_args+=(--calendar-warning "$CAL_WARNING")
+    notify_webhook --level info --job-manifest "$JOB_MANIFEST" ${warn_args[@]+"${warn_args[@]}"}
   fi
   ping_heartbeat "ok"
 fi

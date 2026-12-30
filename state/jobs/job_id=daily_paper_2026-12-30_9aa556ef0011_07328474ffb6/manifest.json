@@ -1,0 +1,195 @@
+{
+  "bundle_sha256": "9aa556ef00113a33e922a4b326df7dd3bec18def85ce2071119f95a2eca309c5",
+  "calendar_id": "XSHG/exchange_calendars/v2+b877f75f",
+  "calendar_sha256": "ab718da28c2c9730fb56dcf86bfb18cbe14e4fa183d7b447c34a655f7a2394df",
+  "data_latest_date": "2026-12-30",
+  "governance_receipt": null,
+  "job_id": "daily_paper_2026-12-30_9aa556ef0011_07328474ffb6",
+  "portfolio": {
+    "action": "REBALANCE",
+    "artifact_path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_h_growth_all_weather_3_v1/trade_date=2026-12-30",
+    "attribution_by_code": {
+      "159985.SZ": {
+        "etf_zero_eq_defensive_parity/v1": 0.09326701007659348
+      },
+      "510880.SH": {
+        "etf_cta_donchian/v1": 0.057382619691063626
+      },
+      "511010.SH": {
+        "etf_contrarian_fear_greed/v1": 0.35,
+        "etf_cta_donchian/v1": 0.053925685229576054,
+        "etf_zero_eq_defensive_parity/v1": 0.1533664949617033
+      },
+      "511260.SH": {
+        "etf_cta_donchian/v1": 0.0625,
+        "etf_zero_eq_defensive_parity/v1": 0.1533664949617033
+      },
+      "513030.SH": {
+        "etf_cta_donchian/v1": 0.028616666666666603
+      },
+      "513100.SH": {
+        "etf_cta_donchian/v1": 0.018973521320495196
+      },
+      "513500.SH": {
+        "etf_cta_donchian/v1": 0.028601507092198532
+      }
+    },
+    "blocks": [],
+    "breaches": [],
+    "cash": 9828.352304888083,
+    "cash_weight": 0.0,
+    "daily_pnl": 594.8000000000466,
+    "fees": 0.0,
+    "fill_ratio": 0.0,
+    "filled_notional": 0.0,
+    "nav": 996376.3523048881,
+    "portfolio_id": "combo_h_growth_all_weather_3_v1",
+    "post_cap_attribution_by_code": {
+      "159985.SZ": {
+        "etf_zero_eq_defensive_parity/v1": 0.09326701007659348
+      },
+      "510880.SH": {
+        "etf_cta_donchian/v1": 0.057382619691063626
+      },
+      "511010.SH": {
+        "etf_contrarian_fear_greed/v1": 0.35,
+        "etf_cta_donchian/v1": 0.053925685229576054,
+        "etf_zero_eq_defensive_parity/v1": 0.1533664949617033
+      },
+      "511260.SH": {
+        "etf_cta_donchian/v1": 0.0625,
+        "etf_zero_eq_defensive_parity/v1": 0.1533664949617033
+      },
+      "513030.SH": {
+        "etf_cta_donchian/v1": 0.028616666666666603
+      },
+      "513100.SH": {
+        "etf_cta_donchian/v1": 0.018973521320495196
+      },
+      "513500.SH": {
+        "etf_cta_donchian/v1": 0.028601507092198532
+      }
+    },
+    "settlement_artifact_path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/portfolio/strategy_id=combo_h_growth_all_weather_3_v1/trade_date=2026-12-29",
+    "settlement_date": "2026-12-30",
+    "slippage": 0.0,
+    "status": "READY",
+    "target_drift": 0.0037255433470620852,
+    "target_weights": {
+      "159985.SZ": 0.09326701007659348,
+      "510880.SH": 0.057382619691063626,
+      "511010.SH": 0.5572921801912794,
+      "511260.SH": 0.2158664949617033,
+      "513030.SH": 0.028616666666666603,
+      "513100.SH": 0.018973521320495196,
+      "513500.SH": 0.028601507092198532
+    }
+  },
+  "registry_sha256": "a17c1803b051ae24fd8a449ffbd9f8f2199c10c4ad6dd41bd4467879db3c6761",
+  "release_id": "paper-combo-h-growth-all-weather-3-r2",
+  "release_sha256": "07328474ffb619eb1cd968240bc99e900ca9ab30",
+  "schema_version": "daily_paper_job/1.0",
+  "status": "PASS",
+  "strategies": [
+    {
+      "action": "HOLD_LAST_TARGET",
+      "artifact_path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_contrarian_fear_greed/trade_date=2026-12-30",
+      "blocks": [],
+      "cash": 13858.136074040085,
+      "daily_pnl": 427.0,
+      "fees": 0.0,
+      "fill_ratio": 1.0,
+      "filled_notional": 0.0,
+      "health": {
+        "data_freshness": "PASS",
+        "pit_status": "PASS",
+        "plan_status": "NO_REBALANCE_HOLD",
+        "rebalance_actual": false,
+        "rebalance_expected": true,
+        "settlement_status": "T1_SETTLED",
+        "target_rows": 1
+      },
+      "incident_codes": [],
+      "intent_rows": 0,
+      "membership_sha256": "75536e84435b10399f48223c4c69c165a27cf44d3faafd42b42e849cfe0b4641",
+      "nav": 1000193.1360740401,
+      "phase": "T_PLANNED",
+      "pretrade_nav_open": 999731.1360740401,
+      "settlement_artifact_path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_contrarian_fear_greed/trade_date=2026-12-29",
+      "settlement_date": "2026-12-30",
+      "slippage": 0.0,
+      "status": "PASS",
+      "strategy_id": "etf_contrarian_fear_greed",
+      "target_drift": 0.01385546008487526,
+      "valid_forward_session": false,
+      "version": "v1"
+    },
+    {
+      "action": "REBALANCE",
+      "artifact_path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_cta_donchian/trade_date=2026-12-30",
+      "blocks": [],
+      "cash": 32876.25395302801,
+      "daily_pnl": 116.40000000002328,
+      "fees": 0.0,
+      "fill_ratio": 0.0,
+      "filled_notional": 0.0,
+      "health": {
+        "data_freshness": "PASS",
+        "pit_status": "PASS",
+        "plan_status": "READY",
+        "rebalance_actual": true,
+        "rebalance_expected": true,
+        "settlement_status": "T1_SETTLED",
+        "target_rows": 6
+      },
+      "incident_codes": [],
+      "intent_rows": 6,
+      "membership_sha256": "41809ee723ad10c900969389282a8654d8fc5ac9e0027d150195803b33766fb7",
+      "nav": 1001229.153953028,
+      "phase": "T_PLANNED",
+      "pretrade_nav_open": 1000319.253953028,
+      "settlement_artifact_path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_cta_donchian/trade_date=2026-12-29",
+      "settlement_date": "2026-12-30",
+      "slippage": 0.0,
+      "status": "PASS",
+      "strategy_id": "etf_cta_donchian",
+      "target_drift": 0.01075556823903892,
+      "valid_forward_session": false,
+      "version": "v1"
+    },
+    {
+      "action": "HOLD_LAST_TARGET",
+      "artifact_path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_zero_eq_defensive_parity/trade_date=2026-12-30",
+      "blocks": [],
+      "cash": 8863.739924364025,
+      "daily_pnl": 956.3000000000466,
+      "fees": 0.0,
+      "fill_ratio": 1.0,
+      "filled_notional": 0.0,
+      "health": {
+        "data_freshness": "PASS",
+        "pit_status": "PASS",
+        "plan_status": "NOT_SCHEDULED",
+        "rebalance_actual": false,
+        "rebalance_expected": false,
+        "settlement_status": "T1_SETTLED",
+        "target_rows": 3
+      },
+      "incident_codes": [],
+      "intent_rows": 0,
+      "membership_sha256": "61a2cbccd2cfe4048f2c6ab669f9fff2c3493da22b993b8afffc7a4aea31b537",
+      "nav": 989837.439924364,
+      "phase": "T_PLANNED",
+      "pretrade_nav_open": 989809.639924364,
+      "settlement_artifact_path": "/home/runner/work/etf-strategy-admission/etf-strategy-admission/paper_state/state/paper/strategy_id=etf_zero_eq_defensive_parity/trade_date=2026-12-29",
+      "settlement_date": "2026-12-30",
+      "slippage": 0.0,
+      "status": "PASS",
+      "strategy_id": "etf_zero_eq_defensive_parity",
+      "target_drift": 0.008052783101078653,
+      "valid_forward_session": false,
+      "version": "v1"
+    }
+  ],
+  "trade_date": "2026-12-30"
+}

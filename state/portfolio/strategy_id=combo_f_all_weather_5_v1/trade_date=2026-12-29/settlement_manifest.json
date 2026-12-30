@@ -1,0 +1,16 @@
+{
+  "accounting_status": "PASS",
+  "cash_sha256": "fc8680e27a4e0bea2ac3980e7ec409111496d300126c48c8ef57ed411952c6b4",
+  "corporate_actions": [],
+  "created_at": "2026-12-30T11:57:35.722362+00:00",
+  "daily_pnl_sha256": "c65463fe37a2b55c7b610b67d01dde5110e55ff054b5e7577ec925590c2572e5",
+  "execution_sha256": "e95fed7dfa74e7282a3cc346a0f1632a24ffaae584493b3fa8d1f583b98d115e",
+  "holdings_sha256": "6fee4d047d4084b9d08f95cde6a91c022473266b42c0884b20f0abe2f394fd59",
+  "operational_timeliness": "ON_TIME",
+  "plan_manifest_sha256": "2dfbd803699a884408c7eee3c166ca5625b87827f2b0eb9491cdc04a12526c62",
+  "schema_version": "paper_session/4.0",
+  "session_id": "combo_f_all_weather_5_v1_portfolio_v1_2026-12-29",
+  "settlement_date": "2026-12-30",
+  "settlement_status": "T1_SETTLED",
+  "split_ratios": {}
+}

@@ -1,0 +1,23 @@
+{
+  "accounting_status": "PASS",
+  "cash_sha256": "19523f559141819b819e5d9958472ba912526c9605c7d498e947197143b4ff87",
+  "corporate_actions": [
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 0.024,
+      "ex_date": "2026-12-31",
+      "security_code": "515220.SH"
+    }
+  ],
+  "created_at": "2026-12-31T12:24:24.598419+00:00",
+  "daily_pnl_sha256": "dd24f1b055f4829a40ee7237e14ee7b3c49775993f5d1c94f34924fb4597ee15",
+  "execution_sha256": "6e72e733dd49974437c7712cf5e23b633f4ab9f0ae905c806f8df6d91cdd5e45",
+  "holdings_sha256": "20f17fe897e854c9e9f024ff1684dd264f62c9705bb9eea3ea2e5c60baf30e47",
+  "operational_timeliness": "ON_TIME",
+  "plan_manifest_sha256": "fee11d2a335eb7350660f1f6075098f4492baec3530140f6b9326b9694840202",
+  "schema_version": "paper_session/4.0",
+  "session_id": "combo_p_core_growth_pure3_v1_portfolio_v1_2026-12-30",
+  "settlement_date": "2026-12-31",
+  "settlement_status": "T1_SETTLED",
+  "split_ratios": {}
+}

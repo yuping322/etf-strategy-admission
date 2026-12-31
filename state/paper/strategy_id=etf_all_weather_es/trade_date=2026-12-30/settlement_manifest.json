@@ -1,0 +1,23 @@
+{
+  "accounting_status": "PASS",
+  "cash_sha256": "735076dc336f4c4c132eb89f81ebbd6d7a414afe0c86943c8d514410bcd078e1",
+  "corporate_actions": [
+    {
+      "action_type": "cash_dividend",
+      "cash_per_share": 0.024,
+      "ex_date": "2026-12-31",
+      "security_code": "515220.SH"
+    }
+  ],
+  "created_at": "2026-12-31T12:26:56.035874+00:00",
+  "daily_pnl_sha256": "68b5a22566ef725ac0d5bd23a868dc1e0abaa6c8c71c3683ade7fbc1fa6881a4",
+  "execution_sha256": "2e1cfa82b035c26cbbbdae632cea070514eb8b773f616aaeaf668e2f0be8f10d",
+  "holdings_sha256": "e7a8bdbce6beb7189acba1da2f95b47d36d4e279d95859dc14cf1144bc182bc7",
+  "operational_timeliness": "ON_TIME",
+  "plan_manifest_sha256": "d6d034fa3f8e91b6347cb9a5fdfef1d627bdf85fd81460180666f01451bdbeb2",
+  "schema_version": "paper_session/4.0",
+  "session_id": "etf_all_weather_es_v1_2026-12-30",
+  "settlement_date": "2026-12-31",
+  "settlement_status": "T1_SETTLED",
+  "split_ratios": {}
+}
